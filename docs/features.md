@@ -117,6 +117,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **All shortcuts of an action work** when it has several, and more window actions can be given keys.
 - **Keyboard Remapper:** pick a key on a picture of your keyboard and choose what it does: another key or shortcut, a sequence, or nothing.
 - **Tap to click** on touchpads, also on the login screen.
+- **Tab in the terminal ignores upper and lower case:** `cd dow` + Tab finds Downloads.
 
 ## Look
 

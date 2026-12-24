@@ -1,0 +1,6 @@
+# Tab completes names in upper or lower case alike: "cd dow<Tab>" finds Downloads.
+# Who has set completion-ignore-case in ~/.inputrc keeps that choice.
+[ -n "$BASH_VERSION" ] &&
+	! grep -qsE '^[[:space:]]*set[[:space:]]+completion-ignore-case' "${INPUTRC:-$HOME/.inputrc}" &&
+	bind 'set completion-ignore-case on' 2>/dev/null
+:
