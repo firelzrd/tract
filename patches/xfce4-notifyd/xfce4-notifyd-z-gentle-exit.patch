@@ -324,7 +324,7 @@ index 2b8d280..f5eadc3 100644
 +#define WARN_TIME              700
 +#define HOVER_TIME 2000
 +#define GLIDE_TIME 450
-+#define WARN_OPACITY           0.6
++#define WARN_OPACITY           0.8
 +#define LEAVE_TIME             350
 +#define LEAVE_FRAME            15
  #define DEFAULT_RADIUS         10
