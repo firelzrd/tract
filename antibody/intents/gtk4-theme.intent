@@ -1,0 +1,19 @@
+[Intent]
+Program=GTK 4 / libadwaita
+Title=GTK 4 applications follow the desktop
+Title[ja]=GTK 4のアプリをデスクトップに合わせる
+Antibodies=adwaita-desktop-gtk-theme;adwaita-popup-shadow
+Restart=Restart the application
+Restart[ja]=アプリを起動し直す
+
+[adwaita-desktop-gtk-theme]
+Description=Use the GTK theme of the desktop on top of the built-in style
+Description[ja]=デスクトップのGTKテーマを、内蔵のスタイルの上に重ねる
+Kind=patch
+Fix=patches/libadwaita-1/style-manager-Apply-the-GTK-theme-of-the-desktop.patch
+
+[adwaita-popup-shadow]
+Description=Menus follow the shadow setting of xfwm4 and are solid without a compositor
+Description[ja]=メニューはxfwm4の影の設定に従い、合成なしでは平らにする
+Kind=patch
+Fix=patches/libadwaita-1/style-manager-Apply-the-GTK-theme-of-the-desktop.patch

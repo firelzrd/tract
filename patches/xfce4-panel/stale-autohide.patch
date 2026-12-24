@@ -1,0 +1,127 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ (LGPL-2.1+ under libxfce4panel/), that of xfce4-panel
+Description: Antibody: the autohidden panel comes back when nothing is over it any more
+ panel-recheck-frame-extents: a window with client-side decorations near the panel, maximized
+ and restored, kept the panel hidden: the size changed before the window declared its invisible
+ shadows again (_GTK_FRAME_EXTENTS), so the panel took the shadows for part of the window and
+ checked nothing when the property came. It now checks again when the property changes.
+ panel-show-without-active-window: when the active window went away (closed, or ended) and no
+ window became active, the panel stayed hidden until the pointer touched the edge of the screen.
+ Each can be turned off at run time (ANTIBODY_DISABLE, /etc/antibody/disabled,
+ ~/.config/antibody/disabled).
+
+--- a/panel/panel-window.c
++++ b/panel/panel-window.c
+@@ -448,6 +448,10 @@
+   /* autohiding */
+   XfwScreen *xfw_screen;
+   XfwWindow *xfw_active_window;
++#ifdef ENABLE_X11
++  /* the active window, watched for changes of _GTK_FRAME_EXTENTS (antibody panel-recheck-frame-extents) */
++  GdkWindow *frame_extents_watch;
++#endif
+   GtkWidget *autohide_window;
+   AutohideBehavior autohide_behavior;
+   AutohideState autohide_state;
+@@ -3098,8 +3102,17 @@
+ 
+           return;
+         }
+-      else if (active_window == NULL || WINDOWING_IS_WAYLAND ())
++      else if (WINDOWING_IS_WAYLAND ())
+         return;
++      /* no window is active any more (the active one was closed or ended): nothing is over the
++       * panel. Before, the panel stayed hidden until the pointer touched the edge of the screen */
++      else if (active_window == NULL)
++        {
++          if (!antibody_disabled ("panel-show-without-active-window")
++              && window->autohide_state != AUTOHIDE_VISIBLE)
++            panel_window_autohide_queue (window, AUTOHIDE_VISIBLE);
++          return;
++        }
+ 
+       if (xfw_window_get_window_type (active_window) != XFW_WINDOW_TYPE_DESKTOP)
+         {
+@@ -3830,6 +3843,62 @@
+ 
+ 
+ 
++#ifdef ENABLE_X11
++/*
++ * A window with client-side decorations is measured without its invisible shadows, which it
++ * declares in _GTK_FRAME_EXTENTS. When a maximized window is restored, its size changes before
++ * it declares its shadows again (none while maximized), so the panel took the shadows for part
++ * of the window, and a window near the panel kept the panel hidden until it was moved. The
++ * overlap is checked again when the property changes.
++ */
++static GdkFilterReturn
++panel_window_frame_extents_filter (GdkXEvent *gdk_xevent,
++                                   GdkEvent *event,
++                                   gpointer data)
++{
++  XEvent *xevent = gdk_xevent;
++  PanelWindow *window = PANEL_WINDOW (data);
++
++  if (xevent->type == PropertyNotify
++      && xevent->xproperty.atom == gdk_x11_get_xatom_by_name_for_display (gdk_display_get_default (), "_GTK_FRAME_EXTENTS"))
++    panel_window_check_overlap (window, FALSE);
++
++  return GDK_FILTER_CONTINUE;
++}
++
++
++
++static void
++panel_window_watch_frame_extents (PanelWindow *window,
++                                  XfwWindow *active_window)
++{
++  if (window->frame_extents_watch != NULL)
++    {
++      gdk_window_remove_filter (window->frame_extents_watch, panel_window_frame_extents_filter, window);
++      g_object_unref (window->frame_extents_watch);
++      window->frame_extents_watch = NULL;
++    }
++
++  if (active_window == NULL || !WINDOWING_IS_X11 () || gtk_layer_is_supported ()
++      || antibody_disabled ("panel-recheck-frame-extents"))
++    return;
++
++  gdk_x11_display_error_trap_push (gdk_display_get_default ());
++  window->frame_extents_watch = gdk_x11_window_foreign_new_for_display (gdk_display_get_default (),
++                                                                        xfw_window_x11_get_xid (active_window));
++  if (window->frame_extents_watch != NULL)
++    {
++      /* only adds to what this client receives from the window */
++      gdk_window_set_events (window->frame_extents_watch,
++                             gdk_window_get_events (window->frame_extents_watch) | GDK_PROPERTY_CHANGE_MASK);
++      gdk_window_add_filter (window->frame_extents_watch, panel_window_frame_extents_filter, window);
++    }
++  gdk_x11_display_error_trap_pop_ignored (gdk_display_get_default ());
++}
++#endif
++
++
++
+ static void
+ panel_window_update_autohide_window (PanelWindow *window,
+                                      XfwScreen *screen,
+@@ -3856,6 +3925,9 @@
+ 
+       /* remember the new window */
+       window->xfw_active_window = active_window;
++#ifdef ENABLE_X11
++      panel_window_watch_frame_extents (window, active_window);
++#endif
+ 
+       /* connect to the new window but only if it is not a desktop/root-type window */
+       if (active_window != NULL)
+@@ -3887,6 +3959,9 @@
+              * window already overlaps the panel */
+             panel_window_active_window_geometry_changed (active_window, window);
+         }
++      else if (screen != NULL && !gtk_layer_is_supported ())
++        /* no active window: the panel comes back (antibody panel-show-without-active-window) */
++        panel_window_check_overlap (window, FALSE);
+     }
+ 
+   /* update current screen */

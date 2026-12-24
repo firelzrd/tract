@@ -1,0 +1,1 @@
+zramswap takes a list of algorithms (the first compresses, the next ones recompress, ":N" sets the level) and leaves out those the running kernel does not have; a restart no longer fails while udev still looks at the device. TRACT's defaults, in a patch of their own: zstd at level 2, up to the size of the memory. The patches name their author and license on top.

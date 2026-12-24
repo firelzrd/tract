@@ -1,0 +1,12 @@
+#!/bin/sh
+# Antibody portal-wait-for-display: the portal is started again while the X server of the old session is gone (a quick
+# logout and login keeps the systemd user manager for 10 s). It then failed, and D-Bus waited 120 s for it, so that
+# Nautilus and the other programs that ask the portal opened nothing for more than a minute after the login.
+# This waits until the display answers (at most 60 s), and the start succeeds once the new session is up.
+n=portal-wait-for-display
+case ",$ANTIBODY_DISABLE," in *",$n,"*) exit 0;; esac
+for f in /etc/antibody/disabled "$HOME/.config/antibody/disabled"; do
+	[ -f "$f" ] && tr ', ' '\n\n' < "$f" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -qx "$n" && exit 0
+done
+i=0; while [ $i -lt 120 ]; do xset q >/dev/null 2>&1 && exit 0; sleep .5; i=$((i+1)); done
+exit 0

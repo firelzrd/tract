@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Start button mark: four squares in a 2x2 grid, 9.2 of 16 units, so that it is no larger than the application
+       icons beside it on the panel. Filled shapes only: GTK fills every shape of a symbolic icon -->
+  <g fill="#bebebe">
+    <rect x="3.4" y="3.4" width="4.2" height="4.2" rx="0.6"/>
+    <rect x="8.4" y="3.4" width="4.2" height="4.2" rx="0.6"/>
+    <rect x="3.4" y="8.4" width="4.2" height="4.2" rx="0.6"/>
+    <rect x="8.4" y="8.4" width="4.2" height="4.2" rx="0.6"/>
+  </g>
+</svg>

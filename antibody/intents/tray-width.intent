@@ -1,0 +1,13 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=Items of the notification area as wide as you set
+Title[ja]=通知領域の項目を、設定した幅にする
+Antibodies=status-item-width
+Restart=xfce4-panel -r
+
+[status-item-width]
+Description=The system tray, indicators, notifications, volume and power take the width set in the panel preferences (Appearance, Icons) on a horizontal panel
+Description[ja]=横置きのパネルで、システムトレイ、インジケーター、通知、音量、電源が、パネルの設定(外観 → アイコン)で決めた幅になる
+Kind=patch
+Fix=patches/xfce4-panel/status-item-width.patch;patches/xfce4-pulseaudio-plugin/status-item-width.patch;patches/xfce4-power-manager/status-item-width.patch;patches/xfce4-notifyd/status-item-width.patch;patches/xfce4-indicator-plugin/status-item-width.patch;antibody/panel/antibody-status-width.h

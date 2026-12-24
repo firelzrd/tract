@@ -1,0 +1,13 @@
+[Intent]
+Program=Memory
+Program[ja]=メモリ
+Title=Compressed memory that can recompress, and restarts without failing
+Title[ja]=圧縮メモリで圧縮し直しを使え、再起動でも失敗しない
+Antibodies=zram-recompress
+
+[zram-recompress]
+Description=The compressed swap in memory (zramswap) takes a list of algorithms: the first compresses, the next ones recompress what stayed large (":N" sets the level); algorithms that the running kernel does not have are left out instead of failing. A restart no longer fails while udev still holds the device, nor when the zram module cannot be removed
+Description[ja]=メモリ内の圧縮スワップ (zramswap) に圧縮方式を並べて書けるようにする。最初の方式で圧縮し、大きく残ったものを次の方式で圧縮し直す (":N" でレベル)。動いているカーネルにない方式は、失敗せずに飛ばす。udev がデバイスをつかんでいる間や、zram のモジュールを外せないときに、再起動が失敗しなくなる
+Kind=patch
+Fix=patches/zram-tools/1-recompress-and-restart.patch
+Switch=none

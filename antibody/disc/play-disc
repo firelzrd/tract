@@ -1,0 +1,40 @@
+#!/bin/sh
+# Antibody disc-autoplay: thunar-volman runs one command for every video disc (a DVD, a Blu-ray or a
+# video CD) and for every audio CD; this plays each with the video player of the system, Celluloid,
+# opened the way the disc needs.
+#   play-disc audio DEVICE
+#   play-disc video DEVICE MOUNT-POINT
+# Turned off by naming "disc-autoplay" in ANTIBODY_DISABLE, /etc/antibody/disabled or
+# ~/.config/antibody/disabled: then the command of Zorin is run, a player that is not installed.
+kind=$1 dev=$2 mnt=$3
+disabled() {
+	case ",$ANTIBODY_DISABLE," in *",$1,"*) return 0 ;; esac
+	for f in /etc/antibody/disabled "${XDG_CONFIG_HOME:-$HOME/.config}/antibody/disabled"; do
+		[ -r "$f" ] && sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$f" | grep -qxF "$1" && return 0
+	done
+	return 1
+}
+if disabled disc-autoplay; then
+	exec parole --device="$dev"
+fi
+has() { [ -n "$mnt" ] && [ -n "$(find "$mnt" -maxdepth 1 -iname "$1" -print -quit 2>/dev/null)" ]; }
+case $kind in
+audio)
+  exec celluloid --mpv-cdrom-device="$dev" cdda:// ;;
+video)
+  if has bdmv; then
+    exec celluloid --mpv-bluray-device="$mnt" bd://
+  elif has video_ts; then
+    exec celluloid --mpv-dvd-device="$dev" dvd://
+  elif has vcd || has mpegav || has mpeg2; then
+    # a video CD: its tracks are files on it
+    set --
+    for f in "$mnt"/[Mm][Pp][Ee][Gg][Aa][Vv]/* "$mnt"/[Mm][Pp][Ee][Gg]2/*; do
+      [ -f "$f" ] && set -- "$@" "$f"
+    done
+    [ $# -gt 0 ] && exec celluloid "$@"
+  fi
+  exec celluloid "$mnt" ;;
+esac
+echo "usage: play-disc audio DEVICE | play-disc video DEVICE MOUNT-POINT" >&2
+exit 2

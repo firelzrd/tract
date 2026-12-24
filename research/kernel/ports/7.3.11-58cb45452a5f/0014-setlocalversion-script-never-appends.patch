@@ -1,0 +1,25 @@
+From e32123884709a93113e819fd871e65e3c74eb7d1 Mon Sep 17 00:00:00 2001
+From: Masahito Suzuki <firelzrd@gmail.com>
+Date: Thu, 10 Dec 2026 05:12:47 +0900
+Subject: [PATCH 14/14] setlocalversion script never appends '+'
+
+---
+ scripts/setlocalversion | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/setlocalversion b/scripts/setlocalversion
+index 28169d7e143b..5cb02894acaf 100755
+--- a/scripts/setlocalversion
++++ b/scripts/setlocalversion
+@@ -117,7 +117,7 @@ scm_version()
+ 		# If only the short version is requested, don't bother
+ 		# running further git commands
+ 		if $short; then
+-			echo "+"
++			#echo "+"
+ 			return
+ 		fi
+ 
+-- 
+2.34.1
+

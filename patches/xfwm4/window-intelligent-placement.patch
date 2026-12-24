@@ -1,0 +1,1016 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Description: Antibody xfwm4-intelligent-placement: a new window goes around the center, else to the largest free space, else cascaded
+ A window that leaves its position to the system goes to the first free slot around the center of the work area: on
+ each axis as many slots side by side as it fits into the whole work area, at most 3 (more in a row would rather go on
+ the other axis), centered as a row and taken from the middle out, before then after (2 1 3 or 1 2); on both axes the
+ nearer the center first, then the left, then the upper (column by column, as GNOME does). With a panel that hides
+ itself, a window that fits the work area only with the panel's band gets one slot in the middle of the whole on that
+ axis and the slots as above on the other. Else it goes to the middle of the largest free space, one step (the height
+ of the title bar) away from the edges of the work area; else where it lies least over the other windows, when less
+ than placement_intelligent_hide percent (0 to 50 in steps of 5, rounded so when read, 20 by default; a slider under
+ the choice in the dialog) of it lies over them and it covers less than that share of each one of them; else it is
+ cascaded (window-cascade.patch). The work area is taken less the panels, for the cascade too: a self-hiding panel
+ reserves no strut, so a window could be put on it and make it hide; a hidden panel is kept off by the band it had
+ when last seen. The Placement tab of Window Manager Tweaks gets the choice "Intelligent"; the Japanese text of the
+ size slider says what it does, placing where the overlap is least, in place of "smart placement", the old name of
+ that, to tell it from this. Can be turned off at run time (antibody xfwm4-intelligent-placement).
+ .
+ The free space and the hidden share are found on a grid of at most 64 x 64 cells over the work area, each row one
+ 64-bit word (512 bytes on the stack, nothing allocated), worked only where the rows change: rough, but a few
+ microseconds, about the same for 4 windows or 1000.
+
+diff -ruN a/defaults/defaults b/defaults/defaults
+--- a/defaults/defaults	2026-12-19 05:52:51.601735144 +0900
++++ b/defaults/defaults	2026-12-19 09:10:01.760683742 +0900
+@@ -32,6 +32,7 @@
+ move_opacity=100
+ placement_mode=center
+ placement_ratio=20
++placement_intelligent_hide=20
+ popup_opacity=100
+ prevent_focus_stealing=false
+ raise_delay=250
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-19 05:52:51.728995888 +0900
++++ b/po/ja.po	2026-12-19 09:10:01.791014094 +0900
+@@ -549,7 +549,7 @@
+ 
+ #: settings-dialogs/xfwm4-tweaks-dialog.glade:696
+ msgid "_Minimum size of windows to trigger smart placement:"
+-msgstr "スマート配置を行うきっかけとなる最小のウィンドウサイズ(_M):"
++msgstr "重なりの最も少ない所に置く、最小のウィンドウサイズ(_M):"
+ 
+ #. Smart placement size
+ #: settings-dialogs/xfwm4-tweaks-dialog.glade:750
+@@ -571,6 +571,12 @@
+ msgid "Cascaded from the top _left, for every size of window"
+ msgstr "左上から少しずつずらして重ねる (大きさにかかわらず)(_L)"
+ 
++msgid "_Intelligent: in the center, else in the largest free space, else cascaded"
++msgstr "インテリジェント配置 (中央 → 空いている所 → ずらして重ねる)(_I)"
++
++msgid "Cascade instead when the new window or another one would be _covered by at least:"
++msgstr "新しいウィンドウかほかのウィンドウがこの割合以上重なるなら、ずらして重ねる(_C):"
++
+ #: settings-dialogs/xfwm4-tweaks-dialog.glade:859
+ msgid "_Placement"
+ msgstr "配置(_P)"
+diff -ruN a/settings-dialogs/tweaks-settings.c b/settings-dialogs/tweaks-settings.c
+--- a/settings-dialogs/tweaks-settings.c	2026-12-19 05:55:52.906436437 +0900
++++ b/settings-dialogs/tweaks-settings.c	2026-12-19 09:10:09.240840168 +0900
+@@ -141,13 +141,13 @@
+     }
+ }
+ 
+-/* Antibody xfwm4-cascade: every window is cascaded, so the size for smart placement does not apply */
++/* Antibody xfwm4-cascade and xfwm4-intelligent-placement: they place windows of every size, so the size
++ * for the placement with the least overlap does not apply; each choice is hidden when its switch is off */
+ static gboolean
+-antibody_cascade_disabled (void)
++antibody_placement_disabled (const gchar *name)
+ {
+-    static gint disabled = -1;
++    gint disabled;
+ 
+-    if (disabled < 0)
+     {
+         GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
+         gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
+@@ -169,7 +169,7 @@
+         names = g_strsplit (all->str, ",", -1);
+         disabled = 0;
+         for (i = 0; names[i] != NULL; i++)
+-            if (!strcmp (g_strstrip (names[i]), "xfwm4-cascade"))
++            if (!strcmp (g_strstrip (names[i]), name))
+                 disabled = 1;
+         g_strfreev (names);
+         g_string_free (all, TRUE);
+@@ -177,16 +177,44 @@
+     return disabled;
+ }
+ 
++/* the slider of the share that sends a window to the cascade moves in steps of 5 percent */
++static gboolean
++cb_intelligent_hide_change_value (GtkRange *range, GtkScrollType scroll, gdouble value, gpointer user_data)
++{
++    gdouble step = 5.0;
++
++    value = CLAMP (step * (gint) ((value + step / 2) / step), 0.0, 50.0);
++    if (gtk_range_get_value (range) != value)
++    {
++        gtk_range_set_value (range, value);
++    }
++    return TRUE;
++}
++
++static gchar *
++cb_intelligent_hide_format_value (GtkScale *scale, gdouble value, gpointer user_data)
++{
++    return g_strdup_printf ("%d%%", (gint) value);
++}
++
+ static void
+ cb_activate_placement_cascade_radio_toggled (GtkToggleButton *toggle, XfconfChannel *channel)
+ {
+-    gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-ratio-label"),
+-                              !gtk_toggle_button_get_active (toggle));
+-    gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-ratio-box"),
+-                              !gtk_toggle_button_get_active (toggle));
++    /* the size for the placement with the least overlap applies to neither choice */
++    gboolean any = gtk_toggle_button_get_active (toggle)
++                   || gtk_toggle_button_get_active (g_object_get_data (G_OBJECT (toggle), "placement-other-option"));
++
++    gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-ratio-label"), !any);
++    gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-ratio-box"), !any);
++    if (g_object_get_data (G_OBJECT (toggle), "placement-intelligent-hide-box"))
++    {
++        /* the share that sends a window to the cascade belongs to the intelligent placement */
++        gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-intelligent-hide-box"),
++                                  gtk_toggle_button_get_active (toggle));
++    }
+     if (gtk_toggle_button_get_active (toggle))
+     {
+-        xfconf_channel_set_string (channel, "/general/placement_mode", "cascade");
++        xfconf_channel_set_string (channel, "/general/placement_mode", g_object_get_data (G_OBJECT (toggle), "placement-mode"));
+     }
+ }
+ 
+@@ -242,7 +270,8 @@
+     value = xfconf_channel_get_string (channel, "/general/placement_mode", "center");
+     gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder,
+                                   !strcmp (value, "mouse") ? "placement_mouse_option"
+-                                  : !strcmp (value, "cascade") && !antibody_cascade_disabled () ? "placement_cascade_option"
++                                  : !strcmp (value, "cascade") && !antibody_placement_disabled ("xfwm4-cascade") ? "placement_cascade_option"
++                                  : !strcmp (value, "intelligent") && !antibody_placement_disabled ("xfwm4-intelligent-placement") ? "placement_intelligent_option"
+                                   : "placement_center_option")), TRUE);
+     g_free (value);
+ }
+@@ -301,6 +330,7 @@
+     GtkWidget *placement_center_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_center_option"));
+     GtkWidget *placement_mouse_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_mouse_option"));
+     GtkWidget *placement_cascade_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_cascade_option"));
++    GtkWidget *placement_intelligent_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_intelligent_option"));
+ 
+     /* Compositing tab */
+     GtkWidget *use_compositing_check = GTK_WIDGET (gtk_builder_get_object (builder, "use_compositing_check"));
+@@ -359,7 +389,7 @@
+         gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_center_option), FALSE);
+         gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_mouse_option), TRUE);
+     }
+-    if (antibody_cascade_disabled ())
++    if (antibody_placement_disabled ("xfwm4-cascade"))
+     {
+         gtk_widget_set_no_show_all (placement_cascade_option, TRUE);
+         gtk_widget_hide (placement_cascade_option);
+@@ -368,6 +398,15 @@
+     {
+         gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_cascade_option), TRUE);
+     }
++    if (antibody_placement_disabled ("xfwm4-intelligent-placement"))
++    {
++        gtk_widget_set_no_show_all (placement_intelligent_option, TRUE);
++        gtk_widget_hide (placement_intelligent_option);
++    }
++    else if (!strcmp (default_placement, "intelligent"))
++    {
++        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_intelligent_option), TRUE);
++    }
+     g_free (default_placement);
+ 
+     /* not so easy properties */
+@@ -395,16 +434,36 @@
+                       "toggled",
+                       G_CALLBACK (cb_activate_placement_mouse_radio_toggled),
+                       xfwm4_channel);
+-    g_object_set_data (G_OBJECT (placement_cascade_option), "placement-ratio-label", gtk_builder_get_object (builder, "label8"));
+-    g_object_set_data (G_OBJECT (placement_cascade_option), "placement-ratio-box", gtk_builder_get_object (builder, "alignment4"));
+-    gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "label8")),
+-                              !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_cascade_option)));
+-    gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "alignment4")),
+-                              !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_cascade_option)));
+-    g_signal_connect (G_OBJECT (placement_cascade_option),
+-                      "toggled",
+-                      G_CALLBACK (cb_activate_placement_cascade_radio_toggled),
+-                      xfwm4_channel);
++    {
++        GtkWidget *options[2] = { placement_cascade_option, placement_intelligent_option };
++        const gchar *modes[2] = { "cascade", "intelligent" };
++        gboolean any = gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_cascade_option))
++                       || gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_intelligent_option));
++        gint i;
++
++        for (i = 0; i < 2; i++)
++        {
++            g_object_set_data (G_OBJECT (options[i]), "placement-mode", (gpointer) modes[i]);
++            g_object_set_data (G_OBJECT (options[i]), "placement-other-option", options[1 - i]);
++            g_object_set_data (G_OBJECT (options[i]), "placement-ratio-label", gtk_builder_get_object (builder, "label8"));
++            g_object_set_data (G_OBJECT (options[i]), "placement-ratio-box", gtk_builder_get_object (builder, "alignment4"));
++            g_signal_connect (G_OBJECT (options[i]),
++                              "toggled",
++                              G_CALLBACK (cb_activate_placement_cascade_radio_toggled),
++                              xfwm4_channel);
++        }
++        gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "label8")), !any);
++        gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "alignment4")), !any);
++        g_object_set_data (G_OBJECT (placement_intelligent_option), "placement-intelligent-hide-box",
++                           gtk_builder_get_object (builder, "placement_intelligent_hide_box"));
++        gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "placement_intelligent_hide_box")),
++                                  gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_intelligent_option)));
++        if (antibody_placement_disabled ("xfwm4-intelligent-placement"))
++        {
++            gtk_widget_set_no_show_all (GTK_WIDGET (gtk_builder_get_object (builder, "placement_intelligent_hide_box")), TRUE);
++            gtk_widget_hide (GTK_WIDGET (gtk_builder_get_object (builder, "placement_intelligent_hide_box")));
++        }
++    }
+     g_signal_connect (G_OBJECT (use_compositing_check),
+                       "toggled",
+                       G_CALLBACK (cb_use_compositing_check_button_toggled),
+@@ -528,6 +587,22 @@
+                             "/general/placement_ratio",
+                             G_TYPE_INT,
+                             (GObject *) gtk_range_get_adjustment (GTK_RANGE (placement_ratio_scale)), "value");
++    xfconf_g_property_bind (xfwm4_channel,
++                            "/general/placement_intelligent_hide",
++                            G_TYPE_INT,
++                            (GObject *) gtk_range_get_adjustment (GTK_RANGE (gtk_builder_get_object (builder, "placement_intelligent_hide_scale"))), "value");
++    {
++        /* 0 to 50 percent in steps of 5 */
++        GObject *scale = gtk_builder_get_object (builder, "placement_intelligent_hide_scale");
++        gint i;
++
++        for (i = 0; i <= 50; i += 25)
++        {
++            gtk_scale_add_mark (GTK_SCALE (scale), i, GTK_POS_BOTTOM, NULL);
++        }
++        g_signal_connect (scale, "change-value", G_CALLBACK (cb_intelligent_hide_change_value), NULL);
++        g_signal_connect (scale, "format-value", G_CALLBACK (cb_intelligent_hide_format_value), NULL);
++    }
+ 
+     /* Compositing tab */
+     xfconf_g_property_bind (xfwm4_channel,
+diff -ruN a/settings-dialogs/xfwm4-tweaks-dialog.glade b/settings-dialogs/xfwm4-tweaks-dialog.glade
+--- a/settings-dialogs/xfwm4-tweaks-dialog.glade	2026-12-19 05:52:51.724926355 +0900
++++ b/settings-dialogs/xfwm4-tweaks-dialog.glade	2026-12-19 09:10:02.009850300 +0900
+@@ -45,6 +45,12 @@
+     <property name="step_increment">1</property>
+     <property name="page_increment">4</property>
+   </object>
++  <object class="GtkAdjustment" id="adjustment_intelligent_hide">
++    <property name="upper">50</property>
++    <property name="value">20</property>
++    <property name="step_increment">5</property>
++    <property name="page_increment">10</property>
++  </object>
+   <object class="GtkImage" id="image1">
+     <property name="visible">True</property>
+     <property name="can_focus">False</property>
+@@ -897,6 +903,69 @@
+                                 <property name="position">2</property>
+                               </packing>
+                             </child>
++                            <child>
++                              <object class="GtkRadioButton" id="placement_intelligent_option">
++                                <property name="label" translatable="yes">_Intelligent: in the center, else in the largest free space, else cascaded</property>
++                                <property name="use_action_appearance">False</property>
++                                <property name="visible">True</property>
++                                <property name="can_focus">True</property>
++                                <property name="receives_default">False</property>
++                                <property name="use_underline">True</property>
++                                <property name="draw_indicator">True</property>
++                                <property name="group">placement_center_option</property>
++                              </object>
++                              <packing>
++                                <property name="expand">True</property>
++                                <property name="fill">True</property>
++                                <property name="position">3</property>
++                              </packing>
++                            </child>
++                            <child>
++                              <object class="GtkBox" id="placement_intelligent_hide_box">
++                                <property name="visible">True</property>
++                                <property name="can_focus">False</property>
++                                <property name="orientation">horizontal</property>
++                                <property name="spacing">6</property>
++                                <property name="margin_start">24</property>
++                                <child>
++                                  <object class="GtkLabel" id="placement_intelligent_hide_label">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">False</property>
++                                    <property name="xalign">0</property>
++                                    <property name="label" translatable="yes">Cascade instead when the new window or another one would be _covered by at least:</property>
++                                    <property name="use_underline">True</property>
++                                    <property name="mnemonic_widget">placement_intelligent_hide_scale</property>
++                                  </object>
++                                  <packing>
++                                    <property name="expand">False</property>
++                                    <property name="fill">False</property>
++                                    <property name="position">0</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkScale" id="placement_intelligent_hide_scale">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">True</property>
++                                    <property name="orientation">horizontal</property>
++                                    <property name="adjustment">adjustment_intelligent_hide</property>
++                                    <property name="restrict_to_fill_level">False</property>
++                                    <property name="digits">0</property>
++                                    <property name="draw_value">True</property>
++                                    <property name="value_pos">right</property>
++                                  </object>
++                                  <packing>
++                                    <property name="expand">True</property>
++                                    <property name="fill">True</property>
++                                    <property name="position">1</property>
++                                  </packing>
++                                </child>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="fill">False</property>
++                                <property name="position">4</property>
++                              </packing>
++                            </child>
+                           </object>
+                         </child>
+                       </object>
+diff -ruN a/src/placement.c b/src/placement.c
+--- a/src/placement.c	2026-12-19 09:36:02.334017536 +0900
++++ b/src/placement.c	2026-12-19 10:00:17.675778805 +0900
+@@ -27,6 +27,8 @@
+ #include <X11/Xlib.h>
+ #include <X11/Xutil.h>
+ #include <glib.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <libxfce4util/libxfce4util.h>
+ 
+ #include <common/xfwm-common.h>
+@@ -1046,6 +1048,557 @@
+     cascade_last.start = start;
+ }
+ 
++/* Antibody xfwm4-intelligent-placement: a window that leaves its position to the system goes, in this
++ * order of preference,
++ *  1. to the first free one of the slots around the center of the work area: on each axis, as
++ *     many slots side by side as the window fits into the whole work area (no step away from
++ *     the edges here), at most INTEL_SLOTS (more in a row would rather go on the other axis),
++ *     centered as a row; taken from the middle out, before (left, up) then after (right,
++ *     down): 2 1 3 or 1 2; on both axes, the slots nearer the center first, then the left, then
++ *     the upper one (column by column, as GNOME); a slot is free when the window there would
++ *     cover no other window;
++ *  1.5. only with a panel that hides itself (the work area is taken less it, see intelPanelArea),
++ *     for a window that fits the work area only with the panel's band: one slot in the middle of
++ *     that axis of the whole, the slots as in 1 on the other;
++ *  2. to the middle of the largest free space, one step away from the edges of the work area;
++ *  3. where it lies least over the other windows, one step away from the edges, when less than
++ *     placement_intelligent_hide percent (0 to 50 in steps of 5, 20 by default) of it lies over them
++ *     and it covers less than that share of each one of them;
++ * and else it is cascaded (cascadePlacement). The other windows are the normal windows on the
++ * workspace that are not minimized.
++ *
++ * Steps 2 and 3 are rough and fast: they work on a grid of at most INTEL_GRID x INTEL_GRID cells
++ * over the work area less a step at the edges, each row of it one 64-bit word whose bits are the
++ * cells a window covers (the OR of the windows over the row, so that where they overlap counts
++ * once). The grid is 512 bytes on the stack and nothing is allocated; the time is one pass over
++ * the windows plus a few passes over the cells, whatever the number of windows. For step 2 a cell
++ * is taken when a window covers any of it, so that a free space there is free indeed; for step 3 a
++ * cell is covered when its middle is. */
++#define INTEL_GRID 64
++#define INTEL_SLOTS 3
++
++/* whether c2 is one of the other windows for the window c */
++static gboolean
++intelIsOther (Client * c, Client * c2)
++{
++    return (c2 != c) && (c2->type & WINDOW_REGULAR_FOCUSABLE) && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)
++        && ((c2->win_workspace == c->win_workspace) || FLAG_TEST (c2->flags, CLIENT_FLAG_STICKY));
++}
++
++/* whether (x0,y0)-(x1,y1) covers none of the other windows */
++static gboolean
++intelFree (Client * c, gint x0, gint y0, gint x1, gint y1)
++{
++    ScreenInfo *screen_info = c->screen_info;
++    Client *c2;
++    guint i;
++
++    for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
++    {
++        if (intelIsOther (c, c2) && (frameExtentX (c2) < x1) && (frameExtentX (c2) + frameExtentWidth (c2) > x0)
++            && (frameExtentY (c2) < y1) && (frameExtentY (c2) + frameExtentHeight (c2) > y0))
++        {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/* The slot r (0 first) of k slots of the size s side by side around the center, as taken from the
++ * middle out, before then after: its place as twice the distance from the center in slots, signed
++ * (odd k: 0, -2, 2, -4, ...; even k: -1, 1, -3, 3, ...). */
++static gint
++intelSlotPlace (gint r, gint k)
++{
++    if (k % 2)
++    {
++        return (r % 2) ? -(r + 1) : r;
++    }
++    return (r % 2) ? r : -(r + 1);
++}
++
++/* where the slot at the place p starts, for the size s, on the axis from a0 of the length len: an
++ * odd number of slots goes out from the window in the middle, an even one from the center line */
++static gint
++intelSlotStart (gint p, gint s, gint a0, gint len)
++{
++    if (p % 2)
++    {
++        gint mid = a0 + len / 2;
++
++        return (p < 0) ? mid - s - ((-p - 1) / 2) * s : mid + ((p - 1) / 2) * s;
++    }
++    return a0 + (len - s) / 2 + (p / 2) * s;
++}
++
++typedef struct
++{
++    gint px, py;
++    gint64 dist;
++} IntelSlot;
++
++/* nearer the center first, then the left, then the upper one (column by column, as GNOME) */
++static int
++intelSlotCompare (const void *a, const void *b)
++{
++    const IntelSlot *sa = a, *sb = b;
++
++    if (sa->dist != sb->dist) return (sa->dist < sb->dist) ? -1 : 1;
++    if (sa->px != sb->px) return (sa->px < sb->px) ? -1 : 1;
++    return (sa->py > sb->py) - (sa->py < sb->py);
++}
++
++/* whether (x0,y0)-(x1,y1) would cover limit percent or more of one of the other windows */
++static gboolean
++intelHidesOne (Client * c, gint x0, gint y0, gint x1, gint y1, gint limit)
++{
++    ScreenInfo *screen_info;
++    Client *c2;
++    guint i;
++
++    if (c == NULL)
++    {
++        return FALSE;
++    }
++    screen_info = c->screen_info;
++    for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
++    {
++        gint64 ow, oh, area;
++
++        if (!intelIsOther (c, c2))
++        {
++            continue;
++        }
++        ow = MIN (x1, frameExtentX (c2) + frameExtentWidth (c2)) - MAX (x0, frameExtentX (c2));
++        oh = MIN (y1, frameExtentY (c2) + frameExtentHeight (c2)) - MAX (y0, frameExtentY (c2));
++        area = (gint64) frameExtentWidth (c2) * frameExtentHeight (c2);
++        if ((ow > 0) && (oh > 0) && (area > 0) && (100 * ow * oh >= (gint64) limit * area))
++        {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++/* The grid over (ax0,ay0)-(ax1,ay1): nx x ny cells of cw x ch pixels (the last ones may be cut);
++ * bit i of row[j] is the cell in column i of row j. */
++typedef struct
++{
++    gint ax0, ay0, ax1, ay1, cw, ch, nx, ny;
++    guint64 row[INTEL_GRID];
++} IntelGrid;
++
++static void
++intelGridInit (IntelGrid *grid, gint ax0, gint ay0, gint ax1, gint ay1)
++{
++    grid->ax0 = ax0;
++    grid->ay0 = ay0;
++    grid->ax1 = ax1;
++    grid->ay1 = ay1;
++    grid->cw = MAX ((ax1 - ax0 + INTEL_GRID - 1) / INTEL_GRID, 1);
++    grid->ch = MAX ((ay1 - ay0 + INTEL_GRID - 1) / INTEL_GRID, 1);
++    grid->nx = (ax1 - ax0 + grid->cw - 1) / grid->cw;
++    grid->ny = (ay1 - ay0 + grid->ch - 1) / grid->ch;
++    memset (grid->row, 0, sizeof (grid->row));
++}
++
++/* the bits c0 to c1, not included */
++static guint64
++intelMask (gint c0, gint c1)
++{
++    guint64 upto = (c1 >= 64) ? ~G_GUINT64_CONSTANT (0) : ((G_GUINT64_CONSTANT (1) << c1) - 1);
++
++    return upto & ~((G_GUINT64_CONSTANT (1) << c0) - 1);
++}
++
++/* the cells (c0 to c1, not included) along one axis that the span v0-v1 covers: every cell it
++ * touches when out is set, else the cells whose middle it covers */
++static gboolean
++intelSpan (gint v0, gint v1, gint a0, gint size, gint cells, gboolean out, gint *c0, gint *c1)
++{
++    gint half = out ? 0 : size / 2;
++
++    *c0 = (v0 <= a0) ? 0 : (v0 - a0 + half) / size;
++    *c1 = (v1 <= a0) ? 0 : (v1 - a0 + (out ? size - 1 : half)) / size;
++    *c0 = MIN (*c0, cells);
++    *c1 = MIN (*c1, cells);
++    return *c1 > *c0;
++}
++
++/* the window (x0,y0)-(x1,y1) goes into the rows of the grid */
++static void
++intelCoverRect (IntelGrid *grid, gint x0, gint y0, gint x1, gint y1, gboolean out)
++{
++    gint i0, i1, j0, j1, j;
++
++    if (intelSpan (x0, x1, grid->ax0, grid->cw, grid->nx, out, &i0, &i1)
++        && intelSpan (y0, y1, grid->ay0, grid->ch, grid->ny, out, &j0, &j1))
++    {
++        guint64 mask = intelMask (i0, i1);
++
++        for (j = j0; j < j1; j++)
++        {
++            grid->row[j] |= mask;
++        }
++    }
++}
++
++static void
++intelCover (IntelGrid *grid, Client * c, gboolean out)
++{
++    ScreenInfo *screen_info = c->screen_info;
++    Client *c2;
++    guint i;
++
++    memset (grid->row, 0, sizeof (grid->row));
++    for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
++    {
++        if (intelIsOther (c, c2))
++        {
++            intelCoverRect (grid, frameExtentX (c2), frameExtentY (c2),
++                            frameExtentX (c2) + frameExtentWidth (c2), frameExtentY (c2) + frameExtentHeight (c2), out);
++        }
++    }
++}
++
++/* 2. the largest free rectangle of cells that has room for w x h. Row by row from the top, each
++ * column keeps the row where its free cells start (a histogram), and a stack gives every largest
++ * rectangle that ends on the row; the middle of the best for the window goes to x, y. A row that
++ * is the same as the next one is skipped: the rectangles ending there go on into the next one. So
++ * only the rows where a window starts or ends cost more than a word compare, and only the columns
++ * that change there are touched. */
++static gboolean
++intelLargestFree (const IntelGrid *grid, gint w, gint h, gint *x, gint *y)
++{
++    guint8 start[INTEL_GRID], stack_c[INTEL_GRID + 1], stack_h[INTEL_GRID + 1];
++    gint i, j, top;
++    guint64 prev = 0;
++    gint64 best = 0;
++
++    memset (start, 0, sizeof (start));
++    for (j = 0; j < grid->ny; j++)
++    {
++        guint64 now = grid->row[j], flip = now ^ prev;
++        gint bottom;
++
++        /* a column covered here starts its free cells below; one freed here starts them here */
++        while (flip)
++        {
++            gint c = __builtin_ctzll (flip);
++
++            start[c] = ((now >> c) & 1) ? j + 1 : j;
++            flip &= flip - 1;
++        }
++        prev = now;
++        if ((j + 1 < grid->ny) && (grid->row[j + 1] == now))
++        {
++            continue;
++        }
++
++        bottom = MIN (grid->ay0 + (j + 1) * grid->ch, grid->ay1);
++        top = 0;
++        for (i = 0; i <= grid->nx; i++)
++        {
++            gint bar = ((i < grid->nx) && !((now >> i) & 1)) ? j + 1 - start[i] : 0;
++            gint left = i;
++
++            while ((top > 0) && (stack_h[top - 1] >= bar))
++            {
++                gint bc = stack_c[top - 1], bh = stack_h[top - 1];
++                gint px0 = grid->ax0 + bc * grid->cw;
++                gint px1 = MIN (grid->ax0 + i * grid->cw, grid->ax1);
++                gint py0 = grid->ay0 + (j + 1 - bh) * grid->ch;
++
++                top--;
++                if ((px1 - px0 >= w) && (bottom - py0 >= h) && ((gint64) (px1 - px0) * (bottom - py0) > best))
++                {
++                    best = (gint64) (px1 - px0) * (bottom - py0);
++                    *x = px0 + (px1 - px0 - w) / 2;
++                    *y = py0 + (bottom - py0 - h) / 2;
++                }
++                left = bc;
++            }
++            stack_c[top] = left;
++            stack_h[top] = bar;
++            top++;
++        }
++    }
++    return best > 0;
++}
++
++/* the places of the window wc x hc cells whose bottom row is in ja to jb, all of which hide the
++ * same: the row nearest (my) and every column, against the best so far */
++static void
++intelWeighRun (Client * c, const IntelGrid *grid, const gint16 *col, gint wc, gint hc, gint ja, gint jb, gint w,
++               gint h, gint mx, gint my, gint limit, gint *best, gint64 *best_dist, gint *x, gint *y)
++{
++    gint i, j, s, py, k;
++    gint64 dy;
++
++    /* the top of the window nearest my - h / 2, within the run */
++    j = (my - h / 2 - grid->ay0 + grid->ch / 2) / grid->ch + hc - 1;
++    j = CLAMP (j, ja, jb);
++    py = MIN (grid->ay0 + (j + 1 - hc) * grid->ch, grid->ay1 - h);
++    for (k = MAX (j - 1, ja); k <= MIN (j + 1, jb); k++)
++    {
++        gint q = MIN (grid->ay0 + (k + 1 - hc) * grid->ch, grid->ay1 - h);
++
++        if (ABS (q + h / 2 - my) < ABS (py + h / 2 - my))
++        {
++            py = q;
++        }
++    }
++    dy = ABS (py + h / 2 - my);
++
++    for (s = 0, i = 0; i < wc; i++)
++    {
++        s += col[i];
++    }
++    for (i = 0; i + wc <= grid->nx; i++)
++    {
++        gint px = MIN (grid->ax0 + i * grid->cw, grid->ax1 - w);
++        gint64 dist = ABS (px + w / 2 - mx) + dy;
++
++        /* only a place that would be the best so far is weighed window by window */
++        if (((*best < 0) || (s < *best) || ((s == *best) && (dist < *best_dist)))
++            && !intelHidesOne (c, px, py, px + w, py + h, limit))
++        {
++            *best = s;
++            *best_dist = dist;
++            *x = px;
++            *y = py;
++        }
++        if (i + wc < grid->nx)
++        {
++            s += col[i + wc] - col[i];
++        }
++    }
++}
++
++/* 3. where the window w x h lies least over the other windows, then where its middle is nearest
++ * (mx, my), when less than limit percent of it lies over them and it covers less than that share of
++ * each of them (the windows of c; with no c, not that). Each column keeps how many covered cells it
++ * has in the rows the window spans, changed only where the row coming in and the row going out
++ * differ; while they do not, every place in the run of rows is the same, and the run is weighed
++ * once. */
++static gboolean
++intelLeastHidden (Client * c, const IntelGrid *grid, gint w, gint h, gint mx, gint my, gint limit, gint *x, gint *y)
++{
++    gint16 col[INTEL_GRID];
++    gint wc, hc, best = -1, j, run = -1;
++    gint64 best_dist = 0;
++
++    wc = MAX (MIN ((w + grid->cw / 2) / grid->cw, grid->nx), 1);
++    hc = MAX (MIN ((h + grid->ch / 2) / grid->ch, grid->ny), 1);
++    memset (col, 0, sizeof (col));
++    for (j = 0; j < grid->ny; j++)
++    {
++        guint64 in = grid->row[j], out = (j >= hc) ? grid->row[j - hc] : 0, bits;
++
++        if ((in != out) && (run >= 0))
++        {
++            intelWeighRun (c, grid, col, wc, hc, run, j - 1, w, h, mx, my, limit, &best, &best_dist, x, y);
++            run = -1;
++        }
++        for (bits = in & ~out; bits; bits &= bits - 1)
++        {
++            col[__builtin_ctzll (bits)]++;
++        }
++        for (bits = out & ~in; bits; bits &= bits - 1)
++        {
++            col[__builtin_ctzll (bits)]--;
++        }
++        if ((j + 1 >= hc) && (run < 0))
++        {
++            run = j;
++        }
++    }
++    if (run >= 0)
++    {
++        intelWeighRun (c, grid, col, wc, hc, run, grid->ny - 1, w, h, mx, my, limit, &best, &best_dist, x, y);
++    }
++    return (best >= 0) && ((gint64) best * 100 < (gint64) limit * wc * hc);
++}
++
++/* steps 1 to 3; FALSE when the window is to be cascaded */
++/* the first free one of kx x ky slots of w x h around the center of (x0,y0) len_x x len_y */
++static gboolean
++intelTrySlots (Client * c, gint x0, gint len_x, gint kx, gint y0, gint len_y, gint ky, gint w, gint h,
++               gint *x, gint *y)
++{
++    IntelSlot sl[INTEL_SLOTS * INTEL_SLOTS];
++    gint ns = 0, a, b, i;
++
++    for (a = 0; a < kx; a++)
++    {
++        for (b = 0; b < ky; b++)
++        {
++            gint px = intelSlotPlace (a, kx), py = intelSlotPlace (b, ky);
++
++            sl[ns].px = px;
++            sl[ns].py = py;
++            sl[ns].dist = (gint64) px * w * px * w + (gint64) py * h * py * h;
++            ns++;
++        }
++    }
++    qsort (sl, ns, sizeof (IntelSlot), intelSlotCompare);
++    for (i = 0; i < ns; i++)
++    {
++        *x = intelSlotStart (sl[i].px, w, x0, len_x);
++        *y = intelSlotStart (sl[i].py, h, y0, len_y);
++        if (intelFree (c, *x, *y, *x + w, *y + h))
++        {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++static gboolean
++intelFreePlacement (Client * c, int full_x, int full_y, int full_w, int full_h, const GdkRectangle * whole)
++{
++    IntelGrid grid;
++    gint m, w, h, x = 0, y = 0, ax0, ay0, ax1, ay1;
++    gboolean placed = FALSE;
++
++    g_return_val_if_fail (c != NULL, FALSE);
++
++    m = frameDecorationTop (c->screen_info);
++    if (m < 8)
++    {
++        m = 24;
++    }
++    w = frameExtentWidth (c);
++    h = frameExtentHeight (c);
++    ax0 = full_x + m;
++    ay0 = full_y + m;
++    ax1 = full_x + full_w - m;
++    ay1 = full_y + full_h - m;
++    /* 1. the slots around the center, over the whole work area */
++    if ((w <= full_w) && (h <= full_h))
++    {
++        placed = intelTrySlots (c, full_x, full_w, CLAMP (full_w / w, 1, INTEL_SLOTS),
++                                full_y, full_h, CLAMP (full_h / h, 1, INTEL_SLOTS), w, h, &x, &y);
++    }
++    /* 1.5. a window too large for the work area less a panel that hides itself, but not for the
++     * work area with it: on the panel's axis one slot in the middle of the whole, on the other the
++     * slots as in 1 (it covers the panel, which then hides, as it could not be kept off anyway) */
++    else if ((whole != NULL) && (w <= whole->width) && (h <= whole->height))
++    {
++        gboolean wide = (w > full_w), high = (h > full_h);
++
++        placed = intelTrySlots (c, wide ? whole->x : full_x, wide ? whole->width : full_w,
++                                wide ? 1 : CLAMP (full_w / w, 1, INTEL_SLOTS),
++                                high ? whole->y : full_y, high ? whole->height : full_h,
++                                high ? 1 : CLAMP (full_h / h, 1, INTEL_SLOTS), w, h, &x, &y);
++        if (!placed)
++        {
++            return FALSE;
++        }
++    }
++    else
++    {
++        return FALSE;
++    }
++
++    /* 2. and 3. one step away from the edges */
++    if (!placed && ((ax1 - ax0 < w) || (ay1 - ay0 < h)))
++    {
++        return FALSE;
++    }
++    intelGridInit (&grid, ax0, ay0, ax1, ay1);
++
++    /* 2. the middle of the largest free space */
++    if (!placed)
++    {
++        intelCover (&grid, c, TRUE);
++        placed = intelLargestFree (&grid, w, h, &x, &y);
++    }
++
++    /* 3. where it hides the least of the other windows */
++    if (!placed)
++    {
++        intelCover (&grid, c, FALSE);
++        placed = intelLeastHidden (c, &grid, w, h, full_x + full_w / 2, full_y + full_h / 2,
++                                   c->screen_info->params->placement_intelligent_hide, &x, &y);
++    }
++
++    if (placed)
++    {
++        c->x = x + frameExtentLeft (c);
++        c->y = y + frameExtentTop (c);
++    }
++    return placed;
++}
++
++/* Antibody xfwm4-intelligent-placement (and the cascade): the work area less the panels. A panel
++ * that hides itself reserves no strut, so the work area is the whole monitor, and a window placed
++ * on the panel makes it hide; the intelligent placement and the cascade keep off its band. A panel
++ * is a dock window along an edge, at least half as long as that edge; while it is hidden only a
++ * thin strip of it is left, and the band it had when last seen whole on that edge is kept off. */
++#define INTEL_PANEL_THIN 4
++static gint intel_panel_seen[4];
++
++static void
++intelPanelArea (Client * c, GdkRectangle * area)
++{
++    ScreenInfo *screen_info;
++    Client *c2;
++    guint i;
++    gint band[4] = { 0, 0, 0, 0 }, e;
++    gint ax1 = area->x + area->width, ay1 = area->y + area->height;
++
++    screen_info = c->screen_info;
++    for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
++    {
++        gint x0, y0, x1, y1, t;
++
++        if ((c2 == c) || !(c2->type & WINDOW_DOCK) || !FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))
++        {
++            continue;
++        }
++        x0 = MAX (frameExtentX (c2), area->x);
++        y0 = MAX (frameExtentY (c2), area->y);
++        x1 = MIN (frameExtentX (c2) + frameExtentWidth (c2), ax1);
++        y1 = MIN (frameExtentY (c2) + frameExtentHeight (c2), ay1);
++        if ((x1 <= x0) || (y1 <= y0))
++        {
++            continue;
++        }
++        /* 0 top, 1 bottom, 2 left, 3 right */
++        if ((x1 - x0) * 2 >= area->width && (y0 == area->y || y1 == ay1) && (y1 - y0) * 2 < area->height)
++        {
++            e = (y0 == area->y) ? 0 : 1;
++            t = y1 - y0;
++        }
++        else if ((y1 - y0) * 2 >= area->height && (x0 == area->x || x1 == ax1) && (x1 - x0) * 2 < area->width)
++        {
++            e = (x0 == area->x) ? 2 : 3;
++            t = x1 - x0;
++        }
++        else
++        {
++            continue;
++        }
++        if (t > INTEL_PANEL_THIN)
++        {
++            intel_panel_seen[e] = t;
++        }
++        else
++        {
++            t = MAX (t, intel_panel_seen[e]);
++        }
++        band[e] = MAX (band[e], t);
++    }
++    if (band[0] + band[1] < area->height && band[2] + band[3] < area->width)
++    {
++        area->y += band[0];
++        area->height -= band[0] + band[1];
++        area->x += band[2];
++        area->width -= band[2] + band[3];
++    }
++}
++
+ void
+ clientInitPosition (Client * c)
+ {
+@@ -1124,8 +1677,30 @@
+      */
+     if (place)
+     {
+-        if ((screen_info->params->placement_mode == PLACE_CASCADE) && !antibody_disabled ("xfwm4-cascade"))
++        if ((screen_info->params->placement_mode == PLACE_INTELLIGENT) && !antibody_disabled ("xfwm4-intelligent-placement"))
+         {
++            GdkRectangle whole = full;
++
++            intelPanelArea (c, &full);
++            if (!intelFreePlacement (c, full.x, full.y, full.width, full.height,
++                                     (whole.width != full.width || whole.height != full.height) ? &whole : NULL))
++            {
++                if (!antibody_disabled ("xfwm4-cascade"))
++                {
++                    cascadePlacement (c, full.x, full.y, full.width, full.height);
++                }
++                else
++                {
++                    centerPlacement (c, full.x, full.y, full.width, full.height);
++                }
++            }
++        }
++        else if ((screen_info->params->placement_mode == PLACE_CASCADE) && !antibody_disabled ("xfwm4-cascade"))
++        {
++            if (!antibody_disabled ("xfwm4-intelligent-placement"))
++            {
++                intelPanelArea (c, &full);
++            }
+             cascadePlacement (c, full.x, full.y, full.width, full.height);
+         }
+         else if ((screen_info->params->placement_ratio >= 100) ||
+diff -ruN a/src/settings.c b/src/settings.c
+--- a/src/settings.c	2026-12-19 05:52:51.724533140 +0900
++++ b/src/settings.c	2026-12-19 09:10:02.294846660 +0900
+@@ -200,6 +200,10 @@
+     {
+         screen_info->params->placement_mode = PLACE_CASCADE;
+     }
++    else if (!g_ascii_strcasecmp ("intelligent", value))
++    {
++        screen_info->params->placement_mode = PLACE_INTELLIGENT;
++    }
+     else
+     {
+         screen_info->params->placement_mode = PLACE_CENTER;
+@@ -709,6 +713,13 @@
+     return;
+ }
+ 
++/* placement_intelligent_hide as xfconf may hold anything: rounded to the nearest 5 percent, 0 to 50 */
++static int
++intelHideShare (int value)
++{
++    return ((CLAMP (value, 0, 50) + 2) / 5) * 5;
++}
++
+ gboolean
+ loadSettings (ScreenInfo *screen_info)
+ {
+@@ -778,6 +789,7 @@
+         {"move_opacity", NULL, G_TYPE_INT, TRUE},
+         {"placement_mode", NULL, G_TYPE_STRING, TRUE},
+         {"placement_ratio", NULL, G_TYPE_INT, TRUE},
++        {"placement_intelligent_hide", NULL, G_TYPE_INT, TRUE},
+         {"popup_opacity", NULL, G_TYPE_INT, TRUE},
+         {"prevent_focus_stealing", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"raise_delay", NULL, G_TYPE_INT, TRUE},
+@@ -900,6 +912,8 @@
+         CLAMP (getIntValue ("popup_opacity", rc), 0, 100);
+     screen_info->params->placement_ratio =
+         CLAMP (getIntValue ("placement_ratio", rc), 0, 100);
++    screen_info->params->placement_intelligent_hide =
++        intelHideShare (getIntValue ("placement_intelligent_hide", rc));
+     screen_info->params->shadow_opacity =
+         CLAMP (getIntValue ("shadow_opacity", rc), 0, 100);
+     screen_info->params->show_app_icon =
+@@ -1351,6 +1365,10 @@
+                 {
+                     screen_info->params->placement_ratio = CLAMP (g_value_get_int(value), 0, 100);
+                 }
++                else if (!strcmp (name, "placement_intelligent_hide"))
++                {
++                    screen_info->params->placement_intelligent_hide = intelHideShare (g_value_get_int(value));
++                }
+                 else if (!strcmp (name, "cycle_tabwin_mode"))
+                 {
+                     screen_info->params->cycle_tabwin_mode = CLAMP (g_value_get_int(value), 0, 1);
+diff -ruN a/src/settings.h b/src/settings.h
+--- a/src/settings.h	2026-12-19 05:52:51.724241682 +0900
++++ b/src/settings.h	2026-12-19 09:10:02.302770765 +0900
+@@ -169,7 +169,8 @@
+ {
+     PLACE_MOUSE,
+     PLACE_CENTER,
+-    PLACE_CASCADE
++    PLACE_CASCADE,
++    PLACE_INTELLIGENT
+ };
+ 
+ struct _Settings
+@@ -199,6 +200,7 @@
+     int move_opacity;
+     int placement_mode;
+     int placement_ratio;
++    int placement_intelligent_hide;
+     int popup_opacity;
+     int raise_delay;
+     int resize_opacity;

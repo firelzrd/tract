@@ -1,0 +1,1 @@
+No authentication window flashes when nothing is asked (antibody polkit-no-empty-dialog). The patches name their author and license on top.

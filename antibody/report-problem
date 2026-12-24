@@ -1,0 +1,1550 @@
+#!/usr/bin/python3
+# Report a problem: take a picture or a recording of the screen, cut the recording and mark it,
+# say in three fields what was done, what should have happened and what happened instead,
+# look at all of it as it will be sent, then keep it in a folder of the user, or send it: the issue form
+# on GitHub opens in the browser, filled in, and the user submits it there.
+import copy
+import gettext
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.parse
+
+import cairo
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+gi.require_version('PangoCairo', '1.0')
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo
+
+_ = gettext.translation('antibodies', os.environ.get('ANTIBODY_LOCALEDIR', '/usr/share/locale'), fallback=True).gettext
+
+def N_(s):
+    return s
+
+
+ISSUES = 'https://github.com/firelzrd/tract/issues/new'
+URL_MAX = 7500      # GitHub refuses longer addresses
+FPS = 15            # frames a second of a recording and of its previews: stepping shows each recorded frame
+PREVIEW_W = 960     # widest preview frame
+REC_MAX = 300       # longest recording, in seconds
+COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#ffffff', '#000000']
+TOOLS = [('pen', N_('Pen')), ('rect', N_('Box')), ('arrow', N_('Arrow')), ('text', N_('Text')), ('eraser', N_('Eraser')), ('crop', N_('Crop'))]
+# sizes of each tool, in pixels of a 1080 lines high picture: the eraser is thick from the start
+SIZES = {'pen': (1, 40, 5), 'rect': (1, 40, 5), 'arrow': (1, 40, 6), 'text': (12, 160, 40), 'eraser': (4, 200, 48)}
+
+
+
+def rgba(hexcolor):
+    c = Gdk.RGBA(); c.parse(hexcolor)
+    return (c.red, c.green, c.blue, 1.0)
+
+
+def fmt_time(t):
+    return '%d:%04.1f' % (t // 60, t % 60)
+
+
+def run(cmd):
+    """The output of a command, or '' when it fails."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+# ---------------------------------------------------------------- compressing video
+
+# H.264 on the graphics hardware when it works here, else on the processor. Each is tried on a short
+# test picture, because an encoder can be built into ffmpeg and still have no device to run on.
+_encoder = None
+_encoder_lock = threading.Lock()
+
+
+def encoder_candidates():
+    for dev in sorted(f for f in os.listdir('/dev/dri') if f.startswith('renderD')) if os.path.isdir('/dev/dri') else []:
+        yield {'name': 'VA-API', 'global': ['-vaapi_device', '/dev/dri/' + dev], 'filter': 'format=nv12,hwupload',
+               'codec': ['-c:v', 'h264_vaapi', '-rc_mode', 'CQP', '-qp', '%(q)d']}
+    yield {'name': 'NVENC', 'global': [], 'filter': 'format=yuv420p',
+           'codec': ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '%(q)d', '-b:v', '0']}
+    yield {'name': 'Quick Sync', 'global': ['-init_hw_device', 'qsv=hw', '-filter_hw_device', 'hw'],
+           'filter': 'format=nv12,hwupload=extra_hw_frames=64', 'codec': ['-c:v', 'h264_qsv', '-global_quality', '%(q)d']}
+    yield {'name': 'CPU', 'global': [], 'filter': 'format=yuv420p',
+           'codec': ['-c:v', 'libx264', '-preset', '%(preset)s', '-crf', '%(q)d']}
+
+
+def encoder():
+    global _encoder
+    with _encoder_lock:
+        if _encoder is None:
+            for enc in encoder_candidates():
+                if enc['name'] == 'CPU':
+                    _encoder = enc; break
+                cmd = (['ffmpeg', '-v', 'error'] + enc['global'] +
+                       ['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=15:duration=0.4', '-vf', enc['filter']] +
+                       [a % {'q': 24, 'preset': 'veryfast'} for a in enc['codec']] + ['-f', 'null', '-'])
+                try:
+                    if subprocess.run(cmd, capture_output=True, timeout=15).returncode == 0:
+                        _encoder = enc; break
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        return _encoder
+
+
+def codec_args(q, preset):
+    return [a % {'q': q, 'preset': preset} for a in encoder()['codec']]
+
+
+# ---------------------------------------------------------------- the pictures of the buttons
+# Drawn here, in the color of the text, so that they look the same in every icon theme.
+
+def _letter(cr, text, x, y, size=11):
+    layout = PangoCairo.create_layout(cr)
+    fd = Pango.FontDescription('Sans Bold'); fd.set_absolute_size(size * Pango.SCALE)
+    layout.set_font_description(fd); layout.set_text(text, -1)
+    w, h = layout.get_pixel_size()
+    cr.move_to(x - w / 2, y - h / 2); PangoCairo.show_layout(cr, layout)
+
+
+def draw_icon(cr, name):
+    """Draws a 20 x 20 icon with the current source color."""
+    cr.set_line_width(1.8); cr.set_line_cap(cairo.LINE_CAP_ROUND); cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    if name == 'pen':
+        cr.save(); cr.translate(10, 10); cr.rotate(-math.pi / 4)
+        cr.rectangle(-4, -2.6, 11, 5.2); cr.stroke()
+        cr.move_to(-4, -2.6); cr.line_to(-9, 0); cr.line_to(-4, 2.6); cr.close_path(); cr.fill()
+        cr.restore()
+    elif name == 'rect':
+        cr.rectangle(3, 5, 14, 10); cr.stroke()
+    elif name == 'arrow':
+        cr.move_to(4, 16); cr.line_to(13, 7); cr.stroke()
+        cr.move_to(17, 3); cr.line_to(9, 5.5); cr.line_to(14.5, 11); cr.close_path(); cr.fill()
+    elif name == 'text':
+        cr.set_line_width(2.6); cr.move_to(4, 4); cr.line_to(16, 4); cr.move_to(10, 4); cr.line_to(10, 17); cr.stroke()
+    elif name == 'eraser':
+        cr.save(); cr.translate(10, 9); cr.rotate(-math.pi / 4)
+        cr.rectangle(-8, -4, 16, 8); cr.stroke(); cr.rectangle(-8, -4, 7, 8); cr.fill()
+        cr.restore(); cr.set_line_width(1.2); cr.move_to(3, 18); cr.line_to(17, 18); cr.stroke()
+    elif name in ('crop', 'uncrop'):
+        cr.move_to(6, 1.5); cr.line_to(6, 14); cr.line_to(18.5, 14)
+        cr.move_to(1.5, 6); cr.line_to(14, 6); cr.line_to(14, 18.5); cr.stroke()
+        if name == 'uncrop':
+            cr.set_line_width(2.2); cr.move_to(2.5, 17.5); cr.line_to(17.5, 2.5); cr.stroke()
+    elif name == 'clear':
+        cr.move_to(3.5, 5); cr.line_to(16.5, 5); cr.move_to(8, 5); cr.line_to(8, 2.5); cr.line_to(12, 2.5); cr.line_to(12, 5)
+        cr.move_to(5, 5); cr.line_to(6.2, 18); cr.line_to(13.8, 18); cr.line_to(15, 5)
+        cr.move_to(8.5, 8); cr.line_to(8.8, 15); cr.move_to(11.5, 8); cr.line_to(11.2, 15); cr.stroke()
+    elif name == 'start':
+        cr.move_to(7, 2.5); cr.line_to(3.5, 2.5); cr.line_to(3.5, 17.5); cr.line_to(7, 17.5); cr.stroke()
+        _letter(cr, 'A', 12.5, 10)
+    elif name == 'end':
+        cr.move_to(13, 2.5); cr.line_to(16.5, 2.5); cr.line_to(16.5, 17.5); cr.line_to(13, 17.5); cr.stroke()
+        _letter(cr, 'B', 7.5, 10)
+    elif name == 'still':
+        cr.move_to(2, 7); cr.line_to(2, 17); cr.line_to(18, 17); cr.line_to(18, 7); cr.line_to(13.5, 7)
+        cr.line_to(12, 4.5); cr.line_to(8, 4.5); cr.line_to(6.5, 7); cr.close_path(); cr.stroke()
+        cr.arc(10, 11.8, 3.2, 0, 2 * math.pi); cr.stroke()
+    elif name == 'video':
+        cr.rectangle(2, 5, 12, 10); cr.stroke()
+        cr.move_to(14, 8.5); cr.line_to(18.5, 5.5); cr.line_to(18.5, 14.5); cr.line_to(14, 11.5); cr.close_path(); cr.fill()
+
+
+def icon(name):
+    da = Gtk.DrawingArea(); da.set_size_request(20, 20)
+
+    def draw(da, cr):
+        c = da.get_style_context().get_color(da.get_state_flags())
+        cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+        draw_icon(cr, name)
+    da.connect('draw', draw)
+    return da
+
+
+def icon_button(name, tip, cb):
+    b = Gtk.Button(); b.add(icon(name)); b.set_tooltip_text(tip)
+    b.connect('clicked', lambda b: cb())
+    return b
+
+
+# ---------------------------------------------------------------- the marks
+
+def text_layout(cr, it):
+    layout = PangoCairo.create_layout(cr)
+    fd = Pango.FontDescription('Sans Bold')
+    fd.set_absolute_size(it['size'] * Pango.SCALE)
+    layout.set_font_description(fd)
+    layout.set_text(it['text'] or ' ', -1)
+    return layout
+
+
+def text_bbox(it):
+    cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
+    w, h = text_layout(cr, it).get_pixel_size()
+    return it['x'], it['y'], w, h
+
+
+def draw_items(cr, items, t=None):
+    """Draws the marks, in picture coordinates: of a recording, those made at or before time t."""
+    for it in items:
+        if t is not None and it['t'] > t + 1e-6:
+            continue
+        kind = it['kind']
+        cr.save()
+        if kind == 'clear':
+            cr.set_operator(cairo.OPERATOR_CLEAR); cr.paint(); cr.restore(); continue
+        cr.set_line_cap(cairo.LINE_CAP_ROUND); cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        if kind == 'eraser':
+            cr.set_operator(cairo.OPERATOR_CLEAR)
+        else:
+            cr.set_source_rgba(*it['color'])
+        w = it.get('width', 4)
+        cr.set_line_width(w)
+        pts = it.get('points')
+        if kind in ('pen', 'eraser'):
+            cr.move_to(*pts[0])
+            if len(pts) == 1:
+                cr.line_to(pts[0][0] + 0.01, pts[0][1])
+            for p in pts[1:]:
+                cr.line_to(*p)
+            cr.stroke()
+        elif kind == 'rect':
+            (x0, y0), (x1, y1) = pts[0], pts[-1]
+            cr.rectangle(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)); cr.stroke()
+        elif kind == 'arrow':
+            (x0, y0), (x1, y1) = pts[0], pts[-1]
+            a = math.atan2(y1 - y0, x1 - x0); head = max(w * 4, 12)
+            bx, by = x1 - head * 0.8 * math.cos(a), y1 - head * 0.8 * math.sin(a)
+            cr.move_to(x0, y0); cr.line_to(bx, by); cr.stroke()
+            cr.move_to(x1, y1)
+            cr.line_to(x1 - head * math.cos(a - 0.45), y1 - head * math.sin(a - 0.45))
+            cr.line_to(x1 - head * math.cos(a + 0.45), y1 - head * math.sin(a + 0.45))
+            cr.close_path(); cr.fill()
+        elif kind == 'text' and it['text']:
+            layout = text_layout(cr, it)
+            r, g, b, _a = it['color']
+            light = 0.299 * r + 0.587 * g + 0.114 * b > 0.5
+            # an outline of the opposite brightness, so that the text can be read on any picture
+            cr.move_to(it['x'], it['y']); PangoCairo.layout_path(cr, layout)
+            cr.set_source_rgba(*((0, 0, 0, 0.85) if light else (1, 1, 1, 0.9)))
+            cr.set_line_width(max(2, it['size'] / 7)); cr.stroke_preserve()
+            cr.set_source_rgba(*it['color']); cr.fill()
+        cr.restore()
+
+
+def render_layer(w, h, items, t=None):
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    draw_items(cairo.Context(surf), items, t)
+    return surf
+
+
+class Frames:
+    """The preview frames of a recording, FPS a second, read when they are first shown."""
+    def __init__(self, folder, duration):
+        self.folder, self.duration = folder, duration
+        self.files = sorted(f for f in os.listdir(folder) if f.endswith('.jpg'))
+        self.cache = {}
+
+    def at(self, t):
+        if not self.files:
+            return None
+        i = min(len(self.files) - 1, max(0, int(t * FPS + 1e-6)))
+        pb = self.cache.get(i)
+        if pb is None:
+            if len(self.cache) > 100:
+                self.cache.clear()
+            pb = self.cache[i] = GdkPixbuf.Pixbuf.new_from_file(os.path.join(self.folder, self.files[i]))
+        return pb
+
+
+def paint_fit(da, cr, pb, w, h):
+    """Paints a picture of w x h pixels (pb, of any size) as large as it fits; returns scale and origin."""
+    aw, ah = da.get_allocated_width(), da.get_allocated_height()
+    s = min(aw / w, ah / h)
+    ox, oy = (aw - w * s) / 2, (ah - h * s) / 2
+    cr.set_source_rgb(0.13, 0.13, 0.14); cr.paint()
+    if pb is not None:
+        cr.save(); cr.translate(ox, oy); cr.scale(s * w / pb.get_width(), s * h / pb.get_height())
+        Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0); cr.get_source().set_filter(cairo.FILTER_GOOD); cr.paint()
+        cr.restore()
+    return s, ox, oy
+
+
+# ---------------------------------------------------------------- taking the screen
+
+def grab_screen():
+    root = Gdk.get_default_root_window()
+    return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+
+
+class RecordBar(Gtk.Window):
+    """The small bar that counts down, then shows the time and stops the recording. It is in the corner
+    and is recorded too: the crop or the end point B takes it away."""
+    def __init__(self, countdown, on_start, on_stop):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.on_start, self.on_stop, self.left, self.t0 = on_start, on_stop, countdown, None
+        box = Gtk.Box(spacing=10, margin=8)
+        self.dot = Gtk.Label(); self.dot.set_markup('<span foreground="#e53935" size="x-large">●</span>')
+        self.time = Gtk.Label(); self.time.get_style_context().add_class('monospace')
+        self.stop = Gtk.Button(label=_('Stop recording'))
+        self.stop.get_style_context().add_class('destructive-action')
+        self.stop.connect('clicked', lambda b: self.on_stop())
+        self.stop.set_sensitive(False)
+        for w in (self.dot, self.time, self.stop):
+            box.pack_start(w, False, False, 0)
+        self.add(box); self.tick(); box.show_all()
+        self.place(); self.show()
+        GLib.timeout_add(1000, self.tick_timer)
+
+    def place(self):
+        """As small as its contents, in the bottom right corner."""
+        self.resize(1, 1)
+        _m, nat = self.get_preferred_size()
+        root = Gdk.get_default_root_window()
+        self.move(root.get_width() - nat.width - 12, root.get_height() - nat.height - 12)
+
+    def tick(self):
+        if self.t0 is None:
+            self.time.set_text(_('Recording starts in %d') % self.left)
+        else:
+            self.time.set_text(fmt_time(time.monotonic() - self.t0)[:-2] + '  /  ' + fmt_time(REC_MAX)[:-2])
+
+    def tick_timer(self):
+        if self.t0 is None:
+            self.left -= 1
+            if self.left <= 0:
+                self.t0 = time.monotonic(); self.stop.set_sensitive(True)
+                # the countdown text was longer than the time: shrink before the first frame is taken
+                self.tick(); self.place(); self.on_start()
+        elif time.monotonic() - self.t0 >= REC_MAX:
+            self.on_stop(); return False
+        self.tick()
+        return True
+
+
+# ---------------------------------------------------------------- marking
+
+class Editor(Gtk.Box):
+    def __init__(self, window):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
+        self.window = window
+        self.items, self.undo, self.redo = [], [], []
+        self.version, self.layer_key, self.layer = 0, None, None
+        self.tool, self.color, self.sizes = 'pen', rgba(COLORS[0]), {}
+        self.drag, self.hover, self.selected, self.before = None, None, None, None
+        self.crop = None    # the part that is kept: x, y, w, h in picture pixels, or None for all of it
+        self.bg = self.frames = None
+        self.img_w = self.img_h = 1
+        self.pos = self.start = self.end = 0.0
+        self.playing = None
+        self.switching = False
+
+        bar = Gtk.Box(spacing=12)
+        tools = Gtk.Box(); tools.get_style_context().add_class('linked')
+        group = None
+        self.tool_buttons = {}
+        for name, label in TOOLS:
+            b = Gtk.RadioButton(group=group, draw_indicator=False)
+            b.add(icon(name)); b.set_tooltip_text(_(label))
+            group = group or b
+            b.connect('toggled', self.on_tool, name)
+            tools.pack_start(b, False, False, 0); self.tool_buttons[name] = b
+        bar.pack_start(tools, False, False, 0)
+
+        self.colors = Gtk.Box(); self.colors.get_style_context().add_class('linked')
+        group = None
+        self.custom = None
+        for c in COLORS + ['custom']:
+            b = Gtk.RadioButton(group=group, draw_indicator=False)
+            group = group or b
+            sw = Gtk.DrawingArea(); sw.set_size_request(18, 18)
+            sw.connect('draw', self.draw_swatch, b)
+            b.add(sw); b.color = rgba(COLORS[0] if c == 'custom' else c)
+            b.connect('toggled', self.on_color)
+            if c == 'custom':
+                self.custom = b; b.set_tooltip_text(_('Other color...'))
+                b.connect('button-release-event', self.on_custom_color)
+            self.colors.pack_start(b, False, False, 0)
+        bar.pack_start(self.colors, False, False, 0)
+
+        self.size_label = Gtk.Label()
+        self.size = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+        self.size.set_draw_value(False); self.size.set_size_request(140, -1)
+        self.size.connect('value-changed', self.on_size)
+        bar.pack_start(self.size_label, False, False, 0)
+        bar.pack_start(self.size, False, False, 0)
+
+        edits = Gtk.Box(spacing=4)
+        self.undo_b = self.icon_button('edit-undo-symbolic', _('Undo (Ctrl+Z)'), self.do_undo)
+        self.redo_b = self.icon_button('edit-redo-symbolic', _('Redo (Ctrl+Shift+Z)'), self.do_redo)
+        self.clear_b = icon_button('clear', _('Clear'), self.do_clear)
+        self.uncrop_b = icon_button('uncrop', _('Uncrop'), self.do_uncrop)
+        for b in (self.undo_b, self.redo_b, self.clear_b, self.uncrop_b):
+            edits.pack_start(b, False, False, 0)
+        bar.pack_end(edits, False, False, 0)
+        self.pack_start(bar, False, False, 0)
+
+        self.canvas = Gtk.DrawingArea(hexpand=True, vexpand=True)
+        self.canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                               Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.canvas.connect('draw', self.on_draw)
+        self.canvas.connect('button-press-event', self.on_press)
+        self.canvas.connect('motion-notify-event', self.on_motion)
+        self.canvas.connect('button-release-event', self.on_release)
+        self.canvas.connect('leave-notify-event', lambda *a: self.set_hover(None))
+        self.canvas_cursor = None
+        self.pack_start(self.canvas, True, True, 0)
+
+        self.entry = Gtk.Entry(width_chars=30, placeholder_text=_('Type the text, then Enter'))
+        self.entry.connect('changed', self.on_text_changed)
+        self.entry.connect('activate', lambda e: self.popover.popdown())
+        self.popover = Gtk.Popover(relative_to=self.canvas, modal=False)
+        self.popover.add(self.entry); self.entry.show()
+        self.popover.connect('closed', self.on_text_done)
+
+        # the time line of a recording: what is kept, where the marks begin, and where we are
+        self.timebox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        row = Gtk.Box(spacing=8)
+        self.play_b = self.icon_button('media-playback-start-symbolic', _('Play / stop (Space)'), self.on_play)
+        row.pack_start(self.play_b, False, False, 0)
+        steps = Gtk.Box(); steps.get_style_context().add_class('linked')
+        steps.pack_start(self.icon_button('go-previous-symbolic', _('Previous frame (Left)'), lambda: self.step(-1)), False, False, 0)
+        steps.pack_start(self.icon_button('go-next-symbolic', _('Next frame (Right)'), lambda: self.step(1)), False, False, 0)
+        row.pack_start(steps, False, False, 0)
+        self.timeline = Gtk.DrawingArea(hexpand=True); self.timeline.set_size_request(-1, 46)
+        self.timeline.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                                 Gdk.EventMask.POINTER_MOTION_MASK)
+        self.timeline.connect('draw', self.tl_draw)
+        self.timeline.connect('button-press-event', self.tl_press)
+        self.timeline.connect('motion-notify-event', self.tl_motion)
+        self.timeline.connect('button-release-event', lambda *a: setattr(self, 'tl_drag', None))
+        self.tl_drag = None
+        row.pack_start(self.timeline, True, True, 0)
+        self.time_label = Gtk.Label(); self.time_label.get_style_context().add_class('monospace')
+        row.pack_start(self.time_label, False, False, 0)
+        self.timebox.pack_start(row, False, False, 0)
+        row = Gtk.Box(spacing=8)
+        cuts = Gtk.Box(); cuts.get_style_context().add_class('linked')
+        cuts.pack_start(icon_button('start', _('Start point here; again to remove it (A)'), lambda: self.toggle_cut('start')), False, False, 0)
+        cuts.pack_start(icon_button('end', _('End point here; again to remove it (B)'), lambda: self.toggle_cut('end')), False, False, 0)
+        row.pack_start(cuts, False, False, 0)
+        row.pack_start(icon_button('still', _('Use this frame as a picture, at full size, with the marks shown now'),
+                                   lambda: self.window.still_from_video()), False, False, 0)
+        self.cut_label = Gtk.Label(xalign=0); self.cut_label.get_style_context().add_class('monospace')
+        row.pack_start(self.cut_label, False, False, 6)
+        self.timebox.pack_start(row, False, False, 0)
+        self.pack_start(self.timebox, False, False, 0)
+
+        # while a frame of the recording is the picture: say so, and offer the way back
+        self.stillbar = Gtk.Box(spacing=10, no_show_all=True)
+        self.still_label = Gtk.Label(xalign=0); self.still_label.show()
+        self.stillbar.pack_start(self.still_label, True, True, 0)
+        b = Gtk.Button(); b.add(icon('video')); b.set_tooltip_text(_('Back to the recording')); b.show_all()
+        b.connect('clicked', lambda b: self.window.back_to_video())
+        self.stillbar.pack_end(b, False, False, 0)
+        self.pack_start(self.stillbar, False, False, 0)
+
+    def icon_button(self, icon, tip, cb):
+        b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        b.set_tooltip_text(tip); b.connect('clicked', lambda b: cb())
+        return b
+
+    # -- loading
+    def reset(self, w, h):
+        self.stop_play()
+        self.items, self.undo, self.redo, self.crop = [], [], [], None
+        self.img_w, self.img_h = w, h
+        base = max(0.6, h / 1080)
+        for name, (lo, hi, default) in SIZES.items():
+            self.sizes[name] = round(default * base)
+        self.version += 1; self.selected = None
+        self.tool_buttons['pen'].set_active(True); self.on_tool(self.tool_buttons['pen'], 'pen')
+        self.update_buttons()
+
+    def load_image(self, pb):
+        self.bg, self.frames = pb, None
+        self.reset(pb.get_width(), pb.get_height())
+        self.timebox.hide(); self.canvas.queue_draw()
+
+    def load_video(self, frames, w, h):
+        self.bg, self.frames = None, frames
+        self.reset(w, h)
+        self.pos, self.start, self.end = 0.0, 0.0, frames.duration
+        self.timebox.show_all(); self.update_time()
+
+    def step(self, n):
+        """Moves by n recorded frames."""
+        if not self.frames:
+            return
+        self.stop_play()
+        i = int(round(self.pos * FPS)) + n
+        self.pos = min(max(i, 0), len(self.frames.files) - 1) / FPS
+        self.update_time()
+
+    def background(self):
+        return self.frames.at(self.pos) if self.frames else self.bg
+
+    def now(self):
+        """The time of a new mark: that of the recorded frame shown, as the still and the cuts count it."""
+        return int(round(self.pos * FPS)) / FPS if self.frames else 0.0
+
+    # -- tools
+    def draw_swatch(self, da, cr, button):
+        w, h = da.get_allocated_width(), da.get_allocated_height()
+        cr.rectangle(1, 1, w - 2, h - 2); cr.set_source_rgba(*button.color); cr.fill_preserve()
+        cr.set_source_rgba(0.5, 0.5, 0.5, 1); cr.set_line_width(1); cr.stroke()
+        if button is self.custom:
+            cr.set_source_rgba(0, 0, 0, 0.6) if sum(button.color[:3]) > 1.5 else cr.set_source_rgba(1, 1, 1, 0.8)
+            layout = PangoCairo.create_layout(cr); layout.set_text('…', -1)
+            lw, lh = layout.get_pixel_size(); cr.move_to((w - lw) / 2, (h - lh) / 2); PangoCairo.show_layout(cr, layout)
+
+    def on_tool(self, button, name):
+        if not button.get_active():
+            return
+        self.tool = name
+        if self.popover.get_visible():
+            self.popover.popdown()
+        cropping = name == 'crop'
+        self.size.set_sensitive(not cropping); self.size_label.set_sensitive(not cropping)
+        self.colors.set_sensitive(name not in ('eraser', 'crop'))
+        if cropping:
+            self.canvas.queue_draw(); return
+        lo, hi, _d = SIZES[name]
+        base = max(0.6, self.img_h / 1080)
+        # the range changes first and would clamp the size of the tool that is left: keep the sizes as they are
+        self.switching = True
+        self.size.set_range(max(1, round(lo * base)), round(hi * base))
+        self.switching = False
+        self.size.set_value(self.sizes.get(name, lo))
+        self.size_label.set_text(_('Size') if name == 'text' else _('Thickness'))
+        self.canvas.queue_draw()
+
+    def on_color(self, button):
+        if button.get_active():
+            self.color = button.color
+            self.apply_to_selected('color', self.color)
+
+    def on_custom_color(self, button, ev):
+        dialog = Gtk.ColorChooserDialog(title=_('Other color...'), transient_for=self.window, modal=True)
+        c = Gdk.RGBA(); c.red, c.green, c.blue, c.alpha = button.color
+        dialog.set_rgba(c)
+        if dialog.run() == Gtk.ResponseType.OK:
+            c = dialog.get_rgba(); button.color = (c.red, c.green, c.blue, 1.0)
+            button.queue_draw(); button.set_active(True); self.on_color(button)
+        dialog.destroy()
+
+    def on_size(self, scale):
+        if self.switching:
+            return
+        self.sizes[self.tool] = scale.get_value()
+        if self.tool == 'text':
+            self.apply_to_selected('size', scale.get_value())
+        self.canvas.queue_draw()
+
+    def apply_to_selected(self, key, value):
+        """While a text is being written, the color and size apply to it."""
+        if self.selected is not None and self.popover.get_visible():
+            self.items[self.selected][key] = value
+            self.changed()
+
+    # -- history
+    def state(self):
+        return copy.deepcopy(self.items), self.crop
+
+    def push(self, snapshot=None):
+        self.undo.append(self.state() if snapshot is None else snapshot)
+        self.redo.clear(); self.update_buttons()
+
+    def do_undo(self):
+        if self.popover.get_visible():
+            self.popover.popdown()
+        if self.undo:
+            self.redo.append(self.state()); self.items, self.crop = self.undo.pop(); self.selected = None; self.changed()
+
+    def do_redo(self):
+        if self.popover.get_visible():
+            self.popover.popdown()
+        if self.redo:
+            self.undo.append(self.state()); self.items, self.crop = self.redo.pop(); self.selected = None; self.changed()
+
+    def do_clear(self):
+        if self.popover.get_visible():
+            self.popover.popdown()
+        if not self.items:
+            return
+        self.push()
+        if self.frames:
+            # in a recording, the marks go away from this moment on
+            self.items.append({'kind': 'clear', 't': self.now()})
+        else:
+            self.items = []
+        self.changed()
+
+    def changed(self):
+        self.version += 1; self.update_buttons(); self.canvas.queue_draw()
+        if self.frames:
+            self.timeline.queue_draw()
+
+    def update_buttons(self):
+        self.undo_b.set_sensitive(bool(self.undo)); self.redo_b.set_sensitive(bool(self.redo))
+        self.clear_b.set_sensitive(bool(self.items))
+        self.uncrop_b.set_sensitive(self.crop is not None)
+
+    def do_uncrop(self):
+        if self.crop is not None:
+            self.push(); self.crop = None; self.changed()
+
+    def crop_box(self):
+        """The kept part in whole pixels, even sized for the video encoders."""
+        if self.crop is None:
+            return 0, 0, self.img_w, self.img_h
+        x, y, w, h = (int(round(v)) for v in self.crop)
+        x, y = x - x % 2, y - y % 2
+        w, h = min(w, self.img_w - x), min(h, self.img_h - y)
+        return x, y, max(2, w - w % 2), max(2, h - h % 2)
+
+    # -- the picture
+    def layer_now(self):
+        t = self.now() if self.frames else None
+        shown = sum(1 for it in self.items if t is None or it['t'] <= t + 1e-6)
+        key = (self.version, shown)
+        if key != self.layer_key:
+            self.layer, self.layer_key = render_layer(self.img_w, self.img_h, self.items, t), key
+        return self.layer
+
+    def on_draw(self, da, cr):
+        s, ox, oy = self.view = paint_fit(da, cr, self.background(), self.img_w, self.img_h)
+        cr.save(); cr.translate(ox, oy); cr.scale(s, s)
+        cr.set_source_surface(self.layer_now(), 0, 0); cr.paint()
+        if self.selected is not None and self.popover.get_visible():
+            x, y, w, h = text_bbox(self.items[self.selected])
+            cr.set_source_rgba(0.5, 0.5, 0.5, 0.9); cr.set_line_width(1.5 / s); cr.set_dash([4 / s, 3 / s])
+            cr.rectangle(x - 4, y - 2, w + 8, h + 4); cr.stroke()
+        if self.crop is not None or self.tool == 'crop':
+            frame = self.frame()
+            cr.set_dash([])
+            cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+            cr.rectangle(0, 0, self.img_w, self.img_h); cr.rectangle(*frame)
+            cr.set_source_rgba(0, 0, 0, 0.65 if self.tool == 'crop' else 0.5); cr.fill()
+            cr.rectangle(*frame); cr.set_line_width(2 / s); cr.set_source_rgba(1, 1, 1, 0.95); cr.stroke()
+            if self.tool == 'crop':
+                self.draw_grips(cr, frame, s)
+        cr.restore()
+        if self.frames and not (self.start <= self.pos <= self.end):
+            # outside A-B: dimmed and struck through, as on the time line
+            cr.save(); cr.rectangle(ox, oy, self.img_w * s, self.img_h * s); cr.clip()
+            cr.set_source_rgba(0, 0, 0, 0.55); cr.paint()
+            cr.set_source_rgba(1, 1, 1, 0.18); cr.set_line_width(10)
+            W, H = self.img_w * s, self.img_h * s
+            for k in range(-int(H), int(W), 28):
+                cr.move_to(ox + k, oy + H); cr.line_to(ox + k + H, oy)
+            cr.stroke(); cr.restore()
+        if self.hover and self.tool in ('pen', 'eraser') and not self.drag:
+            r = self.sizes[self.tool] * s / 2
+            cr.arc(self.hover[0], self.hover[1], max(r, 1), 0, 2 * math.pi)
+            cr.set_line_width(1); cr.set_source_rgba(0, 0, 0, 0.7); cr.stroke_preserve()
+            cr.set_dash([3, 3]); cr.set_source_rgba(1, 1, 1, 0.9); cr.stroke()
+
+    # -- the crop frame
+    def frame(self):
+        return self.crop if self.crop is not None else (0, 0, self.img_w, self.img_h)
+
+    def draw_grips(self, cr, frame, s):
+        """Squares at the corners and in the middle of the sides, inside the frame so that they are
+        whole when it lies on the edge of the picture."""
+        x, y, w, h = frame
+        g = min(14 / s, w / 3, h / 3)
+        for gx in (x, x + (w - g) / 2, x + w - g):
+            for gy in (y, y + (h - g) / 2, y + h - g):
+                if gx == x + (w - g) / 2 and gy == y + (h - g) / 2:
+                    continue
+                cr.rectangle(gx, gy, g, g)
+        cr.set_source_rgba(1, 1, 1, 0.95); cr.fill_preserve()
+        cr.set_line_width(1 / s); cr.set_source_rgba(0, 0, 0, 0.7); cr.stroke()
+
+    def grip_at(self, p):
+        """The sides of the frame under the pointer ('n', 'se', ...), 'move' inside it, None outside."""
+        s = self.view[0]
+        x, y, w, h = self.frame()
+        tol = 14 / s
+        if not (x - tol <= p[0] <= x + w + tol and y - tol <= p[1] <= y + h + tol):
+            return None
+        tx, ty = min(tol, w / 3), min(tol, h / 3)
+        grip = ('n' if p[1] < y + ty else 's' if p[1] > y + h - ty else '') + \
+               ('w' if p[0] < x + tx else 'e' if p[0] > x + w - tx else '')
+        return grip or 'move'
+
+    def dragged_frame(self, d, p):
+        x, y, w, h = d['frame']
+        dx, dy = p[0] - d['p0'][0], p[1] - d['p0'][1]
+        if d['grip'] == 'move':
+            return (min(max(x + dx, 0), self.img_w - w), min(max(y + dy, 0), self.img_h - h), w, h)
+        x1, y1, least = x + w, y + h, 8
+        if 'w' in d['grip']:
+            x = min(max(x + dx, 0), x1 - least)
+        if 'e' in d['grip']:
+            x1 = max(min(x1 + dx, self.img_w), x + least)
+        if 'n' in d['grip']:
+            y = min(max(y + dy, 0), y1 - least)
+        if 's' in d['grip']:
+            y1 = max(min(y1 + dy, self.img_h), y + least)
+        return (x, y, x1 - x, y1 - y)
+
+    def set_cursor(self, grip):
+        name = None if grip is None else 'move' if grip == 'move' else grip + '-resize'
+        window = self.canvas.get_window()
+        if name != self.canvas_cursor and window:
+            self.canvas_cursor = name
+            window.set_cursor(Gdk.Cursor.new_from_name(window.get_display(), name) if name else None)
+
+    def to_image(self, x, y):
+        s, ox, oy = self.view
+        return ((x - ox) / s, (y - oy) / s)
+
+    def clamp(self, p):
+        return (min(max(p[0], 0), self.img_w), min(max(p[1], 0), self.img_h))
+
+    def set_hover(self, p):
+        self.hover = p; self.canvas.queue_draw()
+
+    def text_at(self, p):
+        t = self.now() if self.frames else None
+        for i in range(len(self.items) - 1, -1, -1):
+            it = self.items[i]
+            if it['kind'] == 'text' and (t is None or it['t'] <= t + 1e-6):
+                x, y, w, h = text_bbox(it)
+                if x - 6 <= p[0] <= x + w + 6 and y - 6 <= p[1] <= y + h + 6:
+                    return i
+        return None
+
+    def on_press(self, da, ev):
+        if ev.button != 1:
+            return
+        self.stop_play()
+        if self.popover.get_visible():
+            self.popover.popdown(); return
+        p = self.to_image(ev.x, ev.y)
+        if self.tool == 'text':
+            i = self.text_at(p)
+            if i is not None:
+                it = self.items[i]
+                self.drag = {'mode': 'move', 'i': i, 'dx': p[0] - it['x'], 'dy': p[1] - it['y'], 'moved': False}
+                return
+            self.before = self.state()
+            size = self.sizes['text']
+            self.items.append({'kind': 'text', 'text': '', 'x': p[0], 'y': p[1] - size * 0.6,
+                               'size': size, 'color': self.color, 't': self.now()})
+            self.edit_text(len(self.items) - 1)
+            return
+        if self.tool == 'crop':
+            grip = self.grip_at(p)
+            if grip:
+                self.drag = {'mode': 'crop', 'grip': grip, 'p0': p, 'frame': self.frame(), 'before': self.state()}
+            return
+        self.push()
+        item = {'kind': self.tool, 'width': self.sizes[self.tool], 'points': [p], 't': self.now()}
+        if self.tool != 'eraser':
+            item['color'] = self.color
+        self.items.append(item)
+        self.drag = {'mode': 'draw'}
+        self.changed()
+
+    def on_motion(self, da, ev):
+        p = self.to_image(ev.x, ev.y)
+        d = self.drag
+        if d is None:
+            self.set_cursor(self.grip_at(p) if self.tool == 'crop' else None)
+            self.set_hover((ev.x, ev.y)); return
+        if d['mode'] == 'draw':
+            it = self.items[-1]
+            if it['kind'] in ('pen', 'eraser'):
+                it['points'].append(p)
+            else:
+                it['points'] = [it['points'][0], p]
+            self.changed()
+        elif d['mode'] == 'crop':
+            frame = self.dragged_frame(d, p)
+            self.crop = None if frame == (0, 0, self.img_w, self.img_h) else frame
+            self.changed()
+        elif d['mode'] == 'move':
+            if not d['moved']:
+                self.push(); d['moved'] = True
+            it = self.items[d['i']]
+            it['x'], it['y'] = p[0] - d['dx'], p[1] - d['dy']
+            self.changed()
+
+    def on_release(self, da, ev):
+        d, self.drag = self.drag, None
+        if d is None:
+            return
+        if d['mode'] == 'crop':
+            if self.state() != d['before']:
+                self.push(d['before']); self.changed()
+        elif d['mode'] == 'move' and not d['moved']:
+            self.before = self.state(); self.edit_text(d['i'])
+        elif d['mode'] == 'draw':
+            it = self.items[-1]
+            if it['kind'] in ('rect', 'arrow'):
+                (x0, y0), (x1, y1) = it['points'][0], it['points'][-1]
+                if abs(x1 - x0) < 3 and abs(y1 - y0) < 3:
+                    self.items, self.crop = self.undo.pop(); self.changed()
+
+    # -- texts
+    def edit_text(self, i):
+        self.selected = i
+        it = self.items[i]
+        self.entry.set_text(it['text'])
+        s, ox, oy = self.view
+        r = Gdk.Rectangle(); r.x, r.y, r.width, r.height = int(ox + it['x'] * s), int(oy + it['y'] * s), 1, int(it['size'] * s)
+        self.popover.set_pointing_to(r); self.popover.popup(); self.entry.grab_focus()
+        self.changed()
+
+    def on_text_changed(self, entry):
+        if self.selected is not None and self.popover.get_visible():
+            self.items[self.selected]['text'] = entry.get_text(); self.changed()
+
+    def on_text_done(self, popover):
+        if self.selected is None:
+            return
+        self.items = [it for it in self.items if it['kind'] != 'text' or it['text']]
+        self.selected = None
+        if self.before is not None and self.state() != self.before:
+            self.push(self.before)
+        self.before = None
+        self.changed()
+
+    # -- time
+    def tl_x(self, t):
+        return 10 + (self.timeline.get_allocated_width() - 20) * t / max(self.frames.duration, 0.01)
+
+    def tl_t(self, x):
+        w = self.timeline.get_allocated_width() - 20
+        return min(max((x - 10) / w * self.frames.duration, 0.0), self.frames.duration)
+
+    def tl_draw(self, da, cr):
+        if not self.frames:
+            return
+        W, H = da.get_allocated_width(), da.get_allocated_height()
+        fg = da.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+        y, h = H / 2 - 6, 12
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.2); cr.rectangle(10, y, W - 20, h); cr.fill()
+        x0, x1 = self.tl_x(self.start), self.tl_x(self.end)
+        cr.save(); cr.rectangle(10, y, W - 20, h); cr.rectangle(x1, y, x0 - x1, h)
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD); cr.clip()
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.35); cr.set_line_width(2)
+        for k in range(0, W + h, 7):
+            cr.move_to(k, y + h); cr.line_to(k + h, y)
+        cr.stroke(); cr.restore()
+        cr.set_source_rgb(0, 0.6, 0); cr.rectangle(x0, y, x1 - x0, h); cr.fill()
+        # A and B are grips: a bar with a tab that carries the letter
+        for x, letter in ((x0, 'A'), (x1, 'B')):
+            cr.set_source_rgb(0, 0.6, 0)
+            cr.rectangle(x - 2, 14, 4, H - 16); cr.fill()
+            r, tx, tw = 3, x - 8, 16
+            cr.new_sub_path(); cr.arc(tx + tw - r, r + 1, r, -math.pi / 2, 0); cr.arc(tx + tw - r, 15 - r, r, 0, math.pi / 2)
+            cr.arc(tx + r, 15 - r, r, math.pi / 2, math.pi); cr.arc(tx + r, r + 1, r, math.pi, 3 * math.pi / 2)
+            cr.close_path(); cr.fill()
+            cr.set_source_rgb(1, 1, 1); _letter(cr, letter, x, 8, 10)
+        cr.set_source_rgb(0.99, 0.85, 0.2)
+        for t in sorted(set(it['t'] for it in self.items)):
+            x = self.tl_x(t); cr.move_to(x - 4, y - 7); cr.line_to(x + 4, y - 7); cr.line_to(x, y - 1); cr.close_path(); cr.fill()
+        x = self.tl_x(self.pos)
+        # where we are: below the tabs, so that it never hides A or B
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 1); cr.set_line_width(2)
+        cr.move_to(x, 17); cr.line_to(x, H - 1); cr.stroke()
+
+    def tl_press(self, da, ev):
+        if not self.frames:
+            return
+        self.stop_play()
+        self.tl_drag = self.tl_grip(ev.x) or 'pos'
+        self.tl_motion(da, ev)
+
+    def tl_grip(self, x):
+        """'start' or 'end' when x is on the grip of A or B; the nearer one when they are close."""
+        da, db = abs(x - self.tl_x(self.start)), abs(x - self.tl_x(self.end))
+        if min(da, db) > 10:
+            return None
+        if abs(da - db) < 1:
+            return 'start' if x < self.tl_x(self.start) else 'end'
+        return 'start' if da < db else 'end'
+
+    def tl_motion(self, da, ev):
+        if self.tl_drag is None:
+            # over a grip the pointer says that it moves sideways
+            grip = self.frames and self.tl_grip(ev.x)
+            name = 'ew-resize' if grip else 'default'
+            if getattr(self, 'tl_cursor', None) != name:
+                self.tl_cursor = name
+                da.get_window().set_cursor(Gdk.Cursor.new_from_name(da.get_display(), name))
+            return
+        if self.tl_drag == 'pos':
+            self.pos = self.tl_t(ev.x); self.update_time()
+        elif self.tl_drag:
+            self.set_cut(self.tl_drag, self.tl_t(ev.x))
+
+    def toggle_cut(self, which):
+        """A or B: puts the point on the frame shown, or takes it away when it is already there."""
+        if not self.frames:
+            return
+        t = self.now()
+        here = self.start if which == 'start' else self.end
+        default = 0.0 if which == 'start' else self.frames.duration
+        if abs(here - t) < 0.5 / FPS and abs(here - default) > 1e-6:
+            if which == 'start':
+                self.start = 0.0
+            else:
+                self.end = self.frames.duration
+            self.update_time()
+        else:
+            self.set_cut(which, t)
+
+    def set_cut(self, which, t):
+        if which == 'start':
+            self.start = min(t, self.end - 0.5)
+        else:
+            self.end = max(t, self.start + 0.5)
+        self.start, self.end = max(self.start, 0.0), min(self.end, self.frames.duration)
+        self.pos = self.start if which == 'start' else self.end
+        self.update_time()
+
+    def update_time(self):
+        self.time_label.set_text('%s / %s  #%d' % (fmt_time(self.pos), fmt_time(self.frames.duration),
+                                                   int(round(self.pos * FPS)) + 1))
+        self.cut_label.set_text('A %s   B %s   = %s' % (fmt_time(self.start), fmt_time(self.end),
+                                                     fmt_time(self.end - self.start)))
+        self.timeline.queue_draw(); self.canvas.queue_draw()
+
+    def on_play(self):
+        if self.playing:
+            self.stop_play(); return
+        if not (self.start <= self.pos < self.end - 0.05):
+            self.pos = self.start
+        self.play_b.get_image().set_from_icon_name('media-playback-pause-symbolic', Gtk.IconSize.BUTTON)
+        self.playing = GLib.timeout_add(1000 // FPS, self.play_tick)
+
+    def play_tick(self):
+        self.pos += 1 / FPS
+        if self.pos >= self.end:
+            self.pos = self.start
+        self.update_time()
+        return True
+
+    def stop_play(self):
+        if self.playing:
+            GLib.source_remove(self.playing); self.playing = None
+            self.play_b.get_image().set_from_icon_name('media-playback-start-symbolic', Gtk.IconSize.BUTTON)
+
+
+class Player(Gtk.Box):
+    """Shows the result as it will be kept: a picture, or the frames of the finished recording."""
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.pb = self.frames = None; self.pos = 0.0; self.playing = None; self.w = self.h = 1
+        self.da = Gtk.DrawingArea(hexpand=True, vexpand=True)
+        self.da.connect('draw', lambda da, cr: paint_fit(da, cr, self.frames.at(self.pos) if self.frames else self.pb, self.w, self.h))
+        self.pack_start(self.da, True, True, 0)
+        self.row = Gtk.Box(spacing=6)
+        self.play_b = Gtk.Button.new_from_icon_name('media-playback-start-symbolic', Gtk.IconSize.BUTTON)
+        self.play_b.connect('clicked', self.on_play)
+        self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.1)
+        self.scale.set_draw_value(False); self.scale.connect('value-changed', self.on_scale)
+        self.row.pack_start(self.play_b, False, False, 0); self.row.pack_start(self.scale, True, True, 0)
+        self.pack_start(self.row, False, False, 0)
+
+    def show_image(self, pb):
+        self.stop(); self.pb, self.frames = pb, None; self.w, self.h = pb.get_width(), pb.get_height()
+        self.row.hide(); self.da.queue_draw()
+
+    def show_video(self, frames, w, h):
+        self.stop(); self.pb, self.frames, self.w, self.h, self.pos = None, frames, w, h, 0.0
+        self.scale.set_range(0, max(frames.duration, 0.1)); self.scale.set_value(0)
+        self.row.show_all(); self.da.queue_draw()
+
+    def on_scale(self, scale):
+        self.pos = scale.get_value(); self.da.queue_draw()
+
+    def on_play(self, b):
+        if self.playing:
+            self.stop(); return
+        if self.pos >= self.frames.duration - 0.05:
+            self.scale.set_value(0)
+        self.play_b.get_image().set_from_icon_name('media-playback-pause-symbolic', Gtk.IconSize.BUTTON)
+        self.playing = GLib.timeout_add(1000 // FPS, self.tick)
+
+    def tick(self):
+        t = self.pos + 1 / FPS
+        if t >= self.frames.duration:
+            self.scale.set_value(self.frames.duration); self.stop(); return False
+        self.scale.set_value(t)
+        return True
+
+    def stop(self):
+        if self.playing:
+            GLib.source_remove(self.playing); self.playing = None
+            self.play_b.get_image().set_from_icon_name('media-playback-start-symbolic', Gtk.IconSize.BUTTON)
+
+
+# ---------------------------------------------------------------- the report
+
+SEND_NOTE = N_('Send opens the issue form on GitHub in the browser with your answers filled in. '
+               'Nothing is sent until you submit it there; it needs a GitHub account.')
+
+FIELDS = [('did', N_('What I did'), N_('For example: I dragged a file with the right button in the file manager.')),
+          ('expected', N_('What should have happened'), N_('For example: a menu asks whether to copy or move it.')),
+          ('actual', N_('What happened instead'), N_('For example: no menu; the file was moved at once.'))]
+
+
+def system_info():
+    lines = []
+    osr = {}
+    try:
+        for line in open('/etc/os-release'):
+            k, _s, v = line.strip().partition('=')
+            osr[k] = v.strip('"')
+    except OSError:
+        pass
+    lines.append('%s: %s' % (_('System'), osr.get('PRETTY_NAME', '?')))
+    lines.append('%s: %s' % (_('Kernel'), os.uname().release))
+    try:
+        cpu = next(l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name'))
+    except (OSError, StopIteration):
+        cpu = '?'
+    lines.append('%s: %s × %d' % (_('Processor'), cpu, os.cpu_count() or 0))
+    try:
+        kb = int(next(l.split()[1] for l in open('/proc/meminfo') if l.startswith('MemTotal')))
+        lines.append('%s: %.1f GiB' % (_('Memory'), kb / 1048576))
+    except (OSError, StopIteration, ValueError):
+        pass
+    display = Gdk.Display.get_default()
+    for i in range(display.get_n_monitors()):
+        m = display.get_monitor(i); g = m.get_geometry()
+        lines.append('%s %d: %d × %d, ×%d' % (_('Screen'), i + 1, g.width * m.get_scale_factor(),
+                                            g.height * m.get_scale_factor(), m.get_scale_factor()))
+    lines.append('%s: %s (%s)' % (_('Desktop'), os.environ.get('XDG_CURRENT_DESKTOP', '?'),
+                                 os.environ.get('XDG_SESSION_TYPE', '?')))
+    off = []
+    for path in ('/etc/antibody/disabled', os.path.join(GLib.get_user_config_dir(), 'antibody', 'disabled')):
+        try:
+            off += [l.strip() for l in open(path) if l.strip() and not l.startswith('#')]
+        except OSError:
+            pass
+    lines.append('%s: %s' % (_('Antibodies turned off'), ', '.join(sorted(set(off))) or _('none')))
+    pkgs = run(['dpkg-query', '-W', '-f', '${source:Package} ${Version}\\n'])
+    changed = sorted(set(l for l in pkgs.splitlines() if re.search(r'\+(mod|resize)\d|tract', l) or l.startswith('antibodies ')))
+    if changed:
+        lines.append('%s:' % _('Changed packages'))
+        lines += ['  ' + l for l in changed]
+    return '\n'.join(lines) + '\n'
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=_('Report a problem'))
+        self.set_default_size(1100, 780)
+        self.work = tempfile.mkdtemp(prefix='report-problem-')
+        self.connect('destroy', lambda w: shutil.rmtree(self.work, ignore_errors=True))
+        self.media = None          # None, ('image', pixbuf) or ('video', path, w, h)
+        self.rec = None
+        self.result = None
+        self.video_backup = None   # the recording and its editing, while a frame of it is used as the picture
+
+        hb = Gtk.HeaderBar(show_close_button=True, title=_('Report a problem'))
+        self.set_titlebar(hb)
+        self.back = Gtk.Button(label=_('Back')); self.back.connect('clicked', self.on_back)
+        self.next = Gtk.Button(label=_('Next')); self.next.connect('clicked', self.on_next)
+        self.next.get_style_context().add_class('suggested-action')
+        hb.pack_start(self.back); hb.pack_end(self.next)
+        self.hb = hb
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.add(self.stack)
+        self.stack.add_named(self.capture_page(), 'capture')
+        self.edit_stack = Gtk.Stack()
+        self.edit_stack.add_named(self.busy_page(_('Reading the recording...')), 'busy')
+        self.editor = Editor(self)
+        self.edit_stack.add_named(self.editor, 'editor')
+        self.stack.add_named(self.edit_stack, 'edit')
+        self.stack.add_named(self.describe_page(), 'describe')
+        self.confirm_stack = Gtk.Stack()
+        self.confirm_stack.add_named(self.busy_page(_('Making the report...')), 'busy')
+        self.confirm_stack.add_named(self.confirm_page(), 'confirm')
+        self.stack.add_named(self.confirm_stack, 'confirm')
+        self.connect('key-press-event', self.on_key)
+        self.show_all()
+        self.go('capture')
+
+    # -- pages
+    def busy_page(self, text):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER)
+        sp = Gtk.Spinner(); sp.start(); sp.set_size_request(32, 32)
+        box.pack_start(sp, False, False, 0); box.pack_start(Gtk.Label(label=text), False, False, 0)
+        return box
+
+    def capture_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, halign=Gtk.Align.CENTER,
+                      valign=Gtk.Align.CENTER, margin=24)
+        title = Gtk.Label(xalign=0)
+        title.set_markup('<span size="x-large" weight="bold">%s</span>' %
+                         GLib.markup_escape_text(_('Take the screen where the problem shows')))
+        box.pack_start(title, False, False, 0)
+        hint = Gtk.Label(label=_('A picture shows how it looks; a recording shows how it goes wrong. '
+                                 'The whole screen is taken: in the next step you choose the part to show, '
+                                 'cut the recording and draw on it.'),
+                         xalign=0, wrap=True, max_width_chars=70)
+        box.pack_start(hint, False, False, 0)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+        choices = [('camera-photo-symbolic', _('Take a picture'), False),
+                   ('media-record-symbolic', _('Record'), True)]
+        for i, (icon, label, record) in enumerate(choices):
+            b = Gtk.Button()
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=24)
+            inner.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG), False, False, 0)
+            inner.pack_start(Gtk.Label(label=label), False, False, 0)
+            b.add(inner); b.connect('clicked', lambda b, r=record: self.capture(r))
+            grid.attach(b, i, 0, 1, 1)
+        box.pack_start(grid, False, False, 0)
+        row = Gtk.Box(spacing=8)
+        row.pack_start(Gtk.Label(label=_('Wait before taking (to open a menu first):')), False, False, 0)
+        self.delay = Gtk.SpinButton.new_with_range(0, 10, 1)
+        row.pack_start(self.delay, False, False, 0)
+        row.pack_start(Gtk.Label(label=_('seconds')), False, False, 0)
+        box.pack_start(row, False, False, 0)
+        note = Gtk.Label(label=_('A recording starts after a count of three and lasts at most five minutes. '
+                                 'Stop it with the button that appears on the screen.'),
+                         xalign=0, wrap=True, max_width_chars=70)
+        note.get_style_context().add_class('dim-label')
+        box.pack_start(note, False, False, 0)
+        self.taken = Gtk.Label(xalign=0)
+        box.pack_start(self.taken, False, False, 0)
+        skip = Gtk.Button(label=_('Report with words only'), halign=Gtk.Align.START)
+        skip.get_style_context().add_class('flat')
+        skip.connect('clicked', self.on_words_only)
+        box.pack_start(skip, False, False, 0)
+        return box
+
+    def describe_page(self):
+        outer = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=24)
+        box.set_size_request(700, -1); box.set_halign(Gtk.Align.CENTER)
+        intro = Gtk.Label(label=_('Three short answers say the most: what you did, what should have happened, '
+                                  'and what happened instead.'), xalign=0, wrap=True)
+        box.pack_start(intro, False, False, 6)
+        self.fields = {}
+        for key, label, example in FIELDS:
+            l = Gtk.Label(xalign=0); l.set_markup('<b>%s</b>' % GLib.markup_escape_text(_(label)))
+            box.pack_start(l, False, False, 4)
+            tv = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False,
+                              top_margin=6, bottom_margin=6, left_margin=6, right_margin=6)
+            tv.get_buffer().connect('changed', lambda b: self.update_nav())
+            sw = Gtk.ScrolledWindow(); sw.set_size_request(-1, 76); sw.add(tv); sw.set_shadow_type(Gtk.ShadowType.IN)
+            box.pack_start(sw, False, False, 0)
+            ex = Gtk.Label(label=_(example), xalign=0, wrap=True); ex.get_style_context().add_class('dim-label')
+            box.pack_start(ex, False, False, 0)
+            self.fields[key] = tv
+        self.with_info = Gtk.CheckButton(label=_('Add information about this computer'), active=True)
+        box.pack_start(self.with_info, False, False, 12)
+        exp = Gtk.Expander(label=_('What is added'))
+        self.info_view = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        sw = Gtk.ScrolledWindow(); sw.set_size_request(-1, 180); sw.add(self.info_view); sw.set_shadow_type(Gtk.ShadowType.IN)
+        exp.add(sw); box.pack_start(exp, False, False, 0)
+        outer.add(box)
+        return outer
+
+    def confirm_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        title = Gtk.Label(xalign=0)
+        title.set_markup('<span size="large" weight="bold">%s</span>' %
+                         GLib.markup_escape_text(_('This is the whole report. Check it before you keep it.')))
+        box.pack_start(title, False, False, 0)
+        paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
+        self.player = Player()
+        paned.pack1(self.player, True, False)
+        self.report_view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                                        top_margin=8, left_margin=8, right_margin=8)
+        sw = Gtk.ScrolledWindow(); sw.set_size_request(340, -1); sw.add(self.report_view); sw.set_shadow_type(Gtk.ShadowType.IN)
+        paned.pack2(sw, False, False)
+        box.pack_start(paned, True, True, 0)
+        row = Gtk.Box(spacing=10)
+        self.save_note = Gtk.Label(label=_(SEND_NOTE),
+                                   xalign=0, wrap=True)
+        row.pack_start(self.save_note, True, True, 0)
+        self.open_b = Gtk.Button(label=_('Open the folder')); self.open_b.connect('clicked', self.on_open_folder)
+        self.save_b = Gtk.Button(label=_('Save the report')); self.save_b.connect('clicked', self.on_save)
+        self.send_b = Gtk.Button(label=_('Send')); self.send_b.connect('clicked', self.on_send)
+        self.send_b.get_style_context().add_class('suggested-action')
+        row.pack_end(self.send_b, False, False, 0)
+        row.pack_end(self.save_b, False, False, 0); row.pack_end(self.open_b, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        return box
+
+    # -- moving between the steps
+    STEPS = ['capture', 'edit', 'describe', 'confirm']
+    STEP_NAMES = [N_('Take'), N_('Mark'), N_('Describe'), N_('Check')]
+
+    def go(self, name):
+        self.editor.stop_play(); self.player.stop()
+        self.stack.set_visible_child_name(name)
+        i = self.STEPS.index(name)
+        self.hb.set_subtitle('  ›  '.join(('[%s]' if j == i else '%s') % _(s) for j, s in enumerate(self.STEP_NAMES)))
+        if name == 'describe' and not self.info_view.get_buffer().get_char_count():
+            self.info_view.get_buffer().set_text(system_info())
+        if name == 'confirm':
+            self.make_report()
+        self.update_nav()
+
+    def update_nav(self):
+        name = self.stack.get_visible_child_name()
+        self.back.set_visible(name != 'capture')
+        self.next.set_visible(name != 'confirm')
+        if name == 'capture':
+            self.next.set_sensitive(self.media is not None)
+        elif name == 'edit':
+            self.next.set_sensitive(self.edit_stack.get_visible_child_name() == 'editor')
+        elif name == 'describe':
+            self.next.set_sensitive(any(self.text(k) for k in self.fields))
+
+    def on_back(self, b):
+        name = self.stack.get_visible_child_name()
+        prev = {'edit': 'capture', 'describe': 'edit' if self.media else 'capture', 'confirm': 'describe'}[name]
+        self.go(prev)
+
+    def on_next(self, b):
+        name = self.stack.get_visible_child_name()
+        self.go({'capture': 'edit', 'edit': 'describe', 'describe': 'confirm'}[name])
+
+    def on_words_only(self, b):
+        self.media = None; self.taken.set_text(''); self.go('describe')
+
+    def on_key(self, win, ev):
+        if isinstance(self.get_focus(), (Gtk.Entry, Gtk.TextView)) and self.get_focus().get_editable():
+            return False
+        page = self.stack.get_visible_child_name()
+        if page == 'confirm' and self.player.frames and ev.keyval == Gdk.KEY_space:
+            self.player.on_play(None); return True
+        if page != 'edit':
+            return False
+        ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
+        shift = ev.state & Gdk.ModifierType.SHIFT_MASK
+        key = Gdk.keyval_to_lower(ev.keyval)
+        if ctrl and key == Gdk.KEY_z:
+            self.editor.do_redo() if shift else self.editor.do_undo(); return True
+        if ctrl and key == Gdk.KEY_y:
+            self.editor.do_redo(); return True
+        if self.editor.frames and not ctrl:
+            if ev.keyval in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_comma, Gdk.KEY_period):
+                self.editor.step(-1 if ev.keyval in (Gdk.KEY_Left, Gdk.KEY_comma) else 1); return True
+            if ev.keyval == Gdk.KEY_space:
+                self.editor.on_play(); return True
+            if key in (Gdk.KEY_a, Gdk.KEY_b):
+                self.editor.toggle_cut('start' if key == Gdk.KEY_a else 'end'); return True
+        return False
+
+    def text(self, key):
+        b = self.fields[key].get_buffer()
+        return b.get_text(b.get_start_iter(), b.get_end_iter(), False).strip()
+
+    # -- taking
+    def capture(self, record):
+        """Takes the whole screen; the part to show is chosen afterwards, with the crop."""
+        self.hide()
+        delay = int(self.delay.get_value())
+
+        def hidden():
+            if record:
+                self.start_recording(max(3, delay))
+            else:
+                GLib.timeout_add(delay * 1000, lambda: self.took(grab_screen()) and False)
+            return False
+        # the window manager needs a moment to take this window off the screen
+        GLib.timeout_add(450, hidden)
+
+    def took(self, shot):
+        self.media = ('image', shot)
+        self.video_backup = None; self.editor.stillbar.hide()
+        self.taken.set_text(_('Taken: a picture, %d x %d') % (shot.get_width(), shot.get_height()))
+        self.editor.load_image(shot)
+        self.editor.tool_buttons['crop'].set_active(True)
+        self.edit_stack.set_visible_child_name('editor')
+        self.present(); self.go('edit')
+
+    def start_recording(self, countdown):
+        root = Gdk.get_default_root_window()
+        x, y, w, h = 0, 0, root.get_width(), root.get_height()
+        w, h = w - w % 2, h - h % 2
+        raw = os.path.join(self.work, 'raw.mp4')
+        enc = encoder()
+        # the screen is read by X (reading it from the graphics card needs root), then compressed by the encoder
+        cmd = (['ffmpeg', '-loglevel', 'error', '-y'] + enc['global'] +
+               ['-f', 'x11grab', '-draw_mouse', '1', '-framerate', str(FPS),
+                '-video_size', '%dx%d' % (w, h), '-i', '%s+%d,%d' % (os.environ.get('DISPLAY', ':0'), x, y),
+                '-t', str(REC_MAX + 5), '-vf', enc['filter']] + codec_args(20, 'ultrafast') + [raw])
+
+        def start():
+            try:
+                self.rec = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+            except OSError as e:
+                self.recbar.destroy(); self.present(); self.error(_('The screen cannot be recorded'), str(e))
+        self.recbar = RecordBar(countdown, start, lambda: self.stop_recording(raw, w, h))
+
+    def stop_recording(self, raw, w, h):
+        self.recbar.destroy()
+        proc, self.rec = self.rec, None
+        self.present()
+        self.edit_stack.set_visible_child_name('busy'); self.go('edit')
+
+        def work():
+            try:
+                proc.stdin.write(b'q'); proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+            proc.wait()
+            frames = os.path.join(self.work, 'frames')
+            shutil.rmtree(frames, ignore_errors=True); os.makedirs(frames)
+            ok = self.extract(raw, frames)
+            GLib.idle_add(self.recorded, raw, frames, w, h, ok)
+        threading.Thread(target=work, daemon=True).start()
+
+    def extract(self, video, folder):
+        """Preview frames and the length of a video; None when it cannot be read."""
+        r = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', video, '-vf',
+                            'fps=%d,scale=\'min(%d,iw)\':-2' % (FPS, PREVIEW_W), '-q:v', '4',
+                            os.path.join(folder, '%05d.jpg')], capture_output=True)
+        dur = run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video])
+        try:
+            return float(dur) if r.returncode == 0 else None
+        except ValueError:
+            return None
+
+    def recorded(self, raw, frames, w, h, duration):
+        if not duration:
+            self.go('capture'); self.error(_('The recording cannot be read'), '')
+            return
+        self.media = ('video', raw, w, h)
+        self.video_backup = None; self.editor.stillbar.hide()
+        self.taken.set_text(_('Taken: a recording, %d x %d, %.1f s') % (w, h, duration))
+        self.editor.load_video(Frames(frames, duration), w, h)
+        self.editor.tool_buttons['crop'].set_active(True)
+        self.edit_stack.set_visible_child_name('editor'); self.update_nav()
+
+    def still_from_video(self):
+        """Takes the frame that is shown from the recording itself, not from the smaller preview."""
+        t = int(round(self.editor.pos * FPS)) / FPS
+        raw, path = self.media[1], os.path.join(self.work, 'still.png')
+        self.edit_stack.set_visible_child_name('busy'); self.update_nav()
+
+        def work():
+            r = subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-ss', '%.4f' % t, '-i', raw,
+                                '-frames:v', '1', path], capture_output=True, text=True)
+            ok = r.returncode == 0 and os.path.exists(path)
+            GLib.idle_add(self.still_done, t, path if ok else None, r.stderr)
+        threading.Thread(target=work, daemon=True).start()
+
+    def still_done(self, t, path, err):
+        self.edit_stack.set_visible_child_name('editor')
+        if path is None:
+            self.update_nav(); self.error(_('The frame cannot be read'), err[-400:])
+            return
+        ed = self.editor
+        self.video_backup = {'media': self.media, 'frames': ed.frames, 'items': ed.items, 'crop': ed.crop,
+                             'undo': ed.undo, 'redo': ed.redo, 'start': ed.start, 'end': ed.end, 'pos': ed.pos,
+                             'taken': self.taken.get_text()}
+        # the marks shown at that moment stay on the picture, and so does the crop
+        items = [dict(copy.deepcopy(it), t=0.0) for it in ed.items if it['t'] <= t + 1e-6]
+        crop = ed.crop
+        pb = GdkPixbuf.Pixbuf.new_from_file(path)
+        self.media = ('image', pb)
+        self.taken.set_text(_('Taken: the frame at %(time)s of the recording, %(w)d x %(h)d') %
+                            {'time': fmt_time(t), 'w': pb.get_width(), 'h': pb.get_height()})
+        ed.load_image(pb)
+        ed.items, ed.crop = items, crop
+        ed.still_label.set_text(_('The frame at %s of the recording is the picture now.') % fmt_time(t))
+        ed.changed(); ed.stillbar.show()
+        self.update_nav()
+
+    def back_to_video(self):
+        b, self.video_backup = self.video_backup, None
+        ed = self.editor
+        self.media = b['media']; self.taken.set_text(b['taken'])
+        ed.load_video(b['frames'], b['media'][2], b['media'][3])
+        ed.items, ed.crop, ed.undo, ed.redo = b['items'], b['crop'], b['undo'], b['redo']
+        ed.start, ed.end, ed.pos = b['start'], b['end'], b['pos']
+        ed.stillbar.hide(); ed.changed(); ed.update_time()
+
+    def error(self, title, detail):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+                              buttons=Gtk.ButtonsType.CLOSE, text=title, secondary_text=detail or None)
+        d.run(); d.destroy()
+
+    # -- the result
+    def report_text(self, attached):
+        parts = []
+        for key, label, _example in FIELDS:
+            parts.append('## %s\n%s\n' % (_(label), self.text(key) or _('(not filled in)')))
+        if attached:
+            parts.append('## %s\n%s\n' % (_('Attached'), '\n'.join(attached)))
+        return '\n'.join(parts)
+
+    def make_report(self):
+        out = os.path.join(self.work, 'out')
+        shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+        self.result = self.saved = None
+        self.save_b.set_sensitive(False); self.send_b.set_sensitive(False); self.open_b.hide()
+        self.save_note.set_text(_(SEND_NOTE))
+        self.confirm_stack.set_visible_child_name('busy')
+        info = self.with_info.get_active()
+        if info:
+            with open(os.path.join(out, 'system.txt'), 'w') as f:
+                b = self.info_view.get_buffer(); f.write(b.get_text(b.get_start_iter(), b.get_end_iter(), False))
+        if not self.media:
+            self.player.show_image(GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 16, 9))
+            self.player.hide()
+            self.finish_report(out, [], info)
+        elif self.media[0] == 'image':
+            pb = self.media[1]
+            w, h = pb.get_width(), pb.get_height()
+            surf = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h); cr = cairo.Context(surf)
+            Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0); cr.paint()
+            cr.set_source_surface(render_layer(w, h, self.editor.items), 0, 0); cr.paint()
+            x, y, w, h = self.editor.crop_box()
+            kept = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h); cr = cairo.Context(kept)
+            cr.set_source_surface(surf, -x, -y); cr.paint()
+            path = os.path.join(out, 'screenshot.png'); kept.write_to_png(path)
+            self.player.show(); self.player.show_image(GdkPixbuf.Pixbuf.new_from_file(path))
+            self.finish_report(out, ['screenshot.png  (%d × %d)' % (w, h)], info)
+        else:
+            self.player.show()
+            ed = self.editor
+            threading.Thread(target=self.render_video, daemon=True,
+                             args=(out, self.media[1], self.media[2], self.media[3], ed.start, ed.end,
+                                   copy.deepcopy(ed.items), ed.crop_box(), info)).start()
+
+    def render_video(self, out, raw, w, h, start, end, items, box, info):
+        """Cuts the recording and puts the marks on it: each stretch between two moments where the marks
+        change gets a picture of the marks as they are then."""
+        inputs, chain, last = [], [], '0:v'
+        cuts = sorted(set([start, end] + [it['t'] for it in items if start < it['t'] < end]))
+        n = 0
+        for a, b in zip(cuts, cuts[1:]):
+            surf = render_layer(w, h, items, a)
+            if not any(surf.get_data()):
+                continue
+            png = os.path.join(self.work, 'marks%d.png' % n); surf.write_to_png(png)
+            n += 1; inputs += ['-i', png]
+            chain.append("[%s][%d:v]overlay=enable='gte(t,%.3f)*lt(t,%.3f)'[v%d]" % (last, n, a - start, b - start, n))
+            last = 'v%d' % n
+        path = os.path.join(out, 'recording.mp4')
+        enc = encoder()
+        cx, cy, cw, ch = box
+        crop = '' if (cw, ch) == (w, h) else 'crop=%d:%d:%d:%d,' % (cw, ch, cx, cy)
+        chain.append('[%s]%s%s[out]' % (last, crop, enc['filter']))
+        w, h = cw, ch
+        cmd = (['ffmpeg', '-loglevel', 'error', '-y'] + enc['global'] +
+               ['-ss', '%.3f' % start, '-t', '%.3f' % (end - start), '-i', raw] + inputs +
+               ['-filter_complex', ';'.join(chain), '-map', '[out]', '-an'] + codec_args(24, 'veryfast') +
+               ['-movflags', '+faststart', path])
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        frames = os.path.join(self.work, 'final-frames')
+        shutil.rmtree(frames, ignore_errors=True); os.makedirs(frames)
+        duration = self.extract(path, frames) if r.returncode == 0 else None
+        GLib.idle_add(self.video_done, out, path, frames, w, h, duration, info, r.stderr)
+
+    def video_done(self, out, path, frames, w, h, duration, info, err):
+        if not duration:
+            self.go('describe'); self.error(_('The recording cannot be cut'), err[-400:])
+            return
+        self.player.show_video(Frames(frames, duration), w, h)
+        n = os.path.getsize(path)
+        size = '%.1f MB' % (n / 1048576) if n >= 1048576 else '%d KB' % max(1, n // 1024)
+        self.finish_report(out, ['recording.mp4  (%d × %d, %.1f s, %s, H.264 %s)' %
+                                 (w, h, duration, size, encoder()['name'])], info)
+
+    def finish_report(self, out, attached, info):
+        if info:
+            attached = attached + ['system.txt']
+        text = self.report_text(attached)
+        with open(os.path.join(out, 'report.txt'), 'w') as f:
+            f.write(text)
+        shown = text
+        if info:
+            b = self.info_view.get_buffer()
+            shown += '\n## system.txt\n' + b.get_text(b.get_start_iter(), b.get_end_iter(), False)
+        self.report_view.get_buffer().set_text(shown)
+        self.result = out
+        self.save_b.set_sensitive(True); self.send_b.set_sensitive(True)
+        self.confirm_stack.set_visible_child_name('confirm')
+
+    def on_save(self, b):
+        base = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or GLib.get_home_dir()
+        dest = os.path.join(base, _('Problem reports'), time.strftime('%Y%m%d-%H%M%S'))
+        shutil.copytree(self.result, dest)
+        self.saved = dest
+        self.save_note.set_text(_('Saved in %s') % dest.replace(GLib.get_home_dir(), '~', 1))
+        self.save_b.set_sensitive(False); self.open_b.show()
+
+    def issue_url(self, system):
+        summary = (self.text('actual') or self.text('did') or self.text('expected')).split('\n')[0]
+        fields = [('template', 'problem.yml'), ('title', summary[:80])]
+        fields += [(key, self.text(key)) for key, _label, _example in FIELDS]
+        if system:
+            fields.append(('system', system))
+        return ISSUES + '?' + urllib.parse.urlencode(fields, quote_via=urllib.parse.quote)
+
+    def on_send(self, b):
+        """Saves the report and opens the issue form filled in. A file cannot be put in the address:
+        a picture goes to the clipboard, a recording is dragged from the folder."""
+        if not self.saved:
+            self.on_save(None)
+        system = ''
+        if self.with_info.get_active():
+            buf = self.info_view.get_buffer()
+            system = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        url, hints = self.issue_url(system), []
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        if len(url) > URL_MAX:
+            url = self.issue_url('')
+            hints.append(_('Drag system.txt from the folder into the form.'))
+        if len(url) > URL_MAX:
+            # too long for an address: the whole text is pasted by hand
+            url = ISSUES + '?template=problem.yml'
+            clipboard.set_text(self.report_text([]), -1)
+            hints = [_('The text is too long to fill in: it is on the clipboard, paste it into the form.')]
+            if self.media:
+                hints.append(_('Drag the picture or the recording from the folder into the form.'))
+        elif self.media and self.media[0] == 'image':
+            clipboard.set_image(GdkPixbuf.Pixbuf.new_from_file(os.path.join(self.saved, 'screenshot.png')))
+            hints.insert(0, _('The picture is on the clipboard: press Ctrl+V in a field of the form to attach it.'))
+        elif self.media:
+            hints.insert(0, _('Drag the recording from the folder into the form.'))
+        clipboard.store()
+        try:
+            Gtk.show_uri_on_window(self, url, Gdk.CURRENT_TIME)
+        except GLib.Error as e:
+            self.error(_('The browser cannot be opened'), e.message)
+            return
+        if any(os.path.exists(os.path.join(self.saved, f)) for f in ('recording.mp4',)) or len(hints) > 1:
+            self.on_open_folder(None)
+        self.save_note.set_text('\n'.join([_('The form is open in the browser.')] + hints))
+
+    def on_open_folder(self, b):
+        Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(self.saved), None)
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id='org.antibody.ReportProblem')
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        threading.Thread(target=encoder, daemon=True).start()
+
+    def do_activate(self):
+        win = self.get_active_window() or Window(self)
+        win.present()
+
+
+if __name__ == '__main__':
+    App().run(None)

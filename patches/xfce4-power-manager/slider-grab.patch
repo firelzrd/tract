@@ -1,0 +1,58 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-power-manager
+Description: Antibody power-slider-grab for the power manager settings
+ The sliders had no padding below (a style of the dialog), so the lower half of the knob of the Fluent theme was
+ outside of them and could not be taken. The style is left out.
+
+--- a/settings/xfpm-settings.c
++++ b/settings/xfpm-settings.c
+@@ -1497,6 +1497,37 @@
+ }
+ #endif
+ 
++/* Whether the antibody power-slider-grab is turned off: named in ANTIBODY_DISABLE (separated by commas) or on a
++ * line of /etc/antibody/disabled or ~/.config/antibody/disabled. */
++static gboolean
++antibody_slider_grab_off (void)
++{
++  gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                      g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++  GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++  gboolean off = FALSE;
++  gchar **names, *text;
++  gint i;
++
++  for (i = 0; i < 2; i++)
++    {
++      if (g_file_get_contents (files[i], &text, NULL, NULL))
++        {
++          g_string_append_printf (all, ",%s", text);
++          g_free (text);
++        }
++      g_free (files[i]);
++    }
++  g_strdelimit (all->str, "\n", ',');
++  names = g_strsplit (all->str, ",", -1);
++  for (i = 0; names[i] != NULL; i++)
++    off = off || g_strcmp0 (g_strstrip (names[i]), "power-slider-grab") == 0;
++  g_strfreev (names);
++  g_string_free (all, TRUE);
++  return off;
++}
++
++
+ GtkWidget *
+ xfpm_settings_dialog_new (XfconfChannel *channel,
+                           gboolean auth_suspend,
+@@ -1572,8 +1603,10 @@
+ 
+   /* Set Gtk style */
+   css_provider = gtk_css_provider_new ();
++  /* Without the padding below it, the lower half of the knob that a theme such as Fluent draws is
++   * outside of the slider and cannot be taken. */
+   gtk_css_provider_load_from_data (css_provider,
+-                                   ".xfce4-scale-label { padding-bottom: 0; }",
++                                   antibody_slider_grab_off () ? ".xfce4-scale-label { padding-bottom: 0; }" : "",
+                                    -1, NULL);
+   gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
+                                              GTK_STYLE_PROVIDER (css_provider),

@@ -1,0 +1,13 @@
+[Intent]
+Program=Desktop
+Program[ja]=デスクトップ
+Title=Names of the desktop icons readable on any wallpaper
+Title[ja]=デスクトップのアイコン名を、どんな壁紙の上でも読めるように
+Antibodies=desktop-labels-readable
+
+[desktop-labels-readable]
+Description=A dark edge all around the white names, which had only a faint shadow and could not be read on a white wallpaper; under the pointer a dark background, where the name turned dark and could not be read on a black one. In the Fluent theme
+Description[ja]=白い名前に、周りを囲む暗い縁を付ける (薄い影しかなく、白い壁紙の上では読めなかった)。ポインターを乗せたときは暗い背景を敷く (名前が暗くなり、黒い壁紙の上では読めなかった)。Fluent テーマの中の修正
+Kind=patch
+Fix=patches/fluent-gtk-theme/xfdesktop-labels.patch
+Switch=none

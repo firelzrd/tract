@@ -1,0 +1,85 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of libxfce4ui
+Description: Antibody settings-reset: locking on sleep stays on when one of its settings is taken away
+ The power manager, the session and the screensaver each have a setting to lock the screen on suspend and hibernate,
+ which libxfce4ui keeps in sync through one property. When one of them was taken away with no value of the system,
+ the binding gave the property its default, FALSE, and wrote it to the other two: a reset of one dialog turned
+ locking off everywhere, while each of the three defaults to on. The default of the property is TRUE.
+ Turned off at run time by naming settings-reset in ANTIBODY_DISABLE, /etc/antibody/disabled or
+ ~/.config/antibody/disabled.
+Forwarded: no
+
+diff -ruN a/libxfce4ui/antibody-disabled.h b/libxfce4ui/antibody-disabled.h
+--- a/libxfce4ui/antibody-disabled.h	1970-01-01 09:00:00.000000000 +0900
++++ b/libxfce4ui/antibody-disabled.h	2026-12-18 17:22:59.894425238 +0900
+@@ -0,0 +1,46 @@
++/*
++ * Antibody: whether the antibody settings-reset is turned off, by naming settings-reset in ANTIBODY_DISABLE (separated
++ * by commas), or on a line of /etc/antibody/disabled or ~/.config/antibody/disabled. Needs GLib only, so that
++ * xfsettingsd can ask too.
++ */
++#ifndef ANTIBODY_DISABLED_H
++#define ANTIBODY_DISABLED_H
++
++#include <glib.h>
++
++static G_GNUC_UNUSED gboolean
++antibody_reset_disabled (void)
++{
++  static gint disabled = -1;
++
++  if (disabled < 0)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                            g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++      gchar  **names;
++      gint     i;
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      names = g_strsplit (all->str, ",", -1);
++      disabled = 0;
++      for (i = 0; names[i] != NULL; i++)
++        if (g_strcmp0 (g_strstrip (names[i]), "settings-reset") == 0)
++          disabled = 1;
++      g_strfreev (names);
++      g_string_free (all, TRUE);
++    }
++  return disabled == 1;
++}
++
++#endif /* ANTIBODY_DISABLED_H */
+diff -ruN a/libxfce4ui/xfce-screensaver.c b/libxfce4ui/xfce-screensaver.c
+--- a/libxfce4ui/xfce-screensaver.c	2025-08-14 15:36:06.000000000 +0900
++++ b/libxfce4ui/xfce-screensaver.c	2026-12-18 17:22:59.935639959 +0900
+@@ -35,6 +35,7 @@
+ #include <xfconf/xfconf.h>
+ 
+ #include "xfce-screensaver.h"
++#include "antibody-disabled.h"
+ #include "libxfce4ui-alias.h"
+ 
+ 
+@@ -148,7 +149,11 @@
+                                    g_param_spec_boolean ("lock-on-sleep",
+                                                          "lock-on-sleep",
+                                                          "Whether to lock before suspend/hibernate",
+-                                                         FALSE,
++                                                         /* Antibody settings-reset: the bindings below take this
++                                                          * value when one of the settings is taken away with no value
++                                                          * of the system, and give it to the other two; FALSE turned
++                                                          * locking off in all three, while each defaults to on */
++                                                         !antibody_reset_disabled (),
+                                                          XFCE_PARAM_FLAGS));
+ #undef XFCE_PARAM_FLAGS
+ }

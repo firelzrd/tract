@@ -1,0 +1,12 @@
+// The updates of the TRACT repository are installed automatically, like Ubuntu's security updates: our
+// packages are pinned over Ubuntu's (preferences.d/tract.pref), so the security fixes of Ubuntu reach these
+// packages only through our rebuilds, which therefore must not wait for a person. Every build passed the tests
+// of the CI before it was released.
+// Ubuntu's own security updates are named here too: 50unattended-upgrades names them by ${distro_id}, which on
+// TRACT is "TRACT" (lsb_release -is), not "Ubuntu", so its entries do not match Ubuntu's archive.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=TRACT,codename=${distro_codename}";
+	"origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";
+	"origin=UbuntuESMApps,archive=${distro_codename}-apps-security";
+	"origin=UbuntuESM,archive=${distro_codename}-infra-security";
+};

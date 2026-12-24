@@ -1,0 +1,42 @@
+Copyright and licenses of the files in this directory
+
+Every patch, and every file that comes with one (prepare.sh, japanese-fonts.py, the icons of
+xfce4-zorinmenulite-plugin), is under the license of the files it changes, as given in the
+debian/copyright of the package it is applied to. The main license of each package is listed below.
+
+Files: *
+Copyright: 2026 Masahito Suzuki <firelzrd@gmail.com>
+
+Files: xfce4-settings/zorin-os-lite-session-themes.patch
+       xfce4-docklike-plugin/Adjust-panel-size-icon-scaling.patch
+Copyright: Zorin Group (taken unchanged from Zorin OS)
+
+Files: xfce4-settings/remove-icon-from-gtk-decoration-layout.patch
+Copyright: Zorin Group (from Zorin OS)
+           2026 Masahito Suzuki <firelzrd@gmail.com> (the changes to it)
+
+Package                     License
+fluent-gtk-theme            GPL-3
+gtk+3.0                     LGPL-2+
+gtk4                        LGPL-2.1+
+libadwaita-1                LGPL-2.1+
+libxfce4ui                  LGPL-2+
+nautilus                    GPL-3+
+thunar                      GPL-2+ (LGPL-2+ under thunarx/ and tdb/)
+thunar-volman               GPL-2+
+vte2.91                     LGPL-3+
+wine                        LGPL-2.1+
+xfce4-docklike-plugin       GPL-3+
+xfce4-indicator-plugin      GPL-2+
+xfce4-notifyd               GPL-2+
+xfce4-panel                 GPL-2+ (LGPL-2.1+ under libxfce4panel/)
+xfce4-power-manager         GPL-2+
+xfce4-pulseaudio-plugin     GPL-2+
+xfce4-screensaver           GPL-2+
+xfce4-settings              GPL-2+
+xfce4-zorinmenulite-plugin  GPL-2+
+xfdesktop4                  GPL-2+
+xfwm4                       GPL-2+
+zorin-appearance            GPL-2+
+zorin-auto-theme            GPL-2
+zram-tools                  ISC

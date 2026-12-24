@@ -1,0 +1,2110 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of zorin-appearance
+diff -ruN a/debian/control b/debian/control
+--- a/debian/control	2026-12-18 07:14:58.566586005 +0900
++++ b/debian/control	2026-12-18 07:14:58.644677962 +0900
+@@ -10,10 +10,14 @@
+                python3-setuptools,
+                python3-gi
+ 
+-Package: zorin-appearance
++Package: desktop-appearance
+ Architecture: all
++Provides: zorin-appearance (= ${binary:Version})
++Replaces: zorin-appearance (<< 5.5.7+mod2~)
++Breaks: zorin-appearance (<< 5.5.7+mod2~)
+ Section: misc
+ Priority: optional
+ Depends: ${python3:Depends}, ${misc:Depends}, libglib2.0-bin, python3-cairo, python3-gi-cairo, gir1.2-gtk-3.0 (>= 3.12), python3-psutil, zorin-appearance-layouts-support, zorin-auto-theme, zorin-desktop-themes, zorin-icon-themes
+-Description: Modify the look and feel of your Zorin OS desktop
+- Zorin Appearance lets you modify the look and feel of your Zorin OS desktop.
++Description: Modify the look and feel of your desktop
++ Desktop Appearance (from Zorin Appearance of Zorin OS) lets you modify the look
++ and feel of your desktop.
+diff -ruN a/debian/postinst b/debian/postinst
+--- a/debian/postinst	2026-12-18 07:14:58.566601824 +0900
++++ b/debian/postinst	2026-12-18 07:15:03.563514271 +0900
+@@ -2,10 +2,10 @@
+ set -e
+ 
+ if which py3compile >/dev/null 2>&1; then
+-	py3compile -p zorin-appearance 
++	py3compile -p desktop-appearance 
+ fi
+ if which pypy3compile >/dev/null 2>&1; then
+-	pypy3compile -p zorin-appearance  || true
++	pypy3compile -p desktop-appearance  || true
+ fi
+ 
+ glib-compile-schemas /usr/share/glib-2.0/schemas
+diff -ruN a/debian/rules b/debian/rules
+--- a/debian/rules	2026-12-18 07:14:58.566610189 +0900
++++ b/debian/rules	2026-12-18 07:14:58.644768488 +0900
+@@ -21,7 +21,7 @@
+ override_dh_install:
+ 	for mo_file in po/*.mo; do \
+ 		lang_code="$$(basename "$$mo_file" .mo)"; \
+-		mkdir -p debian/$(PKG)/usr/share/locale/$$lang_code/LC_MESSAGES; \
+-		cp "$$mo_file" debian/$(PKG)/usr/share/locale/$$lang_code/LC_MESSAGES/zorin-appearance.mo; \
++		mkdir -p debian/desktop-appearance/usr/share/locale/$$lang_code/LC_MESSAGES; \
++		cp "$$mo_file" debian/desktop-appearance/usr/share/locale/$$lang_code/LC_MESSAGES/zorin-appearance.mo; \
+ 	done
+ 	dh_install
+diff -ruN a/desktop-appearance.desktop b/desktop-appearance.desktop
+--- a/desktop-appearance.desktop	1970-01-01 09:00:00.000000000 +0900
++++ b/desktop-appearance.desktop	2026-12-18 07:14:58.631468027 +0900
+@@ -0,0 +1,13 @@
++[Desktop Entry]
++Type=Application
++Name=Desktop Appearance
++Name[ja]=デスクトップの外観
++Comment=Modify the look and feel of your desktop
++Comment[ja]=デスクトップのルック&フィールを変更する
++GenericName=Appearance
++Icon=zorin-appearance
++Exec=desktop-appearance
++Terminal=false
++Keywords=appearance;desktop;panel;theme;extension;settings;tweak;layout;cube;spatial;window;switcher;jelly;mode;advanced;tiling;taskbar;accent;color;interface;effects;icons;fonts;animation;dark
++Categories=GNOME;GTK;Settings;DesktopSettings;
++OnlyShowIn=GNOME;XFCE;
+diff -ruN a/po/af.po b/po/af.po
+--- a/po/af.po	2026-12-18 07:14:58.566848819 +0900
++++ b/po/af.po	2026-12-18 07:14:58.637216756 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Voorkoms"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Voorkoms"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Verander die voorkoms van jou Zorin OS werkskerm"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Lettertipes"
+diff -ruN a/po/am.po b/po/am.po
+--- a/po/am.po	2026-12-18 07:14:58.566859038 +0900
++++ b/po/am.po	2026-12-18 07:14:58.641302423 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/an.po b/po/an.po
+--- a/po/an.po	2026-12-18 07:14:58.566868555 +0900
++++ b/po/an.po	2026-12-18 07:14:58.641201758 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ar.po b/po/ar.po
+--- a/po/ar.po	2026-12-18 07:14:58.566879636 +0900
++++ b/po/ar.po	2026-12-18 07:14:58.639130312 +0900
+@@ -21,14 +21,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "مظهر Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "المظهر"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "تعديل شكل ومظهر سطح مكتب Zorin OS الخاص بك"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "الخطوط"
+diff -ruN a/po/as.po b/po/as.po
+--- a/po/as.po	2026-12-18 07:14:58.566893040 +0900
++++ b/po/as.po	2026-12-18 07:14:58.643625733 +0900
+@@ -19,13 +19,13 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Lokalize 1.5\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ast.po b/po/ast.po
+--- a/po/ast.po	2026-12-18 07:14:58.566904451 +0900
++++ b/po/ast.po	2026-12-18 07:14:58.641885989 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/az.po b/po/az.po
+--- a/po/az.po	2026-12-18 07:14:58.566916774 +0900
++++ b/po/az.po	2026-12-18 07:14:58.644459750 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/be.po b/po/be.po
+--- a/po/be.po	2026-12-18 07:14:58.566926392 +0900
++++ b/po/be.po	2026-12-18 07:14:58.641800772 +0900
+@@ -12,13 +12,13 @@
+ "Plural-Forms: nplurals=3; plural=n%10==1 && n%100!=11 ? 0 : n%10>=2 && n"
+ "%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/be_Latn.po b/po/be_Latn.po
+--- a/po/be_Latn.po	2026-12-18 07:14:58.566936541 +0900
++++ b/po/be_Latn.po	2026-12-18 07:14:58.638684510 +0900
+@@ -12,13 +12,13 @@
+ "Plural-Forms: nplurals=3; plural=n%10==1 && n%100!=11 ? 0 : n%10>=2 && n"
+ "%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/bg.po b/po/bg.po
+--- a/po/bg.po	2026-12-18 07:14:58.566946950 +0900
++++ b/po/bg.po	2026-12-18 07:14:58.643818629 +0900
+@@ -20,14 +20,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin външен вид"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Външен вид"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Променете външния вид и усещането на вашия Zorin OS Десктоп"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Шрифтове"
+diff -ruN a/po/bn.po b/po/bn.po
+--- a/po/bn.po	2026-12-18 07:14:58.566983197 +0900
++++ b/po/bn.po	2026-12-18 07:14:58.637957691 +0900
+@@ -16,13 +16,13 @@
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr "জোরিন এপিয়ারেন্স"
+ 
+ msgid "Appearance"
+ msgstr "এপিয়ারেন্স"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr "আপনার জোরিন ওএস ডেস্কটপের চেহারা এবং অনুভূতি পরিবর্তন করুন"
+ 
+ msgid "Fonts"
+diff -ruN a/po/bn_IN.po b/po/bn_IN.po
+--- a/po/bn_IN.po	2026-12-18 07:14:58.567003915 +0900
++++ b/po/bn_IN.po	2026-12-18 07:14:58.640923215 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin এর বেশভূষা"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "বেশভূষা"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Zorin OS desktop এর বেশভূষা পরিবর্তন"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "ফন্ট"
+diff -ruN a/po/bo.po b/po/bo.po
+--- a/po/bo.po	2026-12-18 07:14:58.567014043 +0900
++++ b/po/bo.po	2026-12-18 07:14:58.639907914 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/br.po b/po/br.po
+--- a/po/br.po	2026-12-18 07:14:58.567025134 +0900
++++ b/po/br.po	2026-12-18 07:14:58.642919783 +0900
+@@ -20,13 +20,13 @@
+ "< 90 || n % 100 > 99)) ? 2 : ((n != 0 && n % 1000000 == 0) ? 3 : 4)));\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/bs.po b/po/bs.po
+--- a/po/bs.po	2026-12-18 07:14:58.567036124 +0900
++++ b/po/bs.po	2026-12-18 07:14:58.635295537 +0900
+@@ -22,14 +22,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Launchpad-Export-Date: 2015-02-05 06:55+0000\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin izgled"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Izgled"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Izmijeni izgled i osjećaj svoje Zorin OS radne površine"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fontovi"
+diff -ruN a/po/ca.po b/po/ca.po
+--- a/po/ca.po	2026-12-18 07:14:58.567048507 +0900
++++ b/po/ca.po	2026-12-18 07:14:58.636852756 +0900
+@@ -26,14 +26,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Aparença de Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aparença"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifiqueu l'aspecte del vostre escriptori Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Tipus de lletra"
+diff -ruN a/po/ca@valencia.po b/po/ca@valencia.po
+--- a/po/ca@valencia.po	2026-12-18 07:14:58.567060319 +0900
++++ b/po/ca@valencia.po	2026-12-18 07:14:58.642703154 +0900
+@@ -23,13 +23,13 @@
+ "Content-Transfer-Encoding: 8bits\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/crh.po b/po/crh.po
+--- a/po/crh.po	2026-12-18 07:14:58.567072060 +0900
++++ b/po/crh.po	2026-12-18 07:14:58.644128860 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/cs.po b/po/cs.po
+--- a/po/cs.po	2026-12-18 07:14:58.567083271 +0900
++++ b/po/cs.po	2026-12-18 07:14:58.634508718 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Vzhled"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Vzhled"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Úprava vzhledu plochy systému Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Písma"
+diff -ruN a/po/cy.po b/po/cy.po
+--- a/po/cy.po	2026-12-18 07:14:58.567095153 +0900
++++ b/po/cy.po	2026-12-18 07:14:58.642289662 +0900
+@@ -12,13 +12,13 @@
+ "Plural-Forms: nplurals=6; plural=(n==0) ? 0 : (n==1) ? 1 : (n==2) ? 2 : "
+ "(n==3) ? 3 :(n==6) ? 4 : 5;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/da.po b/po/da.po
+--- a/po/da.po	2026-12-18 07:14:58.567106694 +0900
++++ b/po/da.po	2026-12-18 07:14:58.637632572 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin udseende"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Udseende"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Tilpas din Zorin OS skrivebordsoplevelse"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Skrifttyper"
+diff -ruN a/po/de.po b/po/de.po
+--- a/po/de.po	2026-12-18 07:14:58.567118536 +0900
++++ b/po/de.po	2026-12-18 07:14:58.638162619 +0900
+@@ -25,14 +25,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin-Erscheinungsbild"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Erscheinungsbild"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Passen Sie das Aussehen und die Bedienung Ihres Zorin OS-Desktops an"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Schriftarten"
+diff -ruN a/po/el.po b/po/el.po
+--- a/po/el.po	2026-12-18 07:14:58.567133894 +0900
++++ b/po/el.po	2026-12-18 07:14:58.634940042 +0900
+@@ -22,13 +22,13 @@
+ "X-Generator: Virtaal 0.7.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/en_GB.po b/po/en_GB.po
+--- a/po/en_GB.po	2026-12-18 07:14:58.567148561 +0900
++++ b/po/en_GB.po	2026-12-18 07:14:58.640257649 +0900
+@@ -21,14 +21,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Appearance"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Appearance"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fonts"
+diff -ruN a/po/eo.po b/po/eo.po
+--- a/po/eo.po	2026-12-18 07:14:58.567161084 +0900
++++ b/po/eo.po	2026-12-18 07:14:58.633757224 +0900
+@@ -21,13 +21,13 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aspekto"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/es.po b/po/es.po
+--- a/po/es.po	2026-12-18 07:14:58.567173207 +0900
++++ b/po/es.po	2026-12-18 07:14:58.644030349 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Apariencia de Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Apariencia"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifica el aspecto y comportamiento del escritorio de Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fuentes"
+diff -ruN a/po/et.po b/po/et.po
+--- a/po/et.po	2026-12-18 07:14:58.567185700 +0900
++++ b/po/et.po	2026-12-18 07:14:58.635401312 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorini välimus"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Välimus"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Muutke oma Zorin OS-i töölaua välimust"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fondid"
+diff -ruN a/po/eu.po b/po/eu.po
+--- a/po/eu.po	2026-12-18 07:14:58.567198363 +0900
++++ b/po/eu.po	2026-12-18 07:14:58.633566553 +0900
+@@ -20,13 +20,13 @@
+ "X-Generator: Lokalize 1.5\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/fa.po b/po/fa.po
+--- a/po/fa.po	2026-12-18 07:14:58.567212058 +0900
++++ b/po/fa.po	2026-12-18 07:14:58.643233020 +0900
+@@ -22,13 +22,13 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Poedit-SourceCharset: utf-8\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr "ظاهر زورین"
+ 
+ msgid "Appearance"
+ msgstr "ظاهر"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/fi.po b/po/fi.po
+--- a/po/fi.po	2026-12-18 07:14:58.567224762 +0900
++++ b/po/fi.po	2026-12-18 07:14:58.639371656 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin ulkoasu"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Ulkoasu"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Muokkaa Zorin OS -työpöytäsi ulkonäköä"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fontit"
+diff -ruN a/po/fil.po b/po/fil.po
+--- a/po/fil.po	2026-12-18 07:14:58.567237615 +0900
++++ b/po/fil.po	2026-12-18 07:14:58.639821876 +0900
+@@ -12,13 +12,13 @@
+ "Plural-Forms: nplurals=2; plural=n != 1 && n != 2 && n != 3 && (n % 10 == 4 "
+ "|| n % 10 == 6 || n % 10 == 9);\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/fr.po b/po/fr.po
+--- a/po/fr.po	2026-12-18 07:14:58.567280094 +0900
++++ b/po/fr.po	2026-12-18 07:14:58.642199907 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Apparence de Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Apparence"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifier le visuel et la texture de votre bureau Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Polices"
+diff -ruN a/po/fur.po b/po/fur.po
+--- a/po/fur.po	2026-12-18 07:14:58.567306632 +0900
++++ b/po/fur.po	2026-12-18 07:14:58.640584621 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ga.po b/po/ga.po
+--- a/po/ga.po	2026-12-18 07:14:58.567320047 +0900
++++ b/po/ga.po	2026-12-18 07:14:58.643444019 +0900
+@@ -17,13 +17,13 @@
+ "(n>6 && n<11) ? 3 : 4;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Dealramh Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Dealramh"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/gd.po b/po/gd.po
+--- a/po/gd.po	2026-12-18 07:14:58.567331598 +0900
++++ b/po/gd.po	2026-12-18 07:14:58.634724275 +0900
+@@ -17,14 +17,14 @@
+ "(n > 2 && n < 20) ? 2 : 3;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Dreach Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Dreach"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Atharraich an dhelibh agus fidir domhach Zorin OS coimpiutair agaibh"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Cruth-clò"
+diff -ruN a/po/gl.po b/po/gl.po
+--- a/po/gl.po	2026-12-18 07:14:58.567344332 +0900
++++ b/po/gl.po	2026-12-18 07:14:58.641493766 +0900
+@@ -22,14 +22,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Apariencia de Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Apariencia"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifica a apariencia e estilo do teu escritorio de Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Tipos de letra"
+diff -ruN a/po/gu.po b/po/gu.po
+--- a/po/gu.po	2026-12-18 07:14:58.567362225 +0900
++++ b/po/gu.po	2026-12-18 07:14:58.638594034 +0900
+@@ -16,13 +16,13 @@
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr "ઝોરિન રૂપ"
+ 
+ msgid "Appearance"
+ msgstr "રૂપ"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr "તમારા ઝોરિન ઓએસનું રંગ-રૂપ બદલો"
+ 
+ msgid "Fonts"
+diff -ruN a/po/he.po b/po/he.po
+--- a/po/he.po	2026-12-18 07:14:58.567377884 +0900
++++ b/po/he.po	2026-12-18 07:14:58.641993406 +0900
+@@ -23,14 +23,14 @@
+ "X-Poedit-Country: ISRAEL\n"
+ "X-Poedit-SourceCharset: UTF-8\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "המראה של Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "מראה"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "התאמת המראה והתחושה בשולחן העבודה של Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "גופנים"
+diff -ruN a/po/hi.po b/po/hi.po
+--- a/po/hi.po	2026-12-18 07:14:58.567393943 +0900
++++ b/po/hi.po	2026-12-18 07:14:58.639489844 +0900
+@@ -16,13 +16,13 @@
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr "ज़ोरिन रूप"
+ 
+ msgid "Appearance"
+ msgstr "रूप"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr "अपने ज़ोरिन ओएस डेस्कटॉप के रंगरूप को संशोधित करें"
+ 
+ msgid "Fonts"
+diff -ruN a/po/hr.po b/po/hr.po
+--- a/po/hr.po	2026-12-18 07:14:58.567405104 +0900
++++ b/po/hr.po	2026-12-18 07:14:58.643348373 +0900
+@@ -17,14 +17,14 @@
+ "%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Izgled Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Izgled"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Promijeni izgled i dojam Zorin OS radne površine"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fontovi"
+diff -ruN a/po/ht.po b/po/ht.po
+--- a/po/ht.po	2026-12-18 07:14:58.567416655 +0900
++++ b/po/ht.po	2026-12-18 07:14:58.640678634 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Aparans Zorin nan"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aparans"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifye aparans ak konpòtman Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Polis"
+diff -ruN a/po/hu.po b/po/hu.po
+--- a/po/hu.po	2026-12-18 07:14:58.567438836 +0900
++++ b/po/hu.po	2026-12-18 07:14:58.638269566 +0900
+@@ -23,14 +23,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Megjelenés"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Megjelenés"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "A Zorin OS asztal megjelenésének módosítása"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Betűkészletek"
+diff -ruN a/po/hy.po b/po/hy.po
+--- a/po/hy.po	2026-12-18 07:14:58.567454886 +0900
++++ b/po/hy.po	2026-12-18 07:14:58.641096274 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ia.po b/po/ia.po
+--- a/po/ia.po	2026-12-18 07:14:58.567465886 +0900
++++ b/po/ia.po	2026-12-18 07:14:58.637525575 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Apparientia de Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Apparentia"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifica le apparentia e comportamento del scriptorio de Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Typos de littera"
+diff -ruN a/po/id.po b/po/id.po
+--- a/po/id.po	2026-12-18 07:14:58.567478559 +0900
++++ b/po/id.po	2026-12-18 07:14:58.637426863 +0900
+@@ -21,14 +21,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Poedit-SourceCharset: UTF-8\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Tampilan Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Tampilan"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Ubah tampilan dan rasa desktop Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fonta"
+diff -ruN a/po/is.po b/po/is.po
+--- a/po/is.po	2026-12-18 07:14:58.567491172 +0900
++++ b/po/is.po	2026-12-18 07:14:58.643927730 +0900
+@@ -19,14 +19,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Útlit Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Útlit"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Breyttu útliti og viðmóti Zorin OS skjáborðsins"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Letur"
+diff -ruN a/po/it.po b/po/it.po
+--- a/po/it.po	2026-12-18 07:14:58.567504226 +0900
++++ b/po/it.po	2026-12-18 07:14:58.639730998 +0900
+@@ -20,14 +20,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Appearance"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aspetto"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifica l'aspetto del desktop del tuo sistema Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Tipi di carattere"
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-18 07:14:58.567521959 +0900
++++ b/po/ja.po	2026-12-18 07:28:18.779367347 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "外観の設定"
++msgid "Desktop Appearance"
++msgstr "デスクトップの外観"
+ 
+ msgid "Appearance"
+ msgstr "外観"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Zorin OSデスクトップのルック&フィールを変更する"
++msgid "Modify the look and feel of your desktop"
++msgstr "デスクトップのルック&フィールを変更する"
+ 
+ msgid "Fonts"
+ msgstr "フォント"
+diff -ruN a/po/ka.po b/po/ka.po
+--- a/po/ka.po	2026-12-18 07:14:58.567539532 +0900
++++ b/po/ka.po	2026-12-18 07:14:58.643128938 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin-ის გარეგნობა"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "გარეგნობა"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "შეცვალეთ თქვენი Zorin OS-ის სამუშაო მაგიდის გარეგნობა"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "ფონტები"
+diff -ruN a/po/kk.po b/po/kk.po
+--- a/po/kk.po	2026-12-18 07:14:58.567554860 +0900
++++ b/po/kk.po	2026-12-18 07:14:58.641699856 +0900
+@@ -20,14 +20,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin сыртқы түрі"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Сыртқы түрі"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Zorin OS жұмыс үстелінің сыртқы түрін баптау"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Қаріптер"
+diff -ruN a/po/km.po b/po/km.po
+--- a/po/km.po	2026-12-18 07:14:58.567566962 +0900
++++ b/po/km.po	2026-12-18 07:14:58.643718404 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/kn.po b/po/kn.po
+--- a/po/kn.po	2026-12-18 07:14:58.567585196 +0900
++++ b/po/kn.po	2026-12-18 07:14:58.636756418 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ko.po b/po/ko.po
+--- a/po/ko.po	2026-12-18 07:14:58.567596226 +0900
++++ b/po/ko.po	2026-12-18 07:14:58.640016104 +0900
+@@ -21,14 +21,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin 모양새"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "모양새"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Zorin OS 데스크탑 분위기 수정"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "글꼴"
+diff -ruN a/po/ky.po b/po/ky.po
+--- a/po/ky.po	2026-12-18 07:14:58.567608749 +0900
++++ b/po/ky.po	2026-12-18 07:14:58.639001254 +0900
+@@ -21,13 +21,13 @@
+ "X-Generator: Lokalize 1.4\n"
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/lt.po b/po/lt.po
+--- a/po/lt.po	2026-12-18 07:14:58.567622715 +0900
++++ b/po/lt.po	2026-12-18 07:14:58.635534147 +0900
+@@ -24,13 +24,13 @@
+ "X-Generator: Gtranslator 2.91.7\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/lv.po b/po/lv.po
+--- a/po/lv.po	2026-12-18 07:14:58.567636721 +0900
++++ b/po/lv.po	2026-12-18 07:14:58.636147877 +0900
+@@ -21,14 +21,14 @@
+ "Plural-Forms: nplurals=3; plural=n%10==1 && n%100!=11 ? 0 : n != 0 ? 1 : 2;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin izskats"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Izskats"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Pielāgojiet Zorin OS darbvirsmas izskatu un sajūtu"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fonti"
+diff -ruN a/po/mk.po b/po/mk.po
+--- a/po/mk.po	2026-12-18 07:14:58.567650486 +0900
++++ b/po/mk.po	2026-12-18 07:14:58.636946989 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n==1 || n%10==1 ? 0 : 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ml.po b/po/ml.po
+--- a/po/ml.po	2026-12-18 07:14:58.567660855 +0900
++++ b/po/ml.po	2026-12-18 07:14:58.636662094 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/mn.po b/po/mn.po
+--- a/po/mn.po	2026-12-18 07:14:58.567671605 +0900
++++ b/po/mn.po	2026-12-18 07:14:58.638776570 +0900
+@@ -16,13 +16,13 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr "Зорингийн харагдац"
+ 
+ msgid "Appearance"
+ msgstr "Харагдац"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr "Таны Зорин үйлдлийн системтэй төхөөрөмжийн үзэмж, мэдрэмжийг өөрчлөх"
+ 
+ msgid "Fonts"
+diff -ruN a/po/mr.po b/po/mr.po
+--- a/po/mr.po	2026-12-18 07:14:58.567683006 +0900
++++ b/po/mr.po	2026-12-18 07:14:58.640489566 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/ms.po b/po/ms.po
+--- a/po/ms.po	2026-12-18 07:14:58.567693986 +0900
++++ b/po/ms.po	2026-12-18 07:14:58.644216381 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Paparan Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Paparan"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Ubahsuai rupa dan perasaan desktop Zorin OS anda"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fon"
+diff -ruN a/po/my.po b/po/my.po
+--- a/po/my.po	2026-12-18 07:14:58.567705237 +0900
++++ b/po/my.po	2026-12-18 07:14:58.641400033 +0900
+@@ -16,13 +16,13 @@
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/nb.po b/po/nb.po
+--- a/po/nb.po	2026-12-18 07:14:58.567716057 +0900
++++ b/po/nb.po	2026-12-18 07:14:58.640382408 +0900
+@@ -21,14 +21,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Utseende"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Utseende"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Endre utseende for ditt Zorin OS skrivebord"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Skrifter"
+diff -ruN a/po/ne.po b/po/ne.po
+--- a/po/ne.po	2026-12-18 07:14:58.567728179 +0900
++++ b/po/ne.po	2026-12-18 07:14:58.636256898 +0900
+@@ -20,13 +20,13 @@
+ "X-Poedit-Language: Nepali\n"
+ "X-Poedit-Country: NEPAL\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/nl.po b/po/nl.po
+--- a/po/nl.po	2026-12-18 07:14:58.567740582 +0900
++++ b/po/nl.po	2026-12-18 07:14:58.642603370 +0900
+@@ -23,14 +23,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Uiterlijk"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Uiterlijk"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Pas de \"look and feel\" aan van uw Zorin OS bureaublad"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Lettertypen"
+diff -ruN a/po/nn.po b/po/nn.po
+--- a/po/nn.po	2026-12-18 07:14:58.567752744 +0900
++++ b/po/nn.po	2026-12-18 07:14:58.635047030 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/oc.po b/po/oc.po
+--- a/po/oc.po	2026-12-18 07:14:58.567769275 +0900
++++ b/po/oc.po	2026-12-18 07:14:58.639610146 +0900
+@@ -20,13 +20,13 @@
+ "X-Generator: Virtaal 0.7.0\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/pa.po b/po/pa.po
+--- a/po/pa.po	2026-12-18 07:14:58.567781247 +0900
++++ b/po/pa.po	2026-12-18 07:14:58.637839253 +0900
+@@ -19,13 +19,13 @@
+ "X-Generator: Lokalize 1.5\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/pl.po b/po/pl.po
+--- a/po/pl.po	2026-12-18 07:14:58.567793389 +0900
++++ b/po/pl.po	2026-12-18 07:14:58.638493238 +0900
+@@ -25,14 +25,14 @@
+ "X-Poedit-Language: Polish\n"
+ "X-Poedit-Country: Poland\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Wygląd Zorina"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Wygląd"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Zmień wygląd systemu Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Czcionki"
+diff -ruN a/po/pt.po b/po/pt.po
+--- a/po/pt.po	2026-12-18 07:14:58.567805041 +0900
++++ b/po/pt.po	2026-12-18 07:14:58.635173663 +0900
+@@ -22,14 +22,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Aparência do Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aparência"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifique o aspeto do ambiente de trabalho do Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Letras"
+diff -ruN a/po/pt_BR.po b/po/pt_BR.po
+--- a/po/pt_BR.po	2026-12-18 07:14:58.567819818 +0900
++++ b/po/pt_BR.po	2026-12-18 07:14:58.640145853 +0900
+@@ -25,14 +25,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Aparência do Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aparência"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifique a aparência e a experiência da área de trabalho do Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fontes"
+diff -ruN a/po/ro.po b/po/ro.po
+--- a/po/ro.po	2026-12-18 07:14:58.567831900 +0900
++++ b/po/ro.po	2026-12-18 07:14:58.642386551 +0900
+@@ -25,14 +25,14 @@
+ "X-Poedit-SourceCharset: windows-1256\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Aspect Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Aspect"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modificați aspectul sistemului Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fonturi"
+diff -ruN a/po/ru.po b/po/ru.po
+--- a/po/ru.po	2026-12-18 07:14:58.567844383 +0900
++++ b/po/ru.po	2026-12-18 07:14:58.635676699 +0900
+@@ -25,14 +25,14 @@
+ "%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Внешний вид Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Внешний вид"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Измените внешний вид рабочего стола Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Шрифты"
+diff -ruN a/po/sk.po b/po/sk.po
+--- a/po/sk.po	2026-12-18 07:14:58.567861966 +0900
++++ b/po/sk.po	2026-12-18 07:14:58.644361940 +0900
+@@ -20,14 +20,14 @@
+ "Plural-Forms: nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Vzhľad Zorin-u"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Vzhľad"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Upravte vzhľad a dojem z vašej pracovnej plochy Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Písma"
+diff -ruN a/po/sl.po b/po/sl.po
+--- a/po/sl.po	2026-12-18 07:14:58.567874098 +0900
++++ b/po/sl.po	2026-12-18 07:14:58.636484056 +0900
+@@ -24,14 +24,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Poedit-SourceCharset: utf-8\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Videz"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Videz"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Spremenite videz in občutek vašega namizja Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Pisave"
+diff -ruN a/po/sq.po b/po/sq.po
+--- a/po/sq.po	2026-12-18 07:14:58.567886681 +0900
++++ b/po/sq.po	2026-12-18 07:14:58.634244782 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Pamja e Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Pamja"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Ndrysho pamjen dhe ndjesinë e desktopit tuaj Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fontet"
+diff -ruN a/po/sr.po b/po/sr.po
+--- a/po/sr.po	2026-12-18 07:14:58.567899174 +0900
++++ b/po/sr.po	2026-12-18 07:14:58.636016405 +0900
+@@ -22,13 +22,13 @@
+ "X-Project-Style: gnome\n"
+ "X-Generator: Poedit 1.8.4\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/sr@latin.po b/po/sr@latin.po
+--- a/po/sr@latin.po	2026-12-18 07:14:58.567912579 +0900
++++ b/po/sr@latin.po	2026-12-18 07:14:58.637115369 +0900
+@@ -22,14 +22,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Izgled Zorina"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Izgled"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Modifikuj izgled i iskustvo na vašoj Zorin OS radnoj površini"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Fontovi"
+diff -ruN a/po/sv.po b/po/sv.po
+--- a/po/sv.po	2026-12-18 07:14:58.567924902 +0900
++++ b/po/sv.po	2026-12-18 07:14:58.637739279 +0900
+@@ -22,14 +22,14 @@
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Utseende"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Utseende"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Anpassa utseende och upplevelse av Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Typsnitt"
+diff -ruN a/po/ta.po b/po/ta.po
+--- a/po/ta.po	2026-12-18 07:14:58.567936994 +0900
++++ b/po/ta.po	2026-12-18 07:14:58.641595053 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/te.po b/po/te.po
+--- a/po/te.po	2026-12-18 07:14:58.567948705 +0900
++++ b/po/te.po	2026-12-18 07:14:58.635793845 +0900
+@@ -21,13 +21,13 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr "జొరిన్ లుక్"
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/tg.po b/po/tg.po
+--- a/po/tg.po	2026-12-18 07:14:58.567960918 +0900
++++ b/po/tg.po	2026-12-18 07:14:58.638876304 +0900
+@@ -19,13 +19,13 @@
+ "Plural-Forms: nplurals=2; plural=(n != 1);\n"
+ "X-Generator: Poedit 1.7.5\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/th.po b/po/th.po
+--- a/po/th.po	2026-12-18 07:14:58.567973551 +0900
++++ b/po/th.po	2026-12-18 07:14:58.642819288 +0900
+@@ -20,14 +20,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "ปรับแต่งหน้าตา Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "ปรับแต่งรูปลักษณ์"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "ปรับแต่งรูปลักษณ์และสัมผัสประสบการณ์การใช้งานเดสก์ท็อป Zorin OS ของคุณ"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "แบบอักษร"
+diff -ruN a/po/tl.po b/po/tl.po
+--- a/po/tl.po	2026-12-18 07:14:58.567986074 +0900
++++ b/po/tl.po	2026-12-18 07:14:58.638063316 +0900
+@@ -17,14 +17,14 @@
+ "|| n % 10 == 6 || n % 10 == 9);\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Hitsura ng Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Hitsura"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Baguhin ang Anyo ng iyong Zorin Desktop"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Mga Fonts"
+diff -ruN a/po/tr.po b/po/tr.po
+--- a/po/tr.po	2026-12-18 07:14:58.567999840 +0900
++++ b/po/tr.po	2026-12-18 07:14:58.638381592 +0900
+@@ -34,14 +34,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-POOTLE-MTIME: 1420705374.000000\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Görünümü"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Görünüm"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Zorin OS masaüstünüzün görünümünü ve tarzını değiştirin"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Yazı Tipleri"
+diff -ruN a/po/ug.po b/po/ug.po
+--- a/po/ug.po	2026-12-18 07:14:58.568013324 +0900
++++ b/po/ug.po	2026-12-18 07:14:58.643528925 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/uk.po b/po/uk.po
+--- a/po/uk.po	2026-12-18 07:14:58.568027250 +0900
++++ b/po/uk.po	2026-12-18 07:14:58.642500831 +0900
+@@ -21,14 +21,14 @@
+ "X-Generator: Weblate 4.18.1\n"
+ "X-Project-Style: gnome\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin Зовнішній вигляд"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Вигляд"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Змініть зовнішній вигляд робочого столу Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Шрифти"
+diff -ruN a/po/uz.po b/po/uz.po
+--- a/po/uz.po	2026-12-18 07:14:58.568038671 +0900
++++ b/po/uz.po	2026-12-18 07:14:58.643017102 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n != 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/vi.po b/po/vi.po
+--- a/po/vi.po	2026-12-18 07:14:58.568050713 +0900
++++ b/po/vi.po	2026-12-18 07:14:58.637329364 +0900
+@@ -16,14 +16,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Giao diện Zorin"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "Giao diện"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "Tùy chỉnh giao diện và cảm giác của desktop Zorin OS"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "Phông chữ"
+diff -ruN a/po/yo.po b/po/yo.po
+--- a/po/yo.po	2026-12-18 07:14:58.568065080 +0900
++++ b/po/yo.po	2026-12-18 07:14:58.635900001 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/zh_CN.po b/po/zh_CN.po
+--- a/po/zh_CN.po	2026-12-18 07:14:58.568077232 +0900
++++ b/po/zh_CN.po	2026-12-18 07:14:58.639244923 +0900
+@@ -26,14 +26,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin 外观"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "外观"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "修改 Zorin OS 桌面的外观"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "字体"
+diff -ruN a/po/zh_HK.po b/po/zh_HK.po
+--- a/po/zh_HK.po	2026-12-18 07:14:58.568089605 +0900
++++ b/po/zh_HK.po	2026-12-18 07:14:58.642102988 +0900
+@@ -21,14 +21,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin 外觀"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "外觀"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "修改你的 Zorin OS 桌面樣貌和感覺"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "字型"
+diff -ruN a/po/zh_TW.po b/po/zh_TW.po
+--- a/po/zh_TW.po	2026-12-18 07:14:58.568101948 +0900
++++ b/po/zh_TW.po	2026-12-18 07:14:58.634007565 +0900
+@@ -21,14 +21,14 @@
+ "Plural-Forms: nplurals=1; plural=0;\n"
+ "X-Generator: Weblate 4.18.1\n"
+ 
+-msgid "Zorin Appearance"
+-msgstr "Zorin 外觀"
++msgid "Desktop Appearance"
++msgstr ""
+ 
+ msgid "Appearance"
+ msgstr "外觀"
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
+-msgstr "調整 Zorin OS 桌面的外觀"
++msgid "Modify the look and feel of your desktop"
++msgstr ""
+ 
+ msgid "Fonts"
+ msgstr "字型"
+diff -ruN a/po/zorin-appearance.pot b/po/zorin-appearance.pot
+--- a/po/zorin-appearance.pot	2026-12-18 07:14:58.568113559 +0900
++++ b/po/zorin-appearance.pot	2026-12-18 07:28:18.779489402 +0900
+@@ -11,13 +11,13 @@
+ "Language: \n"
+ "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/po/zu.po b/po/zu.po
+--- a/po/zu.po	2026-12-18 07:14:58.568124910 +0900
++++ b/po/zu.po	2026-12-18 07:14:58.636353135 +0900
+@@ -11,13 +11,13 @@
+ "Content-Transfer-Encoding: 8bit\n"
+ "Plural-Forms: nplurals=2; plural=n > 1;\n"
+ 
+-msgid "Zorin Appearance"
++msgid "Desktop Appearance"
+ msgstr ""
+ 
+ msgid "Appearance"
+ msgstr ""
+ 
+-msgid "Modify the look and feel of your Zorin OS desktop"
++msgid "Modify the look and feel of your desktop"
+ msgstr ""
+ 
+ msgid "Fonts"
+diff -ruN a/setup.py b/setup.py
+--- a/setup.py	2026-12-18 07:14:58.568186614 +0900
++++ b/setup.py	2026-12-18 07:14:58.631604028 +0900
+@@ -29,7 +29,7 @@
+     package_dir={'zorin_appearance': 'zorin_appearance'},
+ 
+     data_files=[
+-        (sys.prefix+'/share/applications',['zorin-appearance.desktop']),
++        (sys.prefix+'/share/applications',['desktop-appearance.desktop']),
+         (sys.prefix+'/share/pixmaps', ['zorin-appearance.png']),
+         (sys.prefix+'/share/glib-2.0/schemas', ['schemas/com.zorin.desktop.appearance.gschema.xml'])
+     ] + icons + common,
+@@ -44,7 +44,7 @@
+         'setuptools'
+     ],
+ 
+-    description='Zorin Appearance',
++    description='Desktop Appearance',
+     long_description=("Modify the look and feel of your Zorin OS desktop."),
+ 
+     keywords=['appearance', 'desktop', 'panel', 'theme', 'extension', 'settings', 'tweak'],
+@@ -62,7 +62,7 @@
+ 
+     entry_points={
+         'gui_scripts': [
+-            'zorin-appearance = zorin_appearance.__main__:main',
++            'desktop-appearance = zorin_appearance.__main__:main',
+         ]
+     },
+ )
+diff -ruN a/zorin-appearance.desktop b/zorin-appearance.desktop
+--- a/zorin-appearance.desktop	2026-12-18 07:14:58.568194809 +0900
++++ b/zorin-appearance.desktop	1970-01-01 09:00:00.000000000 +0900
+@@ -1,11 +0,0 @@
+-[Desktop Entry]
+-Type=Application
+-Name=Zorin Appearance
+-Comment=Modify the look and feel of your Zorin OS desktop
+-GenericName=Appearance
+-Icon=zorin-appearance
+-Exec=zorin-appearance
+-Terminal=false
+-Keywords=appearance;desktop;panel;theme;extension;settings;tweak;layout;cube;spatial;window;switcher;jelly;mode;advanced;tiling;taskbar;accent;color;interface;effects;icons;fonts;animation;dark
+-Categories=GNOME;GTK;Settings;DesktopSettings;
+-OnlyShowIn=GNOME;XFCE;
+diff -ruN a/zorin_appearance/__main__.py b/zorin_appearance/__main__.py
+--- a/zorin_appearance/__main__.py	2026-12-18 07:14:58.568255801 +0900
++++ b/zorin_appearance/__main__.py	2026-12-18 07:14:58.630162492 +0900
+@@ -90,14 +90,7 @@
+         layout_box.set_border_width(16)
+         layout_box.add(layout.Layouts())
+         layout_scrolled.add(layout_box)
+-        if (
+-            ZORIN_APPEARANCE_SCHEMA != None and
+-            ZORIN_APPEARANCE_SCHEMA.get_boolean('show-more-layouts-message') == True and
+-            (environment._shell_loaded or environment._desktop_environment == 'XFCE') and
+-            (not os.path.isdir(os.path.join(DOC_PATH, 'zorin-appearance-layouts-shell-premium'))) and
+-            (not os.path.isdir(os.path.join(DOC_PATH, 'zorin-appearance-layouts-xfce-premium')))
+-        ):
+-            layout_box.add(layout.Upgrade(ZORIN_APPEARANCE_SCHEMA))
++        # No offer to upgrade to Zorin OS Pro: this is not Zorin OS
+         self.stack.add_titled(layout_scrolled, 'layout', _('Layout'))
+         
+         # Theme tab
+@@ -257,7 +250,7 @@
+         if not self.window:
+             self.window = ZorinAppearance()
+             self.window.set_application(self)
+-            self.window.set_title(_('Zorin Appearance'))
++            self.window.set_title(_('Desktop Appearance'))
+             self.window.show_all()
+             self.window.themes.zorin_themes.set_auto_theme_visibility()
+             self.window.themes.set_active_page()
+diff -ruN a/zorin_appearance/theme.py b/zorin_appearance/theme.py
+--- a/zorin_appearance/theme.py	2026-12-18 07:14:58.576096764 +0900
++++ b/zorin_appearance/theme.py	2026-12-18 07:28:08.201078080 +0900
+@@ -167,7 +167,7 @@
+         self.zorin_themes = ZorinThemes()
+         self.other_themes = OtherThemes()
+ 
+-        self.stack.add_titled(self.zorin_themes, 'zorin', _('Zorin'))
++        self.stack.add_titled(self.zorin_themes, 'zorin', _('Standard'))  # not 'Zorin': this is not Zorin OS
+         self.stack.add_titled(self.other_themes, 'other', _('Other'))
+         
+         stack_switcher = Gtk.StackSwitcher()

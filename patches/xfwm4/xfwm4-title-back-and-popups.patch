@@ -1,0 +1,193 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+A window let go above the screen comes back; popups stay where their owner put them, on top.
+
+A window moved up was held at the top edge for the height of its title bar, and one moved further stayed above the
+screen, out of reach. Nothing holds it now, and it comes back when let go (antibody xfwm4-title-back). The start menu and
+other popups could be moved and tiled with the keys; they no longer can (antibody xfwm4-popup-stays), and a popup menu
+is in the layer of what the panel pops up (antibody xfwm4-layers).
+
+--- a/src/moveresize.c	2026-12-24 08:44:55.994957530 +0900
++++ b/src/moveresize.c	2026-12-24 08:44:55.995868087 +0900
+@@ -46,6 +46,7 @@
+ #include "netwm.h"
+ #include "placement.h"
+ #include "poswin.h"
++#include <common/xfwm-common.h>
+ #include "screen.h"
+ #include "settings.h"
+ #include "transients.h"
+@@ -1365,7 +1366,13 @@
+         }
+         else
+         {
+-            clientConstrainPos(c, FALSE);
++            /* Antibody xfwm4-title-back: nothing holds the window at the top while it is moved */
++            gint y = c->y;
++
++            if ((clientConstrainPos (c, FALSE) & CLIENT_CONSTRAINED_TOP) && !antibody_disabled ("xfwm4-title-back"))
++            {
++                c->y = y;
++            }
+         }
+ 
+ #ifdef SHOW_POSITION
+@@ -1441,6 +1448,37 @@
+     return status;
+ }
+ 
++/* Antibody xfwm4-title-back: a window let go with its title bar above the screen comes back down, so that it can be
++ * taken hold of again; upstream left it there */
++static gboolean
++clientPullTitleBack (Client *c)
++{
++    ScreenInfo *screen_info = c->screen_info;
++    GdkRectangle monitor, other;
++    int x, top, i;
++
++    x = frameExtentX (c) + frameExtentWidth (c) / 2;
++    top = frameExtentY (c);
++    myScreenFindMonitorAtPoint (screen_info, x, top + frameExtentHeight (c) / 2, &monitor);
++    if (top >= monitor.y)
++    {
++        return FALSE;
++    }
++    for (i = 0; i < myScreenGetNumMonitors (screen_info); i++)
++    {
++        /* the title bar shows on a monitor above */
++        xfwm_get_monitor_geometry (screen_info->gscr, i, &other, TRUE);
++        if (x >= other.x && x < other.x + other.width && top >= other.y && top < other.y + other.height)
++        {
++            return FALSE;
++        }
++    }
++
++    c->y += monitor.y - top;
++    clientConstrainPos (c, FALSE); /* below a panel at the top */
++    return TRUE;
++}
++
+ void
+ clientMove (Client * c, XfwmEventButton *event)
+ {
+@@ -1570,6 +1608,13 @@
+     /* Set window opacity to its original value */
+     clientSetOpacity (c, c->opacity, OPACITY_MOVE, 0);
+ 
++    /* not after a cancelled move, which puts the window back where it was */
++    if ((c->x != passdata.cancel_x || c->y != passdata.cancel_y)
++        && !antibody_disabled ("xfwm4-title-back") && clientPullTitleBack (c))
++    {
++        passdata.move_resized = TRUE;
++    }
++
+     if (passdata.move_resized)
+     {
+         clientApplyGeometry (c, passdata.configure_flags);
+--- a/src/netwm.c	2026-12-24 08:44:55.997252006 +0900
++++ b/src/netwm.c	2026-12-24 08:44:55.998414627 +0900
+@@ -1246,6 +1246,41 @@
+   return FALSE;
+ }
+ 
++/* Antibody: a window which pops something up: one the panel marks, or one of the type of a popup menu */
++static gboolean
++clientIsPopup (Client * c)
++{
++    DisplayInfo *display_info = c->screen_info->display_info;
++    Atom type = None, *atoms = NULL, menu, dropdown;
++    int format, i, n_atoms = 0;
++    unsigned long n = 0, left;
++    unsigned char *data = NULL;
++    gboolean popup;
++
++    popup = XGetWindowProperty (display_info->dpy, c->window,
++                                XInternAtom (display_info->dpy, "_XFCE_PANEL_POPUP", False), 0, 1, False,
++                                XA_CARDINAL, &type, &format, &n, &left, &data) == Success && n == 1;
++    if (data)
++    {
++        XFree (data);
++    }
++
++    menu = XInternAtom (display_info->dpy, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
++    dropdown = XInternAtom (display_info->dpy, "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU", False);
++    if (getAtomList (display_info, c->window, NET_WM_WINDOW_TYPE, &atoms, &n_atoms))
++    {
++        for (i = 0; i < n_atoms; i++)
++        {
++            popup = popup || atoms[i] == menu || atoms[i] == dropdown;
++        }
++        if (atoms)
++        {
++            XFree (atoms);
++        }
++    }
++    return popup;
++}
++
+ void
+ clientWindowType (Client * c)
+ {
+@@ -1394,33 +1429,28 @@
+         c->initial_layer = c->win_layer;
+     }
+ 
++    /* A popup of the panel or of a program (the calendar of the clock, the start menu) is where its owner put it */
++    if (clientIsPopup (c))
++    {
++        if (!antibody_disabled ("xfwm4-layers"))
++        {
++            c->initial_layer = WIN_LAYER_PANEL_POPUP;
++            FLAG_UNSET (c->flags, CLIENT_FLAG_ABOVE | CLIENT_FLAG_BELOW);
++        }
++        if (!antibody_disabled ("xfwm4-popup-stays"))
++        {
++            FLAG_SET (c->flags, CLIENT_FLAG_SKIP_PAGER | CLIENT_FLAG_SKIP_TASKBAR);
++            FLAG_UNSET (c->xfwm_flags, XFWM_FLAG_HAS_MOVE | XFWM_FLAG_HAS_RESIZE
++                        | XFWM_FLAG_HAS_MAXIMIZE | XFWM_FLAG_HAS_HIDE);
++        }
++    }
++
+     if (clientIsValidTransientOrModal (c))
+     {
+         Client *c2;
+ 
+         TRACE ("client \"%s\" is a transient or a modal", c->name);
+ 
+-        /* Antibody xfwm4-layers: a window popped up by the panel (the calendar of the clock) says so */
+-        {
+-            Atom type = None;
+-            int format;
+-            unsigned long n = 0, left;
+-            unsigned char *data = NULL;
+-
+-            if (XGetWindowProperty (display_info->dpy, c->window,
+-                                    XInternAtom (display_info->dpy, "_XFCE_PANEL_POPUP", False), 0, 1, False,
+-                                    XA_CARDINAL, &type, &format, &n, &left, &data) == Success
+-                && n == 1 && !antibody_disabled ("xfwm4-layers"))
+-            {
+-                c->initial_layer = WIN_LAYER_PANEL_POPUP;
+-                FLAG_UNSET (c->flags, CLIENT_FLAG_ABOVE | CLIENT_FLAG_BELOW);
+-            }
+-            if (data)
+-            {
+-                XFree (data);
+-            }
+-        }
+-
+         c2 = clientGetHighestTransientOrModalFor (c);
+         if ((c2) && (c->initial_layer < c2->win_layer))
+         {
+@@ -1447,7 +1477,11 @@
+     g_return_if_fail (c != NULL);
+     TRACE ("client \"%s\" (0x%lx)", c->name, c->window);
+ 
+-    if (FLAG_TEST (c->flags, CLIENT_FLAG_ABOVE))
++    if (c->initial_layer == WIN_LAYER_PANEL_POPUP)
++    {
++        layer = c->initial_layer; /* also when it asks to be kept above, as the start menu does each time */
++    }
++    else if (FLAG_TEST (c->flags, CLIENT_FLAG_ABOVE))
+     {
+         /* Antibody xfwm4-layers: a window kept above stays above windows, not over the panel (a panel kept above
+          * is left where upstream puts it) */

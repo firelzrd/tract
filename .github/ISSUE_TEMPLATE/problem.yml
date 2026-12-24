@@ -1,0 +1,33 @@
+name: Problem
+description: Something that did not work as it should
+labels: [problem]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A report made with **Report a Problem** (System menu, Ctrl+Print) can be pasted as it is. Drag the picture or the recording from its folder into this form. Before you send it, check that the screen shows nothing private.
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      placeholder: "e.g. I dragged a file to the desktop with the right mouse button"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: About this computer
+      description: What Report a Problem collected (system.txt)
+      render: text

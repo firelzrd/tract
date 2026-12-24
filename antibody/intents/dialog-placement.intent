@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=A dialog comes up on its window, near the pointer
+Title[ja]=ダイアログは画面の中央ではなく、元のウィンドウの上に出す
+Antibodies=xfwm4-dialog-on-parent
+Restart=xfwm4 --replace
+
+[xfwm4-dialog-on-parent]
+Description=A dialog which gives no position of its own (all GTK 4 dialogs, such as the preferences of Files and Text Editor) is centered on its window; it came up in the middle of the screen, far from the window and the pointer
+Description[ja]=位置を自分で指定しないダイアログ(ファイルやテキストエディターの設定など、GTK 4 のダイアログすべて)を元のウィンドウの中央に出す。画面の中央に出て、ウィンドウからもポインターからも遠かった
+Kind=patch
+Fix=patches/xfwm4/transient-dialog-on-parent.patch

@@ -1,0 +1,10 @@
+#!/bin/sh
+# the boot splash is ours; it is part of the initramfs
+set -e
+if [ "$1" = configure ]; then
+    T=/usr/share/plymouth/themes
+    if command -v update-grub >/dev/null && [ -e /boot/grub/grub.cfg ]; then update-grub; fi
+    update-alternatives --install $T/default.plymouth default.plymouth $T/@ID@/@ID@.plymouth 250
+    if command -v update-initramfs >/dev/null; then update-initramfs -u -k all; fi
+fi
+exit 0

@@ -1,0 +1,14 @@
+name: ターミナル
+when: {command: roxterm}
+raw:
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: height}, value: 25}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: width}, value: 80}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: colour_scheme_light}, value: Tango}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: colour_scheme_dark}, value: Tango}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: hide_menubar}, value: 1}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: always_show_tabs}, value: 0}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: show_add_tab_btn}, value: 1}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: cursor_shape}, value: 2}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: saturation}, value: 0.85}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: scroll_on_keystroke}, value: 1}
+  - {ini: {file: ~/.config/roxterm.sourceforge.net/Global, section: roxterm options, key: only_warn_running}, value: 1}

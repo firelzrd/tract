@@ -1,0 +1,25 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Snap only when you want while moving a window
+Title[ja]=ウィンドウを動かすとき、吸い付きを望んだときだけにする
+Antibodies=xfwm4-thixo-snap;xfwm4-shift-snap;xfwm4-snap-inner
+Restart=xfwm4 --replace
+
+[xfwm4-thixo-snap]
+Description=Smart snapping: a moved or resized window snaps to the screen borders and to other windows only while it moves slowly; the snapping distance grows from a set time on, and a fast motion lets go of the window and counts the time again; Shift snaps at once. On, with its times and speed, in the settings of the window manager
+Description[ja]=スマートスナップ: 動かすかサイズ変更しているウィンドウが、ゆっくり動いている間だけ画面の端とほかのウィンドウにスナップする。決めた時間からスナップする距離が伸び、速く動かすとスナップが外れて時間を数え直す。Shift を押すとすぐにスナップする。ウィンドウマネージャーの設定で on、時間と速さもそこで変えられる
+Kind=patch
+Fix=patches/xfwm4/window-thixo-snap.patch
+
+[xfwm4-shift-snap]
+Description=Holding Shift while moving or resizing a window inverts snapping to the screen edges and other windows; an edge being resized snaps to the screen edges too, not only to panels
+Description[ja]=ウィンドウを動かす間やリサイズする間 Shift を押していると、画面端や他のウィンドウへの吸い付きが設定の逆になる。リサイズする辺も、パネルだけでなく画面端に吸い付く
+Kind=patch
+Fix=patches/xfwm4/snap-keys-reset.patch;patches/xfwm4/window-thixo-snap.patch
+
+[xfwm4-snap-inner]
+Description=When snapping is off in the settings and Shift turns it on, a moved window also lines up with the same edge of another window (left to left, top to top, and so on), not only with the opposite edge, as a resize always did; not with panels or the screen edges; snapping on in the settings stays as it was
+Description[ja]=吸い付きを設定で off にしていて Shift で有効にしたとき、動かすウィンドウが、他のウィンドウの向かい合う辺だけでなく、同じ側の辺 (左辺と左辺、上辺と上辺など) にも吸い付いてそろう (リサイズでは元からそうなっている)。パネルと画面端は対象外。設定で on のときは今までどおり
+Kind=patch
+Fix=patches/xfwm4/snap-keys-reset.patch;patches/xfwm4/window-thixo-snap.patch

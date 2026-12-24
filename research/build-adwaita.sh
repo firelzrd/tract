@@ -1,0 +1,6 @@
+sed -i "s#http://archive.ubuntu.com/ubuntu#${MIRROR:-http://jp.archive.ubuntu.com/ubuntu}#" /etc/apt/sources.list.d/*.sources; rm -f /etc/apt/apt.conf.d/docker-clean
+export DEBIAN_FRONTEND=noninteractive DEB_BUILD_PROFILES="nocheck nodoc" DEB_BUILD_OPTIONS="nocheck nodoc parallel=$(nproc)"; mkdir /b; cd /b; dpkg-source -x /u/libadwaita-1_*.dsc src >/dev/null 2>&1 || { apt-get update -qq; apt-get install -y -qq dpkg-dev >/dev/null 2>&1; dpkg-source -x /u/libadwaita-1_*.dsc src >/dev/null; }
+cd src; cp /p/*.patch debian/patches/; ls /p >> debian/patches/series; V=$(dpkg-parsechangelog -S Version)+mod4
+printf "libadwaita-1 ($V) resolute; urgency=medium\n\n  * Apply the GTK theme of the desktop. Can be turned off at run time (antibodies adwaita-desktop-gtk-theme, adwaita-popup-shadow).\n\n -- local <local@localhost>  Thu, 17 Dec 2026 12:00:00 +0900\n\n" | cat - debian/changelog > /c; cp /c debian/changelog
+apt-get update -qq 2>/dev/null; apt-get install -y -qq devscripts equivs >/dev/null 2>&1; apt-get build-dep -y -qq -P nocheck,nodoc ./ >/out/adwaita.log 2>&1; QUILT_PATCHES=debian/patches dpkg-source --before-build . >>/out/adwaita.log 2>&1
+dpkg-buildpackage -us -uc -b -Pnocheck,nodoc >>/out/adwaita.log 2>&1 && echo OK || { echo FAIL; tail -30 /out/adwaita.log; }; cp /b/libadwaita-1-0_*.deb /b/gir1.2-adw-1_*.deb /out/; ls /b/*.deb

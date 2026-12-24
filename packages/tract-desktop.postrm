@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    dpkg-divert --package tract-desktop --rename --quiet --remove /usr/share/applications/jed.desktop
+fi
+if [ "$1" = purge ]; then
+    rm -f /etc/xdg/xdg-antibody/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+    rmdir -p /etc/xdg/xdg-antibody/xfce4/xfconf/xfce-perchannel-xml 2>/dev/null || true
+fi
+exit 0

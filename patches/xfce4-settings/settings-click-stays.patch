@@ -1,0 +1,65 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-settings
+Description: Antibody settings-click-stays for the settings window
+ A click on an item of a category that had no cursor yet gave its view the focus, which put the cursor on the
+ first item and scrolled to it: the list moved at the press, and the click landed elsewhere. It does not scroll
+ at a press of a button or a touch; with the keyboard it is as before.
+
+--- a/xfce4-settings-manager/xfce-settings-manager-dialog.c
++++ b/xfce4-settings-manager/xfce-settings-manager-dialog.c
+@@ -588,6 +588,37 @@
+ 
+ 
+ 
++/* Whether the antibody settings-click-stays is turned off: named in ANTIBODY_DISABLE (separated by commas) or on a
++ * line of /etc/antibody/disabled or ~/.config/antibody/disabled. */
++static gboolean
++antibody_click_stays_off (void)
++{
++  gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                      g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++  GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++  gboolean off = FALSE;
++  gchar **names, *text;
++  gint i;
++
++  for (i = 0; i < 2; i++)
++    {
++      if (g_file_get_contents (files[i], &text, NULL, NULL))
++        {
++          g_string_append_printf (all, ",%s", text);
++          g_free (text);
++        }
++      g_free (files[i]);
++    }
++  g_strdelimit (all->str, "\n", ',');
++  names = g_strsplit (all->str, ",", -1);
++  for (i = 0; names[i] != NULL; i++)
++    off = off || g_strcmp0 (g_strstrip (names[i]), "settings-click-stays") == 0;
++  g_strfreev (names);
++  g_string_free (all, TRUE);
++  return off;
++}
++
++
+ static gboolean
+ xfce_settings_manager_dialog_iconview_focus (GtkWidget *iconview,
+                                              GdkEventFocus *event,
+@@ -600,6 +631,17 @@
+         /* a mouse click will have focus, tab events not */
+         if (!exo_icon_view_get_cursor (EXO_ICON_VIEW (iconview), &path, NULL))
+         {
++            /* The view takes the focus at the press of a button, before it has a cursor:
++             * scrolling to its first item then would move the items away from the pointer. */
++            GdkEvent *current = gtk_get_current_event ();
++            gboolean pressed = current != NULL
++                               && (current->type == GDK_BUTTON_PRESS || current->type == GDK_TOUCH_BEGIN);
++
++            if (current != NULL)
++                gdk_event_free (current);
++            if (pressed && !antibody_click_stays_off ())
++                return FALSE;
++
+             path = gtk_tree_path_new_from_indices (0, -1);
+             exo_icon_view_set_cursor (EXO_ICON_VIEW (iconview), path, NULL, FALSE);
+             xfce_settings_manager_dialog_scroll_to_item (iconview, dialog);

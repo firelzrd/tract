@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Report a Problem
+Name[ja]=不具合を報告
+Comment=Take the screen, mark it, and say what should have happened and what happened instead
+Comment[ja]=画面を撮って書き込み、どうなるはずが実際にはどうなったかを伝える
+Exec=report-problem
+Icon=dialog-warning
+Categories=System;
+Keywords=bug;problem;report;screenshot;screencast;record;
+Keywords[ja]=不具合;バグ;報告;スクリーンショット;録画;

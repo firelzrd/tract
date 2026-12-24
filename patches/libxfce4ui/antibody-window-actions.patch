@@ -1,0 +1,32 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of libxfce4ui
+diff -ru a/libxfce4kbd-private/xfce-shortcuts-xfwm4.c b/libxfce4kbd-private/xfce-shortcuts-xfwm4.c
+--- a/libxfce4kbd-private/xfce-shortcuts-xfwm4.c	2026-12-18 03:19:05.085578219 +0900
++++ b/libxfce4kbd-private/xfce-shortcuts-xfwm4.c	2026-12-18 03:19:05.143933657 +0900
+@@ -93,6 +93,10 @@
+   { N_ ("Tile window to the bottom-right"), "tile_down_right_key" },
+   { N_ ("Show desktop"), "show_desktop_key" },
+   { N_ ("Upper workspace"), "up_workspace_key" },
++  /* Antibody: actions of the xfwm4 of the mod (maximize only; restore; restore or minimize) */
++  { N_ ("Maximize window (only)"), "maximize_only_key" },
++  { N_ ("Restore window"), "restore_window_key" },
++  { N_ ("Restore or minimize window"), "restore_or_minimize_key" },
+   { N_ ("Bottom workspace"), "down_workspace_key" },
+   { N_ ("Left workspace"), "left_workspace_key" },
+   { N_ ("Right workspace"), "right_workspace_key" },
+diff -ru a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-18 03:19:05.088646473 +0900
++++ b/po/ja.po	2026-12-18 03:19:05.144134087 +0900
+@@ -975,3 +975,12 @@
+ #: tests/test-ui.c:171 tests/test-ui.c:196
+ msgid "Customize settings stored by Xfconf"
+ msgstr "保存された設定を Xfconf によってカスタマイズします"
++
++msgid "Maximize window (only)"
++msgstr "ウィンドウを最大化 (最大化済みなら何もしない)"
++
++msgid "Restore window"
++msgstr "ウィンドウを元のサイズに戻す"
++
++msgid "Restore or minimize window"
++msgstr "ウィンドウを元のサイズに戻す (戻すものがなければ最小化)"

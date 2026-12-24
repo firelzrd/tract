@@ -1,0 +1,11 @@
+[Desktop Entry]
+# Roxterm as the terminal of Xfce (Ctrl+Alt+T, "Open terminal here")
+Version=1.0
+Icon=roxterm
+Type=X-XFCE-Helper
+Name=ROXTerm
+StartupNotify=true
+X-XFCE-Binaries=roxterm;
+X-XFCE-Category=TerminalEmulator
+X-XFCE-Commands=roxterm;
+X-XFCE-CommandsWithParameter=roxterm -e %s;

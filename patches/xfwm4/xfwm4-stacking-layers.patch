@@ -1,0 +1,221 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Stacking: windows < kept above < panel < full screen < notifications < what the panel pops up.
+
+A window kept above covered the panel and full screen windows, which the unused layer between windows and the panel
+mends. A full screen window lost its layer as soon as the focus left it, so that the panel came over it while another
+monitor was in use; now it gives way only to a window used on its own monitor.
+
+--- a/src/focus.c	2026-12-24 07:39:50.984044710 +0900
++++ b/src/focus.c	2026-12-24 07:39:50.985507638 +0900
+@@ -520,6 +520,7 @@
+             FLAG_UNSET (c->flags, CLIENT_FLAG_DEMANDS_ATTENTION);
+         }
+         clientSetNetState (c);
++        clientYieldFullscreenLayers (c);
+         restacked = clientAdjustFullscreenLayer (c, TRUE);
+ 
+         if (!restacked && screen_info->params->raise_on_focus)
+--- a/src/hints.h	2026-12-24 07:39:50.995154298 +0900
++++ b/src/hints.h	2026-12-24 07:39:50.996312428 +0900
+@@ -83,6 +83,8 @@
+ #define WIN_LAYER_FULLSCREEN                    10
+ #define WIN_LAYER_ABOVE_DOCK                    12
+ #define WIN_LAYER_NOTIFICATION                  14
++/* Antibody xfwm4-layers: what the panel pops up */
++#define WIN_LAYER_PANEL_POPUP                   16
+ 
+ #define NET_WM_MOVERESIZE_SIZE_TOPLEFT          0
+ #define NET_WM_MOVERESIZE_SIZE_TOP              1
+--- a/src/netwm.c	2026-12-24 07:39:50.986917008 +0900
++++ b/src/netwm.c	2026-12-24 07:39:50.988436450 +0900
+@@ -1208,6 +1208,44 @@
+     myDisplayErrorTrapPopIgnored (display_info);
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
+ void
+ clientWindowType (Client * c)
+ {
+@@ -1362,6 +1400,27 @@
+ 
+         TRACE ("client \"%s\" is a transient or a modal", c->name);
+ 
++        /* Antibody xfwm4-layers: a window popped up by the panel (the calendar of the clock) says so */
++        {
++            Atom type = None;
++            int format;
++            unsigned long n = 0, left;
++            unsigned char *data = NULL;
++
++            if (XGetWindowProperty (display_info->dpy, c->window,
++                                    XInternAtom (display_info->dpy, "_XFCE_PANEL_POPUP", False), 0, 1, False,
++                                    XA_CARDINAL, &type, &format, &n, &left, &data) == Success
++                && n == 1 && !antibody_disabled ("xfwm4-layers"))
++            {
++                c->initial_layer = WIN_LAYER_PANEL_POPUP;
++                FLAG_UNSET (c->flags, CLIENT_FLAG_ABOVE | CLIENT_FLAG_BELOW);
++            }
++            if (data)
++            {
++                XFree (data);
++            }
++        }
++
+         c2 = clientGetHighestTransientOrModalFor (c);
+         if ((c2) && (c->initial_layer < c2->win_layer))
+         {
+@@ -1390,7 +1449,10 @@
+ 
+     if (FLAG_TEST (c->flags, CLIENT_FLAG_ABOVE))
+     {
+-        layer = WIN_LAYER_ABOVE_DOCK;
++        /* Antibody xfwm4-layers: a window kept above stays above windows, not over the panel (a panel kept above
++         * is left where upstream puts it) */
++        layer = ((c->type & WINDOW_DOCK) || antibody_disabled ("xfwm4-layers")) ? WIN_LAYER_ABOVE_DOCK
++                                                                              : WIN_LAYER_ONTOP;
+     }
+     else if (FLAG_TEST (c->flags, CLIENT_FLAG_BELOW))
+     {
+--- a/src/stacking.c	2026-12-24 07:39:50.989869633 +0900
++++ b/src/stacking.c	2026-12-24 07:39:50.991249710 +0900
+@@ -534,6 +534,79 @@
+     }
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* Antibody xfwm4-layers: c is used now, so the full screen windows of its monitor give way to it. Those of other
++ * monitors stay over the panel; upstream lowers a full screen window as soon as the focus leaves it for anywhere. */
++void
++clientYieldFullscreenLayers (Client *c)
++{
++    ScreenInfo *screen_info = c->screen_info;
++    GdkRectangle monitor;
++    Client *f, *parent;
++    GList *list, *windows;
++    int x, y;
++
++    if (antibody_disabled ("xfwm4-layers"))
++    {
++        return;
++    }
++
++    myScreenFindMonitorAtPoint (screen_info, c->x + c->width / 2, c->y + c->height / 2, &monitor);
++    x = monitor.x + monitor.width / 2;
++    y = monitor.y + monitor.height / 2;
++    parent = clientGetTransientFor (c); /* c itself if it has none */
++
++    windows = g_list_copy (screen_info->windows_stack);
++    for (list = windows; list; list = g_list_next (list))
++    {
++        f = (Client *) list->data;
++        if (f != c && f != parent && f->win_layer == WIN_LAYER_FULLSCREEN
++            && FLAG_TEST (f->flags, CLIENT_FLAG_FULLSCREEN)
++            && x >= f->x && x < f->x + f->width && y >= f->y && y < f->y + f->height)
++        {
++            clientSetLayer (f, f->pre_fullscreen_layer);
++        }
++    }
++    g_list_free (windows);
++}
++
+ gboolean
+ clientAdjustFullscreenLayer (Client *c, gboolean set)
+ {
+@@ -541,6 +614,12 @@
+ 
+     TRACE ("%s fullscreen layer for  \"%s\" (0x%lx)", set ? "setting" : "unsetting", c->name, c->window);
+ 
++    /* Antibody xfwm4-layers: clientYieldFullscreenLayers takes it away */
++    if (!set && !antibody_disabled ("xfwm4-layers"))
++    {
++        return FALSE;
++    }
++
+     if (set)
+     {
+         if (FLAG_TEST(c->flags, CLIENT_FLAG_FULLSCREEN))
+--- a/src/stacking.h	2026-12-24 07:39:50.992736642 +0900
++++ b/src/stacking.h	2026-12-24 07:39:50.993863535 +0900
+@@ -49,6 +49,7 @@
+                                                                  Window);
+ void                     clientLower                            (Client *,
+                                                                  Window);
++void                     clientYieldFullscreenLayers            (Client *);
+ gboolean                 clientAdjustFullscreenLayer            (Client *,
+                                                                  gboolean);
+ void                     clientAddToList                        (Client *);

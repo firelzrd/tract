@@ -1,0 +1,872 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+diff -ruN b2/po/ja.po c/po/ja.po
+--- b2/po/ja.po	2026-12-18 03:18:40.196767347 +0900
++++ c/po/ja.po	2026-12-18 11:49:51.007973314 +0900
+@@ -811,3 +811,34 @@
+ #, c-format
+ msgid "Cannot spawn helper-dialog: %s\n"
+ msgstr "ヘルパーダイアログを生成できませんでした: %s\n"
++
++#. Antibody settings-reset
++msgid "Reset This Tab…"
++msgstr "このタブを既定値に戻す…"
++
++msgid "Put the settings of this tab back to the defaults of the system"
++msgstr "このタブの設定を、システムの既定値に戻します"
++
++msgid "Reset All Tabs…"
++msgstr "すべてのタブを既定値に戻す…"
++
++msgid "More ways to reset"
++msgstr "ほかの戻し方"
++
++msgid "Reset"
++msgstr "既定値に戻す"
++
++msgid "The settings of every tab, the keyboard shortcuts included, go back to the defaults of the system."
++msgstr "キーボードショートカットを含め、すべてのタブの設定がシステムの既定値に戻ります。"
++
++msgid "Reset all tabs to the defaults?"
++msgstr "すべてのタブを既定値に戻しますか?"
++
++msgid "The settings of the tab “%s” go back to the defaults of the system."
++msgstr "「%s」タブの設定がシステムの既定値に戻ります。"
++
++msgid "Reset this tab to the defaults?"
++msgstr "このタブを既定値に戻しますか?"
++
++msgid "The settings of this tab go back to the defaults of the system."
++msgstr "このタブの設定がシステムの既定値に戻ります。"
+diff -ruN b2/settings-dialogs/antibody-reset.h c/settings-dialogs/antibody-reset.h
+--- b2/settings-dialogs/antibody-reset.h	1970-01-01 09:00:00.000000000 +0900
++++ c/settings-dialogs/antibody-reset.h	2026-12-18 11:54:53.240576171 +0900
+@@ -0,0 +1,238 @@
++/*
++ * Antibody settings-reset: a button at the end of the tabs puts the settings of the open tab back to the
++ * defaults of the system, and its menu (▼) those of every tab. The value of the user is taken away, so
++ * that the value of the system (/etc/xdg) applies again; nothing else is touched.
++ *
++ * Which settings belong to a tab is noted while the dialog is built: every xfconf_g_property_bind of a widget
++ * notes its property with the widget, and the tab is the one that holds the widget. The few settings that the
++ * dialog handles by hand are noted with antibody_note, and a dialog gives a function that shows them again
++ * after a reset (antibody_reset_attach).
++ *
++ * Included after the other headers of the dialog, and after range-debouncer.h. Turned off by naming
++ * settings-reset in ANTIBODY_DISABLE, /etc/antibody/disabled or ~/.config/antibody/disabled.
++ */
++#ifndef ANTIBODY_RESET_H
++#define ANTIBODY_RESET_H
++
++typedef struct
++{
++  XfconfChannel *channel;
++  gchar         *property;    /* NULL: call reset (data, confirmed) instead */
++  GtkWidget     *widget;
++  void         (*reset) (gpointer data, gboolean confirmed);
++  gpointer       data;
++} AntibodyEntry;
++
++static GPtrArray *antibody_entries = NULL;
++static void     (*antibody_refresh) (gpointer data) = NULL;
++static gpointer   antibody_refresh_data = NULL;
++
++static gboolean
++antibody_reset_disabled (void)
++{
++  static gint disabled = -1;
++
++  if (disabled < 0)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                            g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++      gchar  **names;
++      gint     i;
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      names = g_strsplit (all->str, ",", -1);
++      disabled = 0;
++      for (i = 0; names[i] != NULL; i++)
++        if (g_strcmp0 (g_strstrip (names[i]), "settings-reset") == 0)
++          disabled = 1;
++      g_strfreev (names);
++      g_string_free (all, TRUE);
++    }
++  return disabled == 1;
++}
++
++static void
++antibody_note_full (XfconfChannel *channel,
++                    const gchar   *property,
++                    GtkWidget     *widget,
++                    void         (*reset) (gpointer, gboolean),
++                    gpointer       data)
++{
++  AntibodyEntry *e;
++
++  if (widget == NULL)
++    return;
++  if (antibody_entries == NULL)
++    antibody_entries = g_ptr_array_new ();
++  e = g_new0 (AntibodyEntry, 1);
++  e->channel = channel;
++  e->property = g_strdup (property);
++  e->widget = widget;
++  e->reset = reset;
++  e->data = data;
++  g_ptr_array_add (antibody_entries, e);
++}
++
++#define antibody_note(channel, property, widget) \
++  antibody_note_full ((channel), (property), GTK_WIDGET (widget), NULL, NULL)
++
++static RangeDebouncer *
++antibody_debouncer_bind (GtkRange *range)
++{
++  RangeDebouncer *debouncer = (range_debouncer_bind) (range);
++
++  g_object_set_data (G_OBJECT (debouncer), "antibody-widget", range);
++  return debouncer;
++}
++#define range_debouncer_bind(range) antibody_debouncer_bind (range)
++
++static gulong
++antibody_bind (XfconfChannel *channel,
++               const gchar   *property,
++               GType          type,
++               gpointer       object,
++               const gchar   *object_property)
++{
++  GtkWidget *widget = GTK_IS_WIDGET (object) ? GTK_WIDGET (object)
++                                             : g_object_get_data (G_OBJECT (object), "antibody-widget");
++
++  antibody_note_full (channel, property, widget, NULL, NULL);
++  return (xfconf_g_property_bind) (channel, property, type, object, object_property);
++}
++#define xfconf_g_property_bind(channel, property, type, object, object_property) \
++  antibody_bind ((channel), (property), (type), (object), (object_property))
++
++/* The number of the tab of `notebook` that holds `widget`, or -1 */
++static gint
++antibody_page_of (GtkNotebook *notebook,
++                  GtkWidget   *widget)
++{
++  GtkWidget *w, *parent;
++
++  for (w = widget; w != NULL; w = parent)
++    {
++      parent = gtk_widget_get_parent (w);
++      if (parent == GTK_WIDGET (notebook))
++        return gtk_notebook_page_num (notebook, w);
++    }
++  return -1;
++}
++
++static void
++antibody_reset_pages (GtkNotebook *notebook,
++                      gint         page,
++                      gboolean     confirmed)
++{
++  guint i;
++
++  if (antibody_entries == NULL)
++    return;
++  for (i = 0; i < antibody_entries->len; i++)
++    {
++      AntibodyEntry *e = g_ptr_array_index (antibody_entries, i);
++
++      if (page >= 0 && antibody_page_of (notebook, e->widget) != page)
++        continue;
++      if (e->property != NULL)
++        xfconf_channel_reset_property (e->channel, e->property, FALSE);
++      else if (e->reset != NULL)
++        e->reset (e->data, confirmed);
++    }
++  if (antibody_refresh != NULL)
++    antibody_refresh (antibody_refresh_data);
++}
++
++/* Asked first, as resetting all tabs is; the answer counts for every setting of the tab (the keyboard shortcuts do
++ * not ask again) */
++static void
++antibody_reset_page_clicked (GtkButton   *button,
++                             GtkNotebook *notebook)
++{
++  GtkWidget   *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (notebook));
++  gint         page = gtk_notebook_get_current_page (notebook);
++  GtkWidget   *child = gtk_notebook_get_nth_page (notebook, page);
++  const gchar *name = child != NULL ? gtk_notebook_get_tab_label_text (notebook, child) : NULL;
++  gchar       *text;
++  gboolean     yes;
++
++  gchar       *bare = g_strdup (name);
++  gsize        n = bare != NULL ? strlen (bare) : 0;
++
++  /* without the mnemonic that translations put in parentheses at the end, as "循環(Y)" */
++  if (n >= 3 && bare[n - 1] == ')' && bare[n - 3] == '(' && g_ascii_isalnum (bare[n - 2]))
++    bare[n - 3] = '\0';
++  text = bare != NULL ? g_strdup_printf (_("The settings of the tab “%s” go back to the defaults of the system."), g_strstrip (bare))
++                      : g_strdup (_("The settings of this tab go back to the defaults of the system."));
++  g_free (bare);
++  yes = xfce_dialog_confirm (GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL, NULL,
++                             _("Reset"), text, _("Reset this tab to the defaults?"));
++  g_free (text);
++  if (yes)
++    antibody_reset_pages (notebook, page, TRUE);
++}
++
++static void
++antibody_reset_all_activated (GtkMenuItem *item,
++                              GtkNotebook *notebook)
++{
++  GtkWidget *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (notebook));
++
++  if (xfce_dialog_confirm (GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL, NULL,
++                           _("Reset"),
++                           _("The settings of every tab, the keyboard shortcuts included, go back to "
++                             "the defaults of the system."),
++                           _("Reset all tabs to the defaults?")))
++    antibody_reset_pages (notebook, -1, TRUE);
++}
++
++/* The button and its menu at the end of the tabs of `notebook`; `refresh` shows again what the dialog
++ * handles by hand */
++static void
++antibody_reset_attach (GtkNotebook *notebook,
++                       void       (*refresh) (gpointer),
++                       gpointer     data)
++{
++  GtkWidget *box, *button, *menu_button, *menu, *item;
++
++  if (notebook == NULL || antibody_reset_disabled ())
++    return;
++  antibody_refresh = refresh;
++  antibody_refresh_data = data;
++
++  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++  gtk_style_context_add_class (gtk_widget_get_style_context (box), "linked");
++  gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
++  gtk_widget_set_margin_end (box, 4);
++
++  button = gtk_button_new_with_label (_("Reset This Tab…"));
++  gtk_widget_set_tooltip_text (button, _("Put the settings of this tab back to the defaults of the system"));
++  g_signal_connect (button, "clicked", G_CALLBACK (antibody_reset_page_clicked), notebook);
++  gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
++
++  menu = gtk_menu_new ();
++  item = gtk_menu_item_new_with_label (_("Reset All Tabs…"));
++  g_signal_connect (item, "activate", G_CALLBACK (antibody_reset_all_activated), notebook);
++  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++  gtk_widget_show_all (menu);
++
++  menu_button = gtk_menu_button_new ();
++  gtk_menu_button_set_popup (GTK_MENU_BUTTON (menu_button), menu);
++  gtk_widget_set_tooltip_text (menu_button, _("More ways to reset"));
++  gtk_box_pack_start (GTK_BOX (box), menu_button, FALSE, FALSE, 0);
++
++  gtk_widget_show_all (box);
++  gtk_notebook_set_action_widget (notebook, box, GTK_PACK_END);
++}
++
++#endif /* ANTIBODY_RESET_H */
+diff -ruN b2/settings-dialogs/tweaks-settings.c c/settings-dialogs/tweaks-settings.c
+--- b2/settings-dialogs/tweaks-settings.c	2026-12-18 03:18:40.199110214 +0900
++++ c/settings-dialogs/tweaks-settings.c	2026-12-18 03:26:49.687916873 +0900
+@@ -47,6 +47,7 @@
+ 
+ #include "xfwm4-tweaks-dialog_ui.h"
+ #include "range-debouncer.h"
++#include "antibody-reset.h"
+ 
+ static Window opt_socket_id = 0;
+ static gboolean opt_version = FALSE;
+@@ -163,6 +164,38 @@
+     gtk_widget_set_sensitive (titleless_maximize_check, gtk_toggle_button_get_active (toggle));
+ }
+ 
++/* Antibody settings-reset: show again what is not bound to the settings */
++static void
++wm_tweaks_antibody_refresh (gpointer data)
++{
++    GtkBuilder    *builder = GTK_BUILDER (data);
++    XfconfChannel *channel = xfconf_channel_get ("xfwm4");
++    gchar         *value;
++    gint           n, active = 0;
++
++    value = xfconf_channel_get_string (channel, "/general/easy_click", "Alt");
++    for (n = 0; modifier_list[n]; n++)
++        if (!strcmp (value, modifier_list[n]))
++        {
++            active = n;
++            break;
++        }
++    gtk_combo_box_set_active (GTK_COMBO_BOX (gtk_builder_get_object (builder, "easy_click_combo_box")), active);
++    g_free (value);
++
++    value = xfconf_channel_get_string (channel, "/general/activate_action", "bring");
++    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder,
++                                  !strcmp (value, "switch") ? "activate_action_switch_option"
++                                  : !strcmp (value, "none") ? "activate_action_none_option"
++                                  : "activate_action_bring_option")), TRUE);
++    g_free (value);
++
++    value = xfconf_channel_get_string (channel, "/general/placement_mode", "center");
++    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder,
++                                  !strcmp (value, "mouse") ? "placement_mouse_option" : "placement_center_option")), TRUE);
++    g_free (value);
++}
++
+ static void
+ wm_tweaks_dialog_configure_widgets (GtkBuilder *builder)
+ {
+@@ -479,6 +512,13 @@
+                             G_TYPE_INT,
+                             (GObject *) range_debouncer_bind (GTK_RANGE (popup_opacity_scale)), "value");
+ 
++    /* Antibody settings-reset: the settings that are not bound to a widget, and the button */
++    antibody_note (xfwm4_channel, "/general/easy_click", easy_click_combo_box);
++    antibody_note (xfwm4_channel, "/general/activate_action", activate_action_bring_option);
++    antibody_note (xfwm4_channel, "/general/placement_mode", placement_center_option);
++    antibody_reset_attach (GTK_NOTEBOOK (gtk_builder_get_object (builder, "plug-child")),
++                           wm_tweaks_antibody_refresh, builder);
++
+     vbox = GTK_WIDGET (gtk_builder_get_object (builder, "main-vbox"));
+     gtk_widget_show_all (vbox);
+ 
+diff -ruN b2/settings-dialogs/xfwm4-settings.c c/settings-dialogs/xfwm4-settings.c
+--- b2/settings-dialogs/xfwm4-settings.c	2026-12-18 03:18:40.199397514 +0900
++++ c/settings-dialogs/xfwm4-settings.c	2026-12-18 03:26:38.276749336 +0900
+@@ -52,6 +52,7 @@
+ #include "xfwm4-dialog_ui.h"
+ #include "xfwm4-settings.h"
+ #include "range-debouncer.h"
++#include "antibody-reset.h"
+ 
+ 
+ 
+@@ -281,6 +282,58 @@
+ 
+ 
+ 
++/* Antibody settings-reset: the keyboard shortcuts go back with the rest; asked first when only their tab is reset */
++static void
++xfwm_settings_antibody_reset_shortcuts (gpointer data,
++                                        gboolean confirmed)
++{
++  XfwmSettings *settings = XFWM_SETTINGS (data);
++
++  if (confirmed)
++    xfce_shortcuts_provider_reset_to_defaults (settings->priv->provider);
++  else
++    xfwm_settings_shortcut_reset_clicked (NULL, settings);
++}
++
++/* Antibody settings-reset: show again what is not bound to the settings */
++static void
++xfwm_settings_antibody_refresh (gpointer data)
++{
++  XfwmSettings *settings = XFWM_SETTINGS (data);
++  GtkWidget    *view = GTK_WIDGET (gtk_builder_get_object (settings->priv->builder, "theme_name_treeview"));
++  GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
++  GtkTreeIter   iter;
++  gchar        *active = xfconf_channel_get_string (settings->priv->wm_channel, "/general/theme", DEFAULT_THEME);
++  gboolean      more;
++  GValue        value = G_VALUE_INIT;
++
++  for (more = gtk_tree_model_get_iter_first (model, &iter); more; more = gtk_tree_model_iter_next (model, &iter))
++    {
++      gchar *name;
++
++      gtk_tree_model_get (model, &iter, COL_THEME_NAME, &name, -1);
++      if (g_strcmp0 (name, active) == 0)
++        {
++          GtkTreePath *path = gtk_tree_model_get_path (model, &iter);
++
++          gtk_tree_selection_select_iter (gtk_tree_view_get_selection (GTK_TREE_VIEW (view)), &iter);
++          gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (view), path, NULL, TRUE, 0.5, 0.5);
++          gtk_tree_path_free (path);
++        }
++      g_free (name);
++    }
++  g_free (active);
++
++  if (xfconf_channel_get_property (settings->priv->wm_channel, "/general/button_layout", &value))
++    {
++      xfwm_settings_button_layout_property_changed (settings->priv->wm_channel,
++                                                    "/general/button_layout", &value, settings);
++      g_value_unset (&value);
++    }
++}
++
++
++
+ static void
+ xfwm_settings_constructed (GObject *object)
+ {
+@@ -628,6 +681,20 @@
+                     G_CALLBACK (xfwm_settings_shortcut_added), settings);
+   g_signal_connect (settings->priv->provider, "shortcut-removed",
+                     G_CALLBACK (xfwm_settings_shortcut_removed), settings);
++
++  /* Antibody settings-reset: the settings that are not bound to a widget, and the button */
++  antibody_note (settings->priv->wm_channel, "/general/theme",
++                 gtk_builder_get_object (settings->priv->builder, "theme_name_treeview"));
++  antibody_note (settings->priv->wm_channel, "/general/title_alignment",
++                 gtk_builder_get_object (settings->priv->builder, "title_align_combo"));
++  antibody_note (settings->priv->wm_channel, "/general/button_layout",
++                 gtk_builder_get_object (settings->priv->builder, "button_layout_box"));
++  antibody_note (settings->priv->wm_channel, "/general/double_click_action",
++                 gtk_builder_get_object (settings->priv->builder, "double_click_action_combo"));
++  antibody_note_full (NULL, NULL, GTK_WIDGET (gtk_builder_get_object (settings->priv->builder, "shortcuts_treeview")),
++                      xfwm_settings_antibody_reset_shortcuts, settings);
++  antibody_reset_attach (GTK_NOTEBOOK (gtk_builder_get_object (settings->priv->builder, "plug-child")),
++                         xfwm_settings_antibody_refresh, settings);
+ }
+ 
+ 
+diff -ruN b2/src/events.c c/src/events.c
+--- b2/src/events.c	2026-12-18 03:18:40.198433988 +0900
++++ c/src/events.c	2026-12-18 03:18:40.186215228 +0900
+@@ -343,6 +343,36 @@
+             case KEY_MAXIMIZE_VERT:
+                 clientToggleMaximized (c, CLIENT_FLAG_MAXIMIZED_VERT, TRUE);
+                 break;
++            /* Antibody: maximize_only_key maximizes, also a window in one half of the screen, and does
++             * nothing to a maximized one (maximize_window_key undoes it); restore_window_key brings a
++             * maximized or tiled window back to its size and place (GNOME's Super+Down);
++             * restore_or_minimize_key minimizes a window which is neither (Windows' Win+Down). */
++            case KEY_MAXIMIZE_ONLY:
++                if (!FLAG_TEST_ALL (c->flags, CLIENT_FLAG_MAXIMIZED))
++                {
++                    if (FLAG_TEST (c->flags, CLIENT_FLAG_MAXIMIZED))
++                    {
++                        /* only one direction: a toggle of both would undo it */
++                        clientToggleMaximized (c, c->flags & CLIENT_FLAG_MAXIMIZED, TRUE);
++                    }
++                    clientToggleMaximized (c, CLIENT_FLAG_MAXIMIZED, TRUE);
++                }
++                break;
++            case KEY_RESTORE_WINDOW:
++            case KEY_RESTORE_OR_MINIMIZE:
++                if (FLAG_TEST (c->flags, CLIENT_FLAG_MAXIMIZED))
++                {
++                    clientToggleMaximized (c, c->flags & CLIENT_FLAG_MAXIMIZED, TRUE);
++                }
++                else if (c->tile_mode != TILE_NONE)
++                {
++                    clientToggleTile (c, c->tile_mode);
++                }
++                else if (key == KEY_RESTORE_OR_MINIMIZE && CLIENT_CAN_HIDE_WINDOW (c))
++                {
++                    clientWithdraw (c, c->win_workspace, TRUE);
++                }
++                break;
+             case KEY_MAXIMIZE_HORIZ:
+                 clientToggleMaximized (c, CLIENT_FLAG_MAXIMIZED_HORIZ, TRUE);
+                 break;
+diff -ruN b2/src/moveresize.c c/src/moveresize.c
+--- b2/src/moveresize.c	2026-12-18 03:18:40.213112480 +0900
++++ c/src/moveresize.c	2026-12-19 09:46:25.249364208 +0900
+@@ -369,8 +369,21 @@
+     return FALSE;
+ }
+ 
++static gboolean antibody_disabled (const gchar *name);
++static gboolean shiftHeld (ScreenInfo *screen_info);
++
++/* Antibody xfwm4-shift-snap: the edge being resized snaps as a moved window does: to the edges of
++ * the monitor too when snapping to the borders is on (before, only to panels), and Shift turns the
++ * snapping the other way (snap_to_border and snap_to_windows are the ones in effect). */
++static void
++clientResizeEdgeMonitor (Client *c, GdkRectangle *rect)
++{
++    myScreenFindMonitorAtPoint (c->screen_info, frameExtentX (c) + frameExtentWidth (c) / 2,
++                                frameExtentY (c) + frameExtentHeight (c) / 2, rect);
++}
++
+ static int
+-clientFindClosestEdgeX (Client *c, int edge_pos)
++clientFindClosestEdgeX (Client *c, int edge_pos, gboolean snap_to_border, gboolean snap_to_windows)
+ {
+     /* Find the closest edge of anything that we can snap to, taking
+        frames into account, or just return the original value if nothing
+@@ -385,11 +398,26 @@
+     snap_width = screen_info->params->snap_width;
+     closest = edge_pos + snap_width + 2; /* This only needs to be out of the snap range to work. -Cliff */
+ 
++    if (snap_to_border && !antibody_disabled ("xfwm4-shift-snap"))
++    {
++        GdkRectangle rect;
++
++        clientResizeEdgeMonitor (c, &rect);
++        if (abs (rect.x - edge_pos) < abs (closest - edge_pos))
++        {
++            closest = rect.x;
++        }
++        if (abs (rect.x + rect.width - edge_pos) < abs (closest - edge_pos))
++        {
++            closest = rect.x + rect.width;
++        }
++    }
++
+     for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
+     {
+         if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)  && (c2 != c) &&
+-            (((screen_info->params->snap_to_windows) && (c2->win_layer == c->win_layer))
+-             || ((screen_info->params->snap_to_border)
++            (((snap_to_windows) && (c2->win_layer == c->win_layer))
++             || ((snap_to_border)
+                   && FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT)
+                   && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))))
+         {
+@@ -417,7 +445,7 @@
+ }
+ 
+ static int
+-clientFindClosestEdgeY (Client *c, int edge_pos)
++clientFindClosestEdgeY (Client *c, int edge_pos, gboolean snap_to_border, gboolean snap_to_windows)
+ {
+     /* This function is mostly identical to the one above, but swaps the
+        axes. If there's a better way to do it than this, I'd like to
+@@ -432,11 +460,26 @@
+     snap_width = screen_info->params->snap_width;
+     closest = edge_pos + snap_width + 1; /* This only needs to be out of the snap range to work. -Cliff */
+ 
++    if (snap_to_border && !antibody_disabled ("xfwm4-shift-snap"))
++    {
++        GdkRectangle rect;
++
++        clientResizeEdgeMonitor (c, &rect);
++        if (abs (rect.y - edge_pos) < abs (closest - edge_pos))
++        {
++            closest = rect.y;
++        }
++        if (abs (rect.y + rect.height - edge_pos) < abs (closest - edge_pos))
++        {
++            closest = rect.y + rect.height;
++        }
++    }
++
+     for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
+     {
+         if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)  && (c2 != c) &&
+-            (((screen_info->params->snap_to_windows) && (c2->win_layer == c->win_layer))
+-             || ((screen_info->params->snap_to_border)
++            (((snap_to_windows) && (c2->win_layer == c->win_layer))
++             || ((snap_to_border)
+                   && FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT)
+                   && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))))
+         {
+@@ -463,9 +506,76 @@
+     return closest;
+ }
+ 
++/* Antibody: a fix can be turned off at run time, to compare with the old behaviour, by naming it in
++ * ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++    static gchar **disabled = NULL;
++    gint i;
++
++    if (disabled == NULL)
++    {
++        GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++        gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                            g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++        for (i = 0; i < 2; i++)
++        {
++            gchar *text;
++            if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++                g_string_append_printf (all, ",%s", text);
++                g_free (text);
++            }
++            g_free (files[i]);
++        }
++        g_strdelimit (all->str, "\n", ',');
++        disabled = g_strsplit (all->str, ",", -1);
++        for (i = 0; disabled[i] != NULL; i++)
++        {
++            g_strstrip (disabled[i]);
++        }
++        g_string_free (all, TRUE);
++    }
++
++    for (i = 0; disabled[i] != NULL; i++)
++    {
++        if (g_strcmp0 (disabled[i], name) == 0)
++        {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++/* Antibody xfwm4-shift-snap: while Shift is held during a move or a resize, the window snaps to the edges of
++ * the screen and to other windows when snapping is off in the settings, and does not snap when it is on. Only
++ * one way was available before, chosen in the settings for every move. */
++static gboolean
++shiftHeld (ScreenInfo *screen_info)
++{
++    Window root, child;
++    int rx, ry, wx, wy;
++    unsigned int mask;
++
++    if (antibody_disabled ("xfwm4-shift-snap"))
++    {
++        return FALSE;
++    }
++    if (!XQueryPointer (myScreenGetXDisplay (screen_info), screen_info->xroot,
++                        &root, &child, &rx, &ry, &wx, &wy, &mask))
++    {
++        return FALSE;
++    }
++    return (mask & ShiftMask) != 0;
++}
++
+ static void
+ clientSnapPosition (Client * c, int prev_x, int prev_y)
+ {
++    gboolean snap_to_border, snap_to_windows, snap_inner;
+     ScreenInfo *screen_info;
+     Client *c2;
+     guint i;
+@@ -483,6 +593,19 @@
+     TRACE ("client \"%s\" (0x%lx)", c->name, c->window);
+ 
+     screen_info = c->screen_info;
++    snap_to_border = screen_info->params->snap_to_border;
++    snap_to_windows = screen_info->params->snap_to_windows;
++    snap_inner = FALSE;
++    if (shiftHeld (screen_info))
++    {
++        /* Shift turns snapping on as a whole when it is off, and off when any of it is on */
++        snap_to_border = snap_to_windows = !(snap_to_border || snap_to_windows);
++        /* Antibody xfwm4-snap-inner: snapping turned on by Shift lines the window up with the same
++         * edge of another one too (left to left, top to top...), not only with the opposite one, as
++         * a resize always did; snapping on in the settings stays as it was. Only other windows:
++         * not panels, nor the edges of the screen, which the window already snaps inside of */
++        snap_inner = snap_to_windows && !antibody_disabled ("xfwm4-snap-inner");
++    }
+     best_delta_x = screen_info->params->snap_width + 1;
+     best_delta_y = screen_info->params->snap_width + 1;
+ 
+@@ -508,7 +631,7 @@
+     disp_max_x = rect.x + rect.width;
+     disp_max_y = rect.y + rect.height;
+ 
+-    if (screen_info->params->snap_to_border)
++    if (snap_to_border)
+     {
+         if (abs (disp_x - frame_x) < abs (disp_max_x - frame_x2))
+         {
+@@ -548,8 +671,8 @@
+     for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
+     {
+         if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)  && (c2 != c) &&
+-            (((screen_info->params->snap_to_windows) && (c2->win_layer == c->win_layer))
+-             || ((screen_info->params->snap_to_border)
++            (((snap_to_windows) && (c2->win_layer == c->win_layer))
++             || ((snap_to_border)
+                   && FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT)
+                   && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))))
+         {
+@@ -606,6 +729,61 @@
+         }
+     }
+ 
++    /* Antibody xfwm4-snap-inner: the same edges of a window near enough on the other axis (within the
++     * snapping width, so that a window coming below another lines up with it before it touches) */
++    for (c2 = screen_info->clients, i = 0; snap_inner && (i < screen_info->client_count); c2 = c2->next, i++)
++    {
++        int near = screen_info->params->snap_width;
++
++        if (!FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE) || (c2 == c) || (c2->win_layer != c->win_layer)
++            || FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT) || (c2->type & WINDOW_DOCK))
++        {
++            continue;
++        }
++        c_frame_x1 = frameExtentX (c2);
++        c_frame_x2 = c_frame_x1 + frameExtentWidth (c2);
++        c_frame_y1 = frameExtentY (c2);
++        c_frame_y2 = c_frame_y1 + frameExtentHeight (c2);
++
++        if ((c_frame_y1 <= frame_y2 + near) && (c_frame_y2 >= frame_y - near))
++        {
++            /* left to left, right to right */
++            delta = abs (c_frame_x1 - frame_x);
++            if ((delta < best_delta_x)
++                && (!screen_info->params->snap_resist || ((frame_x <= c_frame_x1) && (c->x < prev_x))))
++            {
++                best_delta_x = delta;
++                best_frame_x = c_frame_x1;
++            }
++            delta = abs (c_frame_x2 - frame_x2);
++            if ((delta < best_delta_x)
++                && (!screen_info->params->snap_resist || ((frame_x2 >= c_frame_x2) && (c->x > prev_x))))
++            {
++                best_delta_x = delta;
++                best_frame_x = c_frame_x2 - frame_width;
++            }
++        }
++
++        if ((c_frame_x1 <= frame_x2 + near) && (c_frame_x2 >= frame_x - near))
++        {
++            /* top to top, bottom to bottom */
++            delta = abs (c_frame_y1 - frame_y);
++            if ((delta < best_delta_y)
++                && (!screen_info->params->snap_resist || ((frame_y <= c_frame_y1) && (c->y < prev_y))))
++            {
++                best_delta_y = delta;
++                best_frame_y = c_frame_y1;
++            }
++            delta = abs (c_frame_y2 - frame_y2);
++            if ((delta < best_delta_y)
++                && (!screen_info->params->snap_resist || ((frame_y2 >= c_frame_y2) && (c->y > prev_y))))
++            {
++                best_delta_y = delta;
++                best_frame_y = c_frame_y2 - frame_height;
++            }
++        }
++    }
++
+     if (best_delta_x <= screen_info->params->snap_width)
+     {
+         c->x = best_frame_x + frame_left;
+@@ -1384,6 +1562,7 @@
+     gboolean resizing;
+     int right_edge; /* -Cliff */
+     int bottom_edge; /* -Cliff */
++    gboolean snap_to_border, snap_to_windows;
+ 
+     TRACE ("entering");
+ 
+@@ -1560,6 +1739,13 @@
+         passdata->oldh = c->height;
+         right_edge = c->x + c->width;
+         bottom_edge = c->y + c->height;
++        snap_to_border = screen_info->params->snap_to_border;
++        snap_to_windows = screen_info->params->snap_to_windows;
++        if (shiftHeld (screen_info))
++        {
++            /* as in a move: Shift turns snapping on as a whole when it is off, and off when any of it is on */
++            snap_to_border = snap_to_windows = !(snap_to_border || snap_to_windows);
++        }
+ 
+         if (move_left)
+         {
+@@ -1567,7 +1753,7 @@
+             c->x = c->x - (c->width - passdata->oldw);
+ 
+             /* Snap the left edge to something. -Cliff */
+-            c->x = clientFindClosestEdgeX (c, c->x - frameExtentLeft (c)) + frameExtentLeft (c);
++            c->x = clientFindClosestEdgeX (c, c->x - frameExtentLeft (c), snap_to_border, snap_to_windows) + frameExtentLeft (c);
+             c->width = right_edge - c->x;
+         }
+         else if (move_right)
+@@ -1575,7 +1761,7 @@
+             c->width = passdata->ow + (event->motion.x_root - passdata->mx);
+ 
+             /* Attempt to snap the right edge to something. -Cliff */
+-            c->width = clientFindClosestEdgeX (c, c->x + c->width + frameExtentRight (c)) - c->x - frameExtentRight (c);
++            c->width = clientFindClosestEdgeX (c, c->x + c->width + frameExtentRight (c), snap_to_border, snap_to_windows) - c->x - frameExtentRight (c);
+ 
+         }
+         if (!FLAG_TEST (c->flags, CLIENT_FLAG_SHADED))
+@@ -1586,7 +1772,7 @@
+                 c->y = c->y - (c->height - passdata->oldh);
+ 
+                 /* Snap the top edge to something. -Cliff */
+-                c->y = clientFindClosestEdgeY (c, c->y - frameExtentTop (c)) + frameExtentTop (c);
++                c->y = clientFindClosestEdgeY (c, c->y - frameExtentTop (c), snap_to_border, snap_to_windows) + frameExtentTop (c);
+                 c->height = bottom_edge - c->y;
+             }
+             else if (move_bottom)
+@@ -1594,7 +1780,7 @@
+                 c->height = passdata->oh + (event->motion.y_root - passdata->my);
+ 
+                 /* Attempt to snap the bottom edge to something. -Cliff */
+-                c->height = clientFindClosestEdgeY (c, c->y + c->height + frameExtentBottom (c)) - c->y - frameExtentBottom (c);
++                c->height = clientFindClosestEdgeY (c, c->y + c->height + frameExtentBottom (c), snap_to_border, snap_to_windows) - c->y - frameExtentBottom (c);
+             }
+         }
+ 
+diff -ruN b2/src/settings.c c/src/settings.c
+--- b2/src/settings.c	2026-12-18 03:18:40.198738379 +0900
++++ c/src/settings.c	2026-12-18 12:45:34.268026966 +0900
+@@ -683,6 +683,10 @@
+     parseShortcut (screen_info, KEY_TOGGLE_ABOVE, "above_key", shortcuts);
+     parseShortcut (screen_info, KEY_TOGGLE_FULLSCREEN, "fullscreen_key", shortcuts);
+     parseShortcut (screen_info, KEY_UP_WORKSPACE, "up_workspace_key", shortcuts);
++    /* Antibody: maximize only, and restore, so that a key does what it says whatever the state of the window */
++    parseShortcut (screen_info, KEY_MAXIMIZE_ONLY, "maximize_only_key", shortcuts);
++    parseShortcut (screen_info, KEY_RESTORE_WINDOW, "restore_window_key", shortcuts);
++    parseShortcut (screen_info, KEY_RESTORE_OR_MINIMIZE, "restore_or_minimize_key", shortcuts);
+ 
+     for (i = 0; i < 12; i++)
+     {
+@@ -1190,9 +1194,37 @@
+     unloadSettings (screen_info);
+ }
+ 
++/* the screens whose settings are read again once the settings that were taken away are all told */
++static GSList *antibody_reload_screens = NULL;
++
++static gboolean
++antibody_reload_idle (gpointer data)
++{
++    GSList *screens = antibody_reload_screens, *l;
++
++    antibody_reload_screens = NULL;
++    for (l = screens; l != NULL; l = l->next)
++        reloadScreenSettings (l->data, UPDATE_MAXIMIZE | UPDATE_GRAVITY | UPDATE_CACHE | UPDATE_FRAME);
++    g_slist_free (screens);
++    return G_SOURCE_REMOVE;
++}
++
+ static void
+ cb_xfwm4_channel_property_changed(XfconfChannel *channel, const gchar *property_name, const GValue *value, ScreenInfo *screen_info)
+ {
++    /* Antibody settings-reset: a setting that was taken away (and has no value of the system) is the default of
++     * xfwm4 again, as when it starts: reading the settings again writes it, which the settings dialogs show, and
++     * applies it, where before it was neither applied nor shown until the next start */
++    if ((value == NULL || G_VALUE_TYPE (value) == G_TYPE_INVALID) && !antibody_disabled ("settings-reset")
++        && g_str_has_prefix (property_name, "/general/"))
++    {
++        if (antibody_reload_screens == NULL)
++            g_idle_add (antibody_reload_idle, NULL);
++        if (g_slist_find (antibody_reload_screens, screen_info) == NULL)
++            antibody_reload_screens = g_slist_prepend (antibody_reload_screens, screen_info);
++        return;
++    }
++
+     if (g_str_has_prefix(property_name, "/general/") == TRUE)
+     {
+         const gchar *name = &property_name[9];
+diff -ruN b2/src/settings.h c/src/settings.h
+--- b2/src/settings.h	2026-12-18 03:18:40.198540484 +0900
++++ c/src/settings.h	2026-12-18 03:18:40.185850806 +0900
+@@ -123,6 +123,9 @@
+     KEY_TOGGLE_ABOVE,
+     KEY_TOGGLE_FULLSCREEN,
+     KEY_UP_WORKSPACE,
++    KEY_MAXIMIZE_ONLY,
++    KEY_RESTORE_WINDOW,
++    KEY_RESTORE_OR_MINIMIZE,
+     KEY_WORKSPACE_1,
+     KEY_WORKSPACE_2,
+     KEY_WORKSPACE_3,

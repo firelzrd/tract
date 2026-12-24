@@ -1,0 +1,14 @@
+[Intent]
+Program=File managers
+Program[ja]=ファイルマネージャー
+Title=Folders open in the preferred file manager
+Title[ja]=フォルダーを優先のファイルマネージャーで開く
+Antibodies=thunar-leave-filemanager1
+Restart=Log in again
+Restart[ja]=ログインし直す
+
+[thunar-leave-filemanager1]
+Description=Thunar leaves "show in file manager" and the desktop's folders to the preferred one
+Description[ja]=「ファイルマネージャーで表示」とデスクトップのフォルダーを、Thunarが横取りしない
+Kind=patch
+Fix=patches/thunar/leave-FileManager1-to-the-preferred-file-manager.patch

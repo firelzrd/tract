@@ -1,0 +1,326 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-resize-inside: a window touching the edge of the screen or a panel can be resized there.
+
+The handles of xfwm4 lie outside the window, 14 px by default (resize_margin), and inside only over its border
+(1 or 2 px with thin themes). On a side which touches the edge of the screen, or a panel, that outer part is off
+the screen or under the panel, so only the border is left: one or two pixels at the edge, which the pointer
+misses when it does not stop exactly there, as in the window of a virtual machine, and which a panel or its
+hidden strip covers. There, the handles of that side now go into the window by the part of their first 6 px
+outside that cannot be reached, at most 6 px and at most a third of the window. Where the outer part can be
+reached, nothing changes.
+
+A point counts as reachable if it lies on a monitor and not on a visible panel (a dock window), looked at in the
+middle of each side. The handles of every window are placed again when a panel moves, appears or goes away.
+Maximized and tiled windows still have no handles, so the close button in the corner of a maximized window is
+still pressed by a click in the corner of the screen.
+
+Can be turned off at run time (antibody xfwm4-resize-inside).
+
+diff -ruN a/src/client.c b/src/client.c
+--- a/src/client.c	2026-12-19 05:52:51.602992866 +0900
++++ b/src/client.c	2026-12-19 11:35:24.044905179 +0900
+@@ -121,6 +121,8 @@
+ clientNewMaxSize (Client *c, XWindowChanges *wc, GdkRectangle);
+ static void
+ clientUpdateExternalResizeHandles (Client *c);
++static void
++clientUpdateResizeHandlesAround (Client *c);
+ 
+ Display *
+ clientGetXDisplay (Client *c)
+@@ -703,6 +705,21 @@
+ }
+ 
+ static gboolean
++clientCanBeResizedByHandles (Client *c)
++{
++    return FLAG_TEST_ALL (c->xfwm_flags,
++                          XFWM_FLAG_VISIBLE |
++                          XFWM_FLAG_HAS_RESIZE |
++                          XFWM_FLAG_IS_RESIZABLE) &&
++           !FLAG_TEST (c->flags,
++                       CLIENT_FLAG_FULLSCREEN |
++                       CLIENT_FLAG_MAXIMIZED |
++                       CLIENT_FLAG_SHADED) &&
++           (c->tile_mode == TILE_NONE) &&
++           (c->type & (WINDOW_NORMAL | WINDOW_DIALOG | WINDOW_MODAL_DIALOG));
++}
++
++static gboolean
+ clientCanUseExternalResizeHandles (Client *c)
+ {
+     /*
+@@ -742,6 +759,158 @@
+     return MAX (MIN (MAX (margin, corner), (size - margin) / 2), border);
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* How far a handle goes into the window, at most, where its outer part cannot be reached */
++#define EXTERNAL_RESIZE_INSIDE 6
++
++/* A point the pointer can reach on the handles of c: on a monitor and not under a panel */
++static gboolean
++clientExternalResizePointFree (Client *c, GdkRectangle *monitors, int n_monitors, int px, int py)
++{
++    ScreenInfo *screen_info = c->screen_info;
++    Client *c2;
++    guint i;
++    int m;
++
++    for (m = 0; m < n_monitors; m++)
++    {
++        if ((px >= monitors[m].x) && (px < monitors[m].x + monitors[m].width) &&
++            (py >= monitors[m].y) && (py < monitors[m].y + monitors[m].height))
++        {
++            break;
++        }
++    }
++    if (m == n_monitors)
++    {
++        return FALSE;
++    }
++
++    for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
++    {
++        if ((c2 != c) && (c2->type & WINDOW_DOCK) &&
++            FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE) &&
++            (px >= frameX (c2)) && (px < frameX (c2) + frameWidth (c2)) &&
++            (py >= frameY (c2)) && (py < frameY (c2) + frameHeight (c2)))
++        {
++            return FALSE;
++        }
++    }
++
++    return TRUE;
++}
++
++/*
++ * How far the handles of one side go into the window: where the outer part, outside the
++ * border, is off the monitors or under a panel at the middle of the side, the part which
++ * cannot be reached, at most EXTERNAL_RESIZE_INSIDE. A window touching the edge of the
++ * screen or a panel can then be resized there too, even when the pointer does not reach the
++ * last pixel, as in the window of a virtual machine.
++ */
++static int
++clientExternalResizeInside (Client *c, GdkRectangle *monitors, int n_monitors,
++                            int px, int py, int dx, int dy, int margin)
++{
++    int k;
++
++    for (k = 0; k < MIN (margin, EXTERNAL_RESIZE_INSIDE); k++)
++    {
++        if (!clientExternalResizePointFree (c, monitors, n_monitors, px + k * dx, py + k * dy))
++        {
++            break;
++        }
++    }
++
++    return EXTERNAL_RESIZE_INSIDE - k;
++}
++
++static void
++clientShowResizeHandle (Client *c, int i, int x, int y, int width, int height)
++{
++    if ((width > 0) && (height > 0))
++    {
++        xfwmWindowShow (&c->external_resize[i], x, y, width, height, FALSE);
++    }
++    else
++    {
++        xfwmWindowHide (&c->external_resize[i]);
++    }
++}
++
++/*
++ * The handles of a window resized by the application, only inside the window and only on
++ * the sides which touch the edge of the screen or a panel (a size of 0 elsewhere). A corner
++ * goes along each of its sides with a handle, as far as the corner of the window reaches.
++ */
++static void
++clientShowInsideResizeHandles (Client *c, int x, int y, int width, int height,
++                               int left, int right, int top, int bottom)
++{
++    int reach_w = MIN (c->screen_info->params->resize_margin, width / 3);
++    int reach_h = MIN (c->screen_info->params->resize_margin, height / 3);
++
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_TOP_LEFT_HORIZONTAL,
++                            x, y, (top > 0) ? reach_w : 0, top);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_TOP_LEFT_VERTICAL,
++                            x, y, left, (left > 0) ? reach_h : 0);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_TOP_RIGHT_HORIZONTAL,
++                            x + width - reach_w, y, (top > 0) ? reach_w : 0, top);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_TOP_RIGHT_VERTICAL,
++                            x + width - right, y, right, (right > 0) ? reach_h : 0);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_SIDE_TOP,
++                            x + reach_w, y, width - 2 * reach_w, top);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_SIDE_LEFT,
++                            x, y + reach_h, left, height - 2 * reach_h);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_SIDE_RIGHT,
++                            x + width - right, y + reach_h, right, height - 2 * reach_h);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_BOTTOM_LEFT_HORIZONTAL,
++                            x, y + height - bottom, (bottom > 0) ? reach_w : 0, bottom);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_BOTTOM_LEFT_VERTICAL,
++                            x, y + height - reach_h, left, (left > 0) ? reach_h : 0);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_BOTTOM_RIGHT_HORIZONTAL,
++                            x + width - reach_w, y + height - bottom, (bottom > 0) ? reach_w : 0, bottom);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_BOTTOM_RIGHT_VERTICAL,
++                            x + width - right, y + height - reach_h, right, (right > 0) ? reach_h : 0);
++    clientShowResizeHandle (c, EXTERNAL_RESIZE_SIDE_BOTTOM,
++                            x + reach_w, y + height - bottom, width - 2 * reach_w, bottom);
++}
++
+ static void
+ clientUpdateExternalResizeHandles (Client *c)
+ {
+@@ -749,11 +918,21 @@
+     int top_width, top_height, bottom_width, bottom_height;
+     int left, right, top, bottom;
+     int margin;
++    gboolean inside_only = FALSE;
+ 
+     if (!clientCanUseExternalResizeHandles (c))
+     {
+-        clientHideExternalResizeHandles (c);
+-        return;
++        /*
++         * A window which draws its own decorations is resized by the application, by its
++         * shadow or its border. That part is out of reach too at the edge of the screen or
++         * of a panel: there it gets the inner part of the handles only.
++         */
++        if (!clientCanBeResizedByHandles (c) || antibody_disabled ("xfwm4-resize-inside"))
++        {
++            clientHideExternalResizeHandles (c);
++            return;
++        }
++        inside_only = TRUE;
+     }
+ 
+     margin = c->screen_info->params->resize_margin;
+@@ -798,6 +977,41 @@
+     right = frameRight (c);
+     top = xfwmWindowVisible (&c->sides[SIDE_TOP]) ? c->sides[SIDE_TOP].height : 0;
+     bottom = frameBottom (c);
++    if (inside_only)
++    {
++        left = right = top = bottom = 0;
++    }
++
++    if (!antibody_disabled ("xfwm4-resize-inside"))
++    {
++        GdkRectangle monitors[16];
++        int n_monitors, m;
++
++        n_monitors = MIN (xfwm_get_n_monitors (c->screen_info->gscr), (int) G_N_ELEMENTS (monitors));
++        for (m = 0; m < n_monitors; m++)
++        {
++            xfwm_get_monitor_geometry (c->screen_info->gscr, m, &monitors[m], TRUE);
++        }
++        /* Not more than a third of the window, whatever its size */
++        left += MIN (clientExternalResizeInside (c, monitors, n_monitors,
++                                                 x - 1, y + height / 2, -1, 0, margin),
++                     MAX (width / 3 - left, 0));
++        right += MIN (clientExternalResizeInside (c, monitors, n_monitors,
++                                                  x + width, y + height / 2, 1, 0, margin),
++                      MAX (width / 3 - right, 0));
++        top += MIN (clientExternalResizeInside (c, monitors, n_monitors,
++                                                x + width / 2, y - 1, 0, -1, margin),
++                    MAX (height / 3 - top, 0));
++        bottom += MIN (clientExternalResizeInside (c, monitors, n_monitors,
++                                                   x + width / 2, y + height, 0, 1, margin),
++                       MAX (height / 3 - bottom, 0));
++    }
++
++    if (inside_only)
++    {
++        clientShowInsideResizeHandles (c, x, y, width, height, left, right, top, bottom);
++        return;
++    }
+ 
+     top_width = clientGetExternalResizeReach (c, MAX (c->corners[CORNER_TOP_LEFT].width,
+                                                       c->corners[CORNER_TOP_RIGHT].width),
+@@ -900,7 +1114,7 @@
+     }
+     myDisplayErrorTrapPopIgnored (display_info);
+ 
+-    clientUpdateExternalResizeHandles (c);
++    clientUpdateResizeHandlesAround (c);
+ }
+ 
+ void
+@@ -2652,7 +2866,7 @@
+             XMapWindow (display_info->dpy, c->window);
+         }
+         myDisplayErrorTrapPopIgnored (display_info);
+-        clientUpdateExternalResizeHandles (c);
++        clientUpdateResizeHandlesAround (c);
+         /* Adjust to urgency state as the window is visible */
+         clientUpdateUrgency (c);
+     }
+@@ -2716,7 +2930,7 @@
+         /* Adjust to urgency state as the window is not visible */
+         clientUpdateUrgency (c);
+     }
+-    clientUpdateExternalResizeHandles (c);
++    clientUpdateResizeHandlesAround (c);
+ 
+     myDisplayErrorTrapPush (display_info);
+     XUnmapWindow (display_info->dpy, c->frame);
+@@ -4391,6 +4605,20 @@
+     {
+         clientUpdateExternalResizeHandles (c);
+     }
++}
++
++/* A panel moved, appeared or went away: the handles of the others reach into the windows where it is */
++static void
++clientUpdateResizeHandlesAround (Client *c)
++{
++    if ((c->type & WINDOW_DOCK) && !antibody_disabled ("xfwm4-resize-inside"))
++    {
++        clientUpdateAllExternalResizeHandles (c->screen_info);
++    }
++    else
++    {
++        clientUpdateExternalResizeHandles (c);
++    }
+ }
+ 
+ void

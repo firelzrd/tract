@@ -1,0 +1,34 @@
+#!/usr/bin/make -f
+# .cargo/config.toml asks for target-cpu=native, which would only run on processors like the builder's:
+# RUSTFLAGS in the environment takes its place.
+export RUSTFLAGS = -C target-cpu=x86-64
+export SQLX_OFFLINE = true
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	cargo build --release --locked -p cli
+	sed -e 's#/usr/local/bin/preload-ng#/usr/bin/preload-ng#g' \
+	    -e 's#^\# The binary is installed by `cargo xtask install`.*#\# The path of the Debian package (cargo xtask install uses /usr/local/bin).#' \
+	    -e '/^\# (change the prefix with/d' -e '/^\# must follow the prefix)\./d' \
+	    -e '/^\# Install: `cargo xtask install`/d' -e '/^\# starts the unit by default\.$$/d' \
+	    packaging/preload-ng.service > debian/preload-ng.service
+
+# xtask is the installer and benchmark of the source tree, not part of the package
+override_dh_auto_test:
+	cargo test --locked --no-fail-fast -p cli -p config -p orchestrator -p tui
+
+override_dh_auto_install:
+	install -D -m755 target/release/cli debian/preload-ng/usr/bin/preload-ng
+	install -D -m644 docs/config.example.toml debian/preload-ng/etc/preload-ng/config.toml
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# the group of the service; its maintainer script has to come before the one that starts the service
+execute_before_dh_installsystemd:
+	dh_installsysusers

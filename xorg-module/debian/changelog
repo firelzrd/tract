@@ -1,0 +1,23 @@
+xserver-xorg-menuclick (0.3) resolute; urgency=medium
+
+  * A window can be moved while a menu is open, with the press which closes the menu. Clients which close their
+    menu only at the release (Chromium, GTK 3 without its module) get a release right after the press, so the
+    press goes on to the window below while the button is still down. Before, the window did not move, or the
+    press and release, given together after the drag, made half of a double click which maximized the window.
+  * A press in a window of the menu client itself reaches the client with a time 1 s earlier the first time:
+    Chromium took it and the replayed press for a double click on its own title bar.
+
+ -- local <local@localhost>  Fri, 18 Dec 2026 15:40:00 +0900
+
+xserver-xorg-menuclick (0.2) resolute; urgency=medium
+
+  * Antibody menu-click-through: can be turned off for the system in /etc/antibody/disabled, and for the user of
+    the session through the property _ANTIBODY_DISABLE of the root window, which the session sets at login.
+
+ -- local <local@localhost>  Fri, 18 Dec 2026 14:30:00 +0900
+
+xserver-xorg-menuclick (0.1) resolute; urgency=medium
+
+  * First version.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 10:30:00 +0900

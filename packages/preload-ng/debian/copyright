@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: preload-ng
+Source: https://github.com/firelzrd/preload-ng
+
+Files: *
+Copyright: the authors of preload-rs and preload-ng
+License: Apache-2.0
+ See /usr/share/common-licenses/Apache-2.0

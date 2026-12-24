@@ -1,0 +1,1 @@
+The preferences reset each tab to the defaults of the system, each asked first, and do not write back what they show (antibody settings-reset, can be turned off at run time). The patches name their author and license on top.

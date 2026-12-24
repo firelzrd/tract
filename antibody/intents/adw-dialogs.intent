@@ -1,0 +1,14 @@
+[Intent]
+Program=GNOME applications
+Program[ja]=GNOMEのアプリ
+Title=Dialogs as windows of their own
+Title[ja]=ダイアログを独立したウィンドウにする
+Antibodies=adw-dialog-window
+Restart=Start the application again
+Restart[ja]=アプリを起動し直す
+
+[adw-dialog-window]
+Description=The preferences and other dialogs of libadwaita applications such as Files and Text Editor are windows of their own, as on the other desktops, not sheets inside the window of the application
+Description[ja]=ファイル(Nautilus)やテキストエディターなどlibadwaitaのアプリの設定などのダイアログを、アプリのウィンドウ内のシートではなく、他のデスクトップと同じく独立したウィンドウにする
+Kind=patch
+Fix=patches/libadwaita-1/dialog-Present-dialogs-as-windows.patch

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Default settings
+Name[ja]=標準設定
+Exec=deskset defaults
+NoDisplay=true

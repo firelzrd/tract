@@ -1,0 +1,445 @@
+# Japanese translation of Antibodies.
+msgid ""
+msgstr ""
+"Project-Id-Version: antibodies\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-22 15:04+0900\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: antibodies:64
+#, python-format
+msgid "Patch to the source of %s"
+msgstr "%s のソースへのパッチ"
+
+#: antibodies:64
+msgid "Patch to the source"
+msgstr "ソースへのパッチ"
+
+#: antibodies:65
+msgid "Library loaded into the program (LD_PRELOAD)"
+msgstr "プログラムに読み込ませるライブラリ (LD_PRELOAD)"
+
+#: antibodies:66
+msgid "Setting and script of the session"
+msgstr "セッションの設定とスクリプト"
+
+#: antibodies:67
+msgid "GTK module loaded into every GTK 3 program"
+msgstr "すべてのGTK 3プログラムに読み込まれるGTKモジュール"
+
+#: antibodies:68
+msgid "Script that starts the program"
+msgstr "プログラムを起動するスクリプト"
+
+#: antibodies:74
+msgid "patch"
+msgstr "パッチ"
+
+#: antibodies:74
+msgid "preload"
+msgstr "プリロード"
+
+#: antibodies:74
+msgid "session"
+msgstr "セッション"
+
+#: antibodies:74
+msgid "module"
+msgstr "モジュール"
+
+#: antibodies:75
+msgid "launcher"
+msgstr "起動スクリプト"
+
+#: antibodies:144
+msgid "The fixes of the system (antibodies) can be turned off by intent or one by one. When you suspect a regression, turn the intent off to compare, then its antibodies one at a time to find the cause. A change takes effect the next time the program starts."
+msgstr "システムに当てた修正 (抗体) を、意図ごと、または一つずつ外せます。退行を疑ったときは、意図を外して比べ、次にその中の抗体を一つずつ外すと、原因を絞り込めます。変更は、そのプログラムを次に起動したときに効きます。"
+
+#: antibodies:182 report-problem:975 report-problem:984
+msgid "Report a problem"
+msgstr "不具合を報告"
+
+#: antibodies:183
+msgid "Take the screen, mark it and describe the problem (Ctrl+Print)"
+msgstr "画面を撮って書き込み、問題を説明します (Ctrl+Print)"
+
+#: antibodies:197
+msgid "To apply"
+msgstr "反映するには"
+
+#: antibodies:222
+msgid "(turned off by the administrator in /etc/antibody/disabled)"
+msgstr "(管理者が /etc/antibody/disabled で外しています)"
+
+#: antibodies:223
+msgid "(always on: it cannot be turned off)"
+msgstr "(常にオン: オフにはできません)"
+
+#: antibodies:241
+msgid "Select an antibody to see how it is made, its files and its proposals upstream."
+msgstr "抗体を選ぶと、直し方、中身、上流への提案を表示します。"
+
+#: antibodies:248
+msgid "How"
+msgstr "直し方"
+
+#: antibodies:248 antibodies:256
+msgid "Not recorded"
+msgstr "記録なし"
+
+#: antibodies:256
+msgid "Files"
+msgstr "中身"
+
+#: antibodies:261
+msgid "Not proposed upstream"
+msgstr "上流にはまだ提案していません"
+
+#: antibodies:264
+msgid "Upstream"
+msgstr "上流"
+
+#: antibodies:273
+#, python-format
+msgid "Could not open %s: %s"
+msgstr "%s を開けませんでした: %s"
+
+#: antibodies:342
+#, python-format
+msgid "Could not save: %s"
+msgstr "保存できませんでした: %s"
+
+#: antibodies:350
+#, python-format
+msgid "Turned off: %s"
+msgstr "外している抗体: %s"
+
+#: antibodies:350
+msgid "Nothing is turned off: all antibodies are on"
+msgstr "なし (すべて有効)"
+
+# Report a problem
+#: report-problem:34
+msgid "Pen"
+msgstr "ペン"
+
+#: report-problem:34
+msgid "Box"
+msgstr "四角"
+
+#: report-problem:34
+msgid "Arrow"
+msgstr "矢印"
+
+#: report-problem:34
+msgid "Text"
+msgstr "文字"
+
+#: report-problem:34
+msgid "Eraser"
+msgstr "消しゴム"
+
+#: report-problem:34
+msgid "Crop"
+msgstr "切り抜き"
+
+#: report-problem:289
+msgid "Stop recording"
+msgstr "録画を止める"
+
+#: report-problem:303
+#, python-format
+msgid "Recording starts in %d"
+msgstr "%d 秒後に録画を始めます"
+
+#: report-problem:358 report-problem:520
+msgid "Other color..."
+msgstr "ほかの色…"
+
+#: report-problem:371
+msgid "Undo (Ctrl+Z)"
+msgstr "元に戻す (Ctrl+Z)"
+
+#: report-problem:372
+msgid "Redo (Ctrl+Shift+Z)"
+msgstr "やり直す (Ctrl+Shift+Z)"
+
+#: report-problem:373
+msgid "Clear"
+msgstr "全部消す"
+
+#: report-problem:374
+msgid "Uncrop"
+msgstr "切り抜きを戻す"
+
+#: report-problem:390
+msgid "Type the text, then Enter"
+msgstr "文字を入力して Enter"
+
+#: report-problem:400
+msgid "Play / stop (Space)"
+msgstr "再生 / 停止 (Space)"
+
+#: report-problem:403
+msgid "Previous frame (Left)"
+msgstr "1コマ戻る (←)"
+
+#: report-problem:404
+msgid "Next frame (Right)"
+msgstr "1コマ進む (→)"
+
+#: report-problem:420
+msgid "Start point here; again to remove it (A)"
+msgstr "開始点をここに。もう一度で解除 (A)"
+
+#: report-problem:421
+msgid "End point here; again to remove it (B)"
+msgstr "終了点をここに。もう一度で解除 (B)"
+
+#: report-problem:423
+msgid "Use this frame as a picture, at full size, with the marks shown now"
+msgstr "このコマを静止画にする (元の大きさで、今見えている書き込みも)"
+
+#: report-problem:434
+msgid "Back to the recording"
+msgstr "録画に戻る"
+
+#: report-problem:511
+msgid "Size"
+msgstr "大きさ"
+
+#: report-problem:511
+msgid "Thickness"
+msgstr "太さ"
+
+#: report-problem:925
+msgid "What I did"
+msgstr "何をしたら"
+
+#: report-problem:925
+msgid "For example: I dragged a file with the right button in the file manager."
+msgstr "例: ファイルマネージャーで、ファイルを右ボタンでドラッグした"
+
+#: report-problem:926
+msgid "What should have happened"
+msgstr "こうなるはずが"
+
+#: report-problem:926
+msgid "For example: a menu asks whether to copy or move it."
+msgstr "例: コピーか移動かを尋ねるメニューが出るはず"
+
+#: report-problem:927
+msgid "What happened instead"
+msgstr "実際にはこうなった"
+
+#: report-problem:927
+msgid "For example: no menu; the file was moved at once."
+msgstr "例: メニューが出ずに、すぐ移動された"
+
+#: report-problem:939
+msgid "System"
+msgstr "システム"
+
+#: report-problem:940
+msgid "Kernel"
+msgstr "カーネル"
+
+#: report-problem:945
+msgid "Processor"
+msgstr "プロセッサー"
+
+#: report-problem:948
+msgid "Memory"
+msgstr "メモリー"
+
+#: report-problem:954
+msgid "Screen"
+msgstr "画面"
+
+#: report-problem:956
+msgid "Desktop"
+msgstr "デスクトップ"
+
+#: report-problem:964
+msgid "Antibodies turned off"
+msgstr "外している抗体"
+
+#: report-problem:964
+msgid "none"
+msgstr "なし"
+
+#: report-problem:968
+msgid "Changed packages"
+msgstr "変更したパッケージ"
+
+#: report-problem:986
+msgid "Back"
+msgstr "戻る"
+
+#: report-problem:987
+msgid "Next"
+msgstr "次へ"
+
+#: report-problem:996
+msgid "Reading the recording..."
+msgstr "録画を読み込んでいます…"
+
+#: report-problem:1002
+msgid "Making the report..."
+msgstr "報告を作っています…"
+
+#: report-problem:1021
+msgid "Take the screen where the problem shows"
+msgstr "問題が見える画面を撮りましょう"
+
+#: report-problem:1023
+msgid "A picture shows how it looks; a recording shows how it goes wrong. The whole screen is taken: in the next step you choose the part to show, cut the recording and draw on it."
+msgstr "見た目の問題は画像で、動きの問題は録画で伝わります。撮るのは画面全体です。次の手順で、見せる部分を選び、録画をカットし、書き込みます。"
+
+#: report-problem:1029
+msgid "Take a picture"
+msgstr "画面を撮る"
+
+#: report-problem:1030
+msgid "Record"
+msgstr "画面を録画する"
+
+#: report-problem:1040
+msgid "Wait before taking (to open a menu first):"
+msgstr "撮るまで待つ (先にメニューを開くときなど):"
+
+#: report-problem:1043
+msgid "seconds"
+msgstr "秒"
+
+#: report-problem:1045
+msgid "A recording starts after a count of three and lasts at most five minutes. Stop it with the button that appears on the screen."
+msgstr "録画は 3 つ数えてから始まり、最長 5 分です。画面に出るボタンで止めます。"
+
+#: report-problem:1052
+msgid "Report with words only"
+msgstr "撮らずに文章だけで報告する"
+
+#: report-problem:1062
+msgid "Three short answers say the most: what you did, what should have happened, and what happened instead."
+msgstr "何をしたら、こうなるはずが、実際にはこうなった。この 3 つを短く書くのが、いちばん伝わります。"
+
+#: report-problem:1077
+msgid "Add information about this computer"
+msgstr "このコンピューターの情報を添える"
+
+#: report-problem:1079
+msgid "What is added"
+msgstr "添える情報"
+
+#: report-problem:1090
+msgid "This is the whole report. Check it before you keep it."
+msgstr "報告の中身はこれで全部です。保存する前に確かめてください。"
+
+#: report-problem:1104
+msgid "Open the folder"
+msgstr "フォルダーを開く"
+
+#: report-problem:1105
+msgid "Save the report"
+msgstr "報告を保存"
+
+#: report-problem:1113
+msgid "Take"
+msgstr "撮る"
+
+#: report-problem:1113
+msgid "Mark"
+msgstr "書き込む"
+
+#: report-problem:1113
+msgid "Describe"
+msgstr "説明"
+
+#: report-problem:1113
+msgid "Check"
+msgstr "確認"
+
+#: report-problem:1195
+#, python-format
+msgid "Taken: a picture, %d x %d"
+msgstr "撮ったもの: 画像 %d × %d"
+
+#: report-problem:1217
+msgid "The screen cannot be recorded"
+msgstr "画面を録画できません"
+
+#: report-problem:1251
+msgid "The recording cannot be read"
+msgstr "録画を読み込めません"
+
+#: report-problem:1255
+#, python-format
+msgid "Taken: a recording, %d x %d, %.1f s"
+msgstr "撮ったもの: 録画 %d × %d、%.1f 秒"
+
+#: report-problem:1276
+msgid "The frame cannot be read"
+msgstr "このコマを読み込めません"
+
+#: report-problem:1287
+#, python-format
+msgid "Taken: the frame at %(time)s of the recording, %(w)d x %(h)d"
+msgstr "撮ったもの: 録画の %(time)s の場面 (%(w)d × %(h)d)"
+
+#: report-problem:1291
+#, python-format
+msgid "The frame at %s of the recording is the picture now."
+msgstr "録画の %s の場面を、静止画として使っています。"
+
+#: report-problem:1313
+msgid "(not filled in)"
+msgstr "(未記入)"
+
+#: report-problem:1315
+msgid "Attached"
+msgstr "添付"
+
+#: report-problem:1384
+msgid "The recording cannot be cut"
+msgstr "録画をカットできません"
+
+#: report-problem:1409
+msgid "Problem reports"
+msgstr "不具合の報告"
+
+#: report-problem:1412
+#, python-format
+msgid "Saved in %s"
+msgstr "%s に保存しました"
+
+msgid "Send"
+msgstr "送る"
+
+msgid "Send opens the issue form on GitHub in the browser with your answers filled in. Nothing is sent until you submit it there; it needs a GitHub account."
+msgstr "「送る」を押すと、回答を記入した状態の GitHub の Issue 画面がブラウザで開きます。そこで送信するまで何も送られません。GitHub のアカウントが必要です。"
+
+msgid "Drag system.txt from the folder into the form."
+msgstr "フォルダの system.txt をフォームにドラッグしてください。"
+
+msgid "The text is too long to fill in: it is on the clipboard, paste it into the form."
+msgstr "文章が長くて自動で記入できません。クリップボードに入れたので、フォームに貼り付けてください。"
+
+msgid "Drag the picture or the recording from the folder into the form."
+msgstr "フォルダの画像か録画をフォームにドラッグしてください。"
+
+msgid "The picture is on the clipboard: press Ctrl+V in a field of the form to attach it."
+msgstr "画像はクリップボードに入っています。フォームの入力欄で Ctrl+V を押すと添付できます。"
+
+msgid "Drag the recording from the folder into the form."
+msgstr "フォルダの録画をフォームにドラッグしてください。"
+
+msgid "The browser cannot be opened"
+msgstr "ブラウザを開けません"
+
+msgid "The form is open in the browser."
+msgstr "ブラウザでフォームを開きました。"

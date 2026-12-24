@@ -1,0 +1,7 @@
+# The TRACT repository: the patched packages, rebuilt by the CI whenever Ubuntu updates their sources,
+# and the packages of TRACT itself. Every package in it passed the tests of the CI before it was released.
+Types: deb
+URIs: @URL@
+Suites: resolute
+Components: main
+Signed-By: /usr/share/keyrings/tract-archive.gpg

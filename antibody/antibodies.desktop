@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Antibodies
+Name[ja]=Antibodies (抗体の切り替え)
+Comment=Turn the fixes of the system on and off, to find the cause of a problem
+Comment[ja]=システムに当てた修正を意図ごと・一つずつ外して、問題の原因を突き止める
+Exec=antibodies
+Icon=org.antibody.Antibodies
+Categories=Settings;System;
+Keywords=antibody;fix;patch;regression;
+Keywords[ja]=抗体;修正;パッチ;退行;

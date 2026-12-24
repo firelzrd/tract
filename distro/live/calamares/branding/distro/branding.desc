@@ -1,0 +1,22 @@
+---
+componentName: distro
+welcomeStyleCalamares: false
+windowExpanding: normal
+windowSize: 900px,600px
+strings:
+    productName:         "@NAME@"
+    shortProductName:    "@NAME@"
+    version:             "@VERSION@"
+    shortVersion:        "@VERSION@"
+    versionedName:       "@NAME@ @VERSION@"
+    shortVersionedName:  "@NAME@ @VERSION@"
+    bootloaderEntryName: "@NAME@"
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+slideshow:               "show.qml"
+slideshowAPI:            2
+style:
+    SidebarBackground:    "#2b2b2e"
+    SidebarText:          "#e8e8ea"
+    SidebarTextCurrent:   "#15a6f0"

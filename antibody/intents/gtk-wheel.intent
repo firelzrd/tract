@@ -1,0 +1,13 @@
+[Intent]
+Program=GTK 3 / GTK 4
+Title=Do not lose the first step of the wheel
+Title[ja]=ホイールの最初の1段を捨てない
+Antibodies=gtk-wheel-first-step
+Restart=Restart the application
+Restart[ja]=アプリを起動し直す
+
+[gtk-wheel-first-step]
+Description=After the pointer entered a window or the input device switched, the first wheel step did nothing
+Description[ja]=ポインターがウィンドウに入ったあと、入力デバイスが切り替わったあとの最初の1段が何もしなかった
+Kind=patch
+Fix=patches/gtk+3.0/keep-the-first-wheel-step.patch;patches/gtk4/keep-the-first-wheel-step.patch

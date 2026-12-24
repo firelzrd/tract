@@ -1,0 +1,1 @@
+Leave org.freedesktop.FileManager1 to the preferred file manager; drops ask only when asked, by Alt or the middle button. Each can be turned off at run time (antibodies thunar-leave-filemanager1, thunar-drop-ask-only-when-asked). The patches name their author and license on top.

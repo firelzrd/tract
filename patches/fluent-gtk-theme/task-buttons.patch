@@ -1,0 +1,25 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3, that of fluent-gtk-theme
+Description: Task buttons of the panel get lighter under the pointer and for the active window
+ They got darker, and blue for the active window under the pointer.
+Forwarded: no
+
+--- a/src/_sass/gtk/apps/_xfce.scss
++++ b/src/_sass/gtk/apps/_xfce.scss
+@@ -203,6 +203,13 @@
+ 
+ //change these colors according to your color palette
+ #docklike-plugin button { min-width: $medium-size; min-height: $medium-size + $space-size; }
+-#docklike-plugin button.hover_group { background-color: on($panel, divider); }
+-#docklike-plugin button.active_group { background-color: on($panel, track); }
+-#docklike-plugin button.active_group.hover_group { background-color: rgba($primary, 0.12); }
++// Antibody: a task button gets lighter under the pointer and for the active window, one step each, in the light and in the
++// dark theme, as in Windows 11 (it got darker, and blue for the active window under the pointer)
++#docklike-plugin button, #docklike-plugin button:hover, #docklike-plugin button:active,
++#docklike-plugin button:checked { background-image: none; box-shadow: none; }
++$task-hover: if(lightness($panel) > 50%, 0.45, 0.08);
++$task-active: if(lightness($panel) > 50%, 0.7, 0.14);
++$task-both: if(lightness($panel) > 50%, 0.95, 0.2);
++#docklike-plugin button.hover_group { background-color: rgba(white, $task-hover); }
++#docklike-plugin button.active_group { background-color: rgba(white, $task-active); }
++#docklike-plugin button.active_group.hover_group { background-color: rgba(white, $task-both); }

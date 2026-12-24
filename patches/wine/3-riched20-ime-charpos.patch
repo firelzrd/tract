@@ -1,0 +1,185 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of wine
+# riched20: Initialize imeStartIndex.
+# riched20: Implement IMR_QUERYCHARPOSITION.
+diff -u a/dlls/riched20/editor.c b/dlls/riched20/editor.c
+--- a/dlls/riched20/editor.c
++++ b/dlls/riched20/editor.c
+@@ -232,6 +232,47 @@
+ #include "rtf.h"
+ #include "imm.h"
+ #include "res.h"
++#include <string.h>
++
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static BOOL antibody_disabled( const char *name )
++{
++    static char *list;
++    char *p;
++
++    if (!list)
++    {
++        static const char *const files[] = { "\\\\?\\unix\\etc\\antibody\\disabled", "\\.config\\antibody\\disabled" };
++        char *buf = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, 16384 ), path[MAX_PATH];
++        DWORD len = 1, n, i;
++        HANDLE file;
++
++        if (!buf) return FALSE;
++        buf[0] = ',';
++        n = GetEnvironmentVariableA( "ANTIBODY_DISABLE", buf + len, 4096 );
++        if (n < 4096) len += n;
++        for (i = 0; i < ARRAY_SIZE(files); i++)
++        {
++            if (i == 0) lstrcpynA( path, files[0], sizeof(path) );
++            else if (!(n = GetEnvironmentVariableA( "WINEHOMEDIR", path, sizeof(path) - 32 )) || n >= sizeof(path) - 32) continue;
++            else lstrcatA( path, files[i] );
++            file = CreateFileA( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++            if (file == INVALID_HANDLE_VALUE) continue;
++            buf[len++] = ',';
++            if (ReadFile( file, buf + len, 16384 - len - 2, &n, NULL )) len += n;
++            CloseHandle( file );
++        }
++        buf[len++] = ',';
++        for (p = buf; *p; p++) if (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') *p = ',';
++        list = buf;
++    }
++
++    for (p = list; (p = strstr( p, name )); p++)
++        if (p[-1] == ',' && p[strlen( name )] == ',') return TRUE;
++    return FALSE;
++}
+ 
+ #define STACK_SIZE_DEFAULT  100
+ #define STACK_SIZE_MAX     1000
+@@ -2976,6 +3017,7 @@
+   ed->nLastTotalLength = ed->nTotalLength = 0;
+   ed->nLastTotalWidth = ed->nTotalWidth = 0;
+   ed->nUDArrowX = -1;
++  ed->imeStartIndex = -1;
+   ed->nEventMask = 0;
+   ed->nModifyStep = 0;
+   ed->nTextLimit = TEXT_LIMIT_DEFAULT;
+@@ -4160,6 +4202,35 @@
+     editor->imeStartIndex=-1;
+     return 0;
+   }
++  case WM_IME_REQUEST:
++    if (antibody_disabled( "wine-riched20-ime-charpos" )) goto do_default;
++    if (wParam == IMR_QUERYCHARPOSITION)
++    {
++      IMECHARPOSITION *pos = (IMECHARPOSITION *)lParam;
++      ME_Cursor cursor;
++      int x, y, height;
++      LONG ofs, to;
++      HWND hwnd;
++
++      if (!pos || FAILED( ITextHost2_TxGetWindow( editor->texthost, &hwnd ) )) return 0;
++
++      /* dwCharPos is relative to the composition string, which is inserted at imeStartIndex */
++      if (editor->imeStartIndex >= 0) ofs = editor->imeStartIndex;
++      else ME_GetSelectionOfs( editor, &ofs, &to );
++      ofs = min( ofs + pos->dwCharPos, ME_GetTextLength( editor ) );
++
++      ME_WrapMarkedParagraphs( editor );
++      cursor_from_char_ofs( editor, ofs, &cursor );
++      cursor_coords( editor, &cursor, &x, &y, &height );
++      pos->pt.x = x;
++      pos->pt.y = y;
++      pos->cLineHeight = height;
++      ClientToScreen( hwnd, &pos->pt );
++      ITextHost_TxGetClientRect( editor->texthost, &pos->rcDocument );
++      MapWindowPoints( hwnd, NULL, (POINT *)&pos->rcDocument, 2 );
++      return 1;
++    }
++    return 0;
+   case EM_GETOLEINTERFACE:
+     IRichEditOle_AddRef( editor->richole );
+     *(IRichEditOle **)lParam = editor->richole;
+diff -u a/dlls/riched20/tests/Makefile.in b/dlls/riched20/tests/Makefile.in
+--- a/dlls/riched20/tests/Makefile.in
++++ b/dlls/riched20/tests/Makefile.in
+@@ -1,5 +1,5 @@
+ TESTDLL   = riched20.dll
+-IMPORTS   = ole32 oleaut32 user32 gdi32
++IMPORTS   = ole32 oleaut32 user32 gdi32 imm32
+ 
+ SOURCES = \
+ 	editor.c \
+diff -u a/dlls/riched20/tests/editor.c b/dlls/riched20/tests/editor.c
+--- a/dlls/riched20/tests/editor.c
++++ b/dlls/riched20/tests/editor.c
+@@ -9231,6 +9231,64 @@
+     }
+ }
+ 
++static void test_ime_query_char_position(void)
++{
++    static const WCHAR comp[] = {'x','y'};
++    HWND hwnd = new_richedit(NULL);
++    IMECHARPOSITION pos;
++    RECT format;
++    LRESULT res;
++    POINT pt;
++    HIMC himc;
++    int i, line_height;
++    MSG msg;
++
++    SendMessageA(hwnd, WM_SETTEXT, 0, (LPARAM)"abc\ndef");
++    SendMessageA(hwnd, EM_SETSEL, 1, 1);
++    SetFocus(hwnd);
++    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
++
++    /* start a composition to have the IME ask for the position of its characters */
++    himc = ImmGetContext(hwnd);
++    if (!himc || !ImmSetCompositionStringW(himc, SCS_SETSTR, comp, sizeof(comp), NULL, 0))
++    {
++        win_skip("Composition isn't supported\n");
++        if (himc) ImmReleaseContext(hwnd, himc);
++        DestroyWindow(hwnd);
++        return;
++    }
++    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
++
++    res = SendMessageA(hwnd, EM_POSFROMCHAR, SendMessageA(hwnd, EM_LINEINDEX, 1, 0), 0);
++    line_height = (short)HIWORD(res) - (short)HIWORD(SendMessageA(hwnd, EM_POSFROMCHAR, 0, 0));
++    SendMessageA(hwnd, EM_GETRECT, 0, (LPARAM)&format);
++    MapWindowPoints(hwnd, NULL, (POINT *)&format, 2);
++
++    /* dwCharPos is relative to the start of the composition string */
++    for (i = 0; i < 2; i++)
++    {
++        memset(&pos, 0xcc, sizeof(pos));
++        pos.dwSize = sizeof(pos);
++        pos.dwCharPos = i;
++        res = SendMessageA(hwnd, WM_IME_REQUEST, IMR_QUERYCHARPOSITION, (LPARAM)&pos);
++        ok(res, "%d: got %Id\n", i, res);
++
++        res = SendMessageA(hwnd, EM_POSFROMCHAR, 1 + i, 0);
++        pt.x = (short)LOWORD(res);
++        pt.y = (short)HIWORD(res);
++        ClientToScreen(hwnd, &pt);
++        ok(pos.pt.x == pt.x && pos.pt.y == pt.y, "%d: got pt %s, expected %s\n",
++           i, wine_dbgstr_point(&pos.pt), wine_dbgstr_point(&pt));
++        ok(pos.cLineHeight == line_height, "%d: got line height %u, expected %d\n", i, pos.cLineHeight, line_height);
++        ok(EqualRect(&pos.rcDocument, &format), "%d: got document rect %s, expected %s\n",
++           i, wine_dbgstr_rect(&pos.rcDocument), wine_dbgstr_rect(&format));
++    }
++
++    ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
++    ImmReleaseContext(hwnd, himc);
++    DestroyWindow(hwnd);
++}
++
+ START_TEST( editor )
+ {
+   BOOL ret;
+@@ -9246,6 +9304,7 @@
+   test_EM_FINDTEXT(TRUE);
+   test_EM_GETLINE();
+   test_EM_POSFROMCHAR();
++  test_ime_query_char_position();
+   test_EM_SCROLLCARET();
+   test_EM_SCROLL();
+   test_scrollbar_visibility();

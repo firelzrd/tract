@@ -1,0 +1,20 @@
+[Intent]
+Program=Keyboard
+Program[ja]=キーボード
+Title=Win with the arrows moves the window
+Title[ja]=Win キーと矢印でウィンドウを動かせる
+Antibodies=super-tap;xfwm4-all-shortcuts
+Restart=Log out and in again
+Restart[ja]=ログアウトしてログインし直す
+
+[super-tap]
+Description=The Super key opens the menu only when pressed and released by itself; while it is held, Super with the arrows reaches the window manager
+Description[ja]=Win キーは単独で押して離したときだけメニューを開く。押している間の Win + 矢印は、ウィンドウマネージャーに届く
+Kind=patch
+Fix=patches/libxfce4ui/antibody-super-tap.patch
+
+[xfwm4-all-shortcuts]
+Description=Every shortcut of a window manager action works; with Super+Right and Super+keypad 6 for the same action, only one of them did
+Description[ja]=ウィンドウマネージャーの 1 つの動作に割り当てたショートカットが全部効く。Win+→ とテンキーの 6 のように複数あると、片方しか効かなかった
+Kind=patch
+Fix=patches/xfwm4/xfwm4-all-shortcuts.patch

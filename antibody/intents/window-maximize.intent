@@ -1,0 +1,31 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Maximize and snap windows without an in-between picture
+Title[ja]=最大化とスナップで、途中の絵を見せない
+Antibodies=xfwm4-maximize-at-once;xfwm4-snap-from-maximized;xfwm4-drag-restore;xfwm4-snap-stays
+Restart=xfwm4 --replace
+
+[xfwm4-maximize-at-once]
+Description=Maximizing, restoring, tiling, full screen and dragging keep the old picture until the program has drawn the new size (at most 250 ms), instead of the window sticking to the top left for a moment
+Description[ja]=最大化、解除、左右上下へのスナップ、全画面表示、ドラッグで、プログラムが新しい大きさを描き終えるまで直前の絵を保つ(最長 250 ms)。ウィンドウが一瞬左上に張り付くのをなくす
+Kind=patch
+Fix=patches/xfwm4/xfwm4-maximize-at-once.patch;patches/xfwm4/xfwm4-snapped-drag-and-keys.patch;patches/xfwm4/xfwm4-snapped-one-geometry.patch
+
+[xfwm4-snap-from-maximized]
+Description=A maximized window that draws its own decorations fills the half of the screen it is tiled to, instead of staying narrower
+Description[ja]=自分で枠を描くウィンドウを最大化から左右へスナップしたとき、狭いままにならず画面の半分いっぱいになる
+Kind=patch
+Fix=patches/xfwm4/xfwm4-snap-from-maximized.patch
+
+[xfwm4-drag-restore]
+Description=A maximized window that draws its own decorations, dragged off, keeps its title bar under the pointer
+Description[ja]=自分で枠を描くウィンドウの最大化を、ドラッグで解除したとき、タイトルバーがポインターから離れない
+Kind=patch
+Fix=patches/xfwm4/xfwm4-snapped-drag-and-keys.patch
+
+[xfwm4-snap-stays]
+Description=Win with an arrow to the side a window is already snapped to leaves it there, instead of giving it its old size back; Win+Down does that
+Description[ja]=左右などにスナップしたウィンドウで同じ向きの Win + 矢印をもう一度押しても、元の大きさに戻らずそのままにする。戻すのは Win+↓
+Kind=patch
+Fix=patches/xfwm4/xfwm4-snapped-drag-and-keys.patch

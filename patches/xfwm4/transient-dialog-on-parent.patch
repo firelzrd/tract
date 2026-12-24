@@ -1,0 +1,86 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-dialog-on-parent: a transient dialog that gives no position is centered on its parent window,
+not moved to the middle of the screen by clientKeepVisible() (GTK 4 dialogs ask for 0,0).
+
+--- a/src/placement.c	2026-12-18 05:33:04.144207071 +0900
++++ b/src/placement.c	2026-12-18 05:33:17.611192727 +0900
+@@ -566,6 +566,44 @@
+     return ret;
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
+ /* clientKeepVisible is used at initial mapping, to make sure
+    the window is visible on screen. It also does coordonate
+    translation in Xinerama to center window on physical screen
+@@ -873,11 +911,17 @@
+ 
+     if (position || is_transient || (c->type & (WINDOW_TYPE_DONT_PLACE | WINDOW_TYPE_DIALOG)))
+     {
++        gboolean on_parent = FALSE;
++
+         if (!position && is_transient && (c2 = clientGetTransient (c)))
+         {
+             /* Center transient relative to their parent window */
+             c->x = c2->x + (c2->width - c->width) / 2;
+             c->y = c2->y + (c2->height - c->height) / 2;
++            /* Antibody xfwm4-dialog-on-parent: a dialog which gives no position (GTK 4 never does) asks
++             * for (0,0), and clientKeepVisible() took that for a dialog which wants the middle of the
++             * screen: it came up far from its window and from the pointer. It stays on its window. */
++            on_parent = !antibody_disabled ("xfwm4-dialog-on-parent");
+         }
+ 
+         if (position && n_monitors > 1)
+@@ -889,7 +933,14 @@
+ 
+         if (CONSTRAINED_WINDOW (c))
+         {
+-            clientKeepVisible (c, n_monitors, &rect);
++            if (on_parent)
++            {
++                clientConstrainPos (c, TRUE);
++            }
++            else
++            {
++                clientKeepVisible (c, n_monitors, &rect);
++            }
+         }
+         place = FALSE;
+     }

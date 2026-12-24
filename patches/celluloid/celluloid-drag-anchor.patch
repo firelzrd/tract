@@ -1,0 +1,155 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of Celluloid
+The window is moved by its video only once the pointer is dragged, and stays under the pointer.
+
+The move began as the button went down, at the place of the pointer in the video area instead of in the window: the
+window jumped, a double click was not seen, and every other drag was ignored (antibody celluloid-drag-anchor).
+
+--- a/src/celluloid-video-area.c
++++ b/src/celluloid-video-area.c
+@@ -361,6 +361,121 @@
+ 	g_object_unref(settings);
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* Antibody celluloid-drag-anchor: the window is moved once the pointer has been
++ * dragged, not as the button goes down, which took the release from the player
++ * and from the double click that toggles full screen */
++static void
++drag_update_handler(	GtkGestureDrag *self,
++			gdouble offset_x,
++			gdouble offset_y,
++			gpointer data )
++{
++	CelluloidVideoArea *area = CELLULOID_VIDEO_AREA(data);
++	GtkWidget *widget = GTK_WIDGET(data);
++	GtkNative *native = gtk_widget_get_native(widget);
++	GSettings *settings = g_settings_new(CONFIG_ROOT);
++	const gboolean draggable =
++		g_settings_get_boolean(settings, "draggable-video-area-enable");
++	gdouble x = 0, y = 0, dx = 0, dy = 0;
++	graphene_point_t in, out;
++
++	g_object_unref(settings);
++
++	if(	!draggable ||
++		area->fs_control_hover ||
++		antibody_disabled("celluloid-drag-anchor") ||
++		!gtk_drag_check_threshold
++			(widget, 0, 0, (int)offset_x, (int)offset_y) ||
++		!gtk_gesture_drag_get_start_point(self, &x, &y) )
++	{
++		return;
++	}
++
++	/* The move takes the place in the window that was grabbed, not the
++	 * place in the video area, which is off by the header bar and the
++	 * shadow */
++	in = GRAPHENE_POINT_INIT((float)x, (float)y);
++
++	if(gtk_widget_compute_point(widget, GTK_WIDGET(native), &in, &out))
++	{
++		gtk_native_get_surface_transform(native, &dx, &dy);
++		x = out.x + dx;
++		y = out.y + dy;
++	}
++
++	GdkDevice *device = gtk_gesture_get_device(GTK_GESTURE(self));
++	GdkToplevel *toplevel =
++		GDK_TOPLEVEL(gtk_native_get_surface(native));
++	const gint button = (gint)gtk_gesture_single_get_current_button
++		(GTK_GESTURE_SINGLE(self));
++
++	gdk_toplevel_begin_move
++		(toplevel, device, button, x, y, GDK_CURRENT_TIME);
++
++	/* The window manager has the pointer now and no release will come:
++	 * end the clicks here, so that the player is not left with the button
++	 * down and the next click is seen */
++	GListModel *controllers = gtk_widget_observe_controllers(widget);
++
++	for(guint i = 0; i < g_list_model_get_n_items(controllers); i++)
++	{
++		GtkEventController *c = g_list_model_get_item(controllers, i);
++
++		if(GTK_IS_GESTURE_CLICK(c))
++		{
++			if(gtk_gesture_is_active(GTK_GESTURE(c)))
++			{
++				g_signal_emit_by_name(c, "released", 1, x, y);
++			}
++
++			gtk_event_controller_reset(c);
++		}
++
++		g_object_unref(c);
++	}
++
++	g_object_unref(controllers);
++	gtk_event_controller_reset(GTK_EVENT_CONTROLLER(self));
++}
++
+ static void
+ pressed_handler(	GtkGestureClick *self,
+ 			gint n_press,
+@@ -378,7 +493,7 @@
+ 
+ 	reveal_controls(area);
+ 
+-	if(draggable && !hovering)
++	if(draggable && !hovering && antibody_disabled("celluloid-drag-anchor"))
+ 	{
+ 		GdkSurface *surface = gtk_widget_get_surface(GTK_WIDGET(data));
+ 		GdkToplevel *toplevel = GDK_TOPLEVEL(surface);
+@@ -558,6 +673,14 @@
+ 				G_CALLBACK(pressed_handler),
+ 				area );
+ 
++	GtkGesture *area_drag_gesture = gtk_gesture_drag_new();
++	gtk_widget_add_controller
++		(GTK_WIDGET(area), GTK_EVENT_CONTROLLER(area_drag_gesture));
++	g_signal_connect(	area_drag_gesture,
++				"drag-update",
++				G_CALLBACK(drag_update_handler),
++				area );
++
+ 	GtkEventController *control_box_motion_controller =
+ 		gtk_event_controller_motion_new();
+ 	gtk_widget_add_controller

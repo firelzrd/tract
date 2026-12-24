@@ -1,0 +1,612 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of nautilus
+diff -ru a/src/nautilus-dnd.c b/src/nautilus-dnd.c
+--- a/src/nautilus-dnd.c	2026-12-20 13:38:11.820327272 +0900
++++ b/src/nautilus-dnd.c	2026-12-20 14:23:04.396256794 +0900
+@@ -20,6 +20,10 @@
+ #include "nautilus-tag-manager.h"
+ #include "nautilus-ui-utilities.h"
+ 
++#ifdef GDK_WINDOWING_X11
++#include <gdk/x11/gdkx.h>
++#endif
++
+ static gboolean
+ check_same_fs (NautilusFile *file1,
+                NautilusFile *file2)
+@@ -231,6 +235,247 @@
+     return GDK_ACTION_COPY;
+ }
+ 
++/* Antibody: a fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++#ifdef GDK_WINDOWING_X11
++#define ON_X11() GDK_IS_X11_DISPLAY (gdk_display_get_default ())
++#else
++#define ON_X11() FALSE
++#endif
++
++/* A drag with the right button, as in Thunar */
++gboolean
++nautilus_dnd_right_button_enabled (void)
++{
++    return ON_X11 () && !antibody_disabled ("nautilus-right-button-drag");
++}
++
++/* GDK_ACTION_ASK when the user is to be asked at this drop, else @action */
++GdkDragAction
++nautilus_dnd_ask_if_wanted (const GValue  *value,
++                            GFile         *target_location,
++                            GdkDragAction  action)
++{
++    GSList *files;
++    g_autoptr (NautilusFile) target = NULL;
++
++    /* Our GTK notes on the display that the source suggests to ask */
++    if (!nautilus_dnd_right_button_enabled () ||
++        g_object_get_data (G_OBJECT (gdk_display_get_default ()), "antibody-drop-ask") == NULL ||
++        target_location == NULL ||
++        !G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST) ||
++        (files = g_value_get_boxed (value)) == NULL)
++    {
++        return action;
++    }
++
++    /* Nothing to choose: the trash only moves, and an archive only takes copies */
++    target = nautilus_file_get (target_location);
++    if (g_file_has_uri_scheme (target_location, SCHEME_TRASH) ||
++        g_file_has_uri_scheme (files->data, SCHEME_TRASH) ||
++        nautilus_file_is_in_trash (target) ||
++        nautilus_file_is_archive (target))
++    {
++        return action;
++    }
++
++    return GDK_ACTION_ASK;
++}
++
++typedef struct
++{
++    NautilusDndAskCallback callback;
++    gpointer user_data;
++    GDestroyNotify destroy;
++} AskData;
++
++static void
++ask_data_free (gpointer  data,
++               GClosure *closure)
++{
++    AskData *ask = data;
++
++    if (ask->destroy != NULL)
++    {
++        ask->destroy (ask->user_data);
++    }
++    g_free (ask);
++}
++
++static void
++on_ask_activate (GSimpleAction *action,
++                 GVariant      *parameter,
++                 gpointer       user_data)
++{
++    AskData *ask = user_data;
++    const char *name = g_action_get_name (G_ACTION (action));
++
++    ask->callback (g_str_equal (name, "copy") ? GDK_ACTION_COPY :
++                   g_str_equal (name, "move") ? GDK_ACTION_MOVE : GDK_ACTION_LINK,
++                   ask->user_data);
++}
++
++static gboolean
++remove_ask_menu (gpointer user_data)
++{
++    GtkWidget *popover = user_data;
++
++    if (gtk_widget_get_parent (popover) != NULL)
++    {
++        gtk_widget_unparent (popover);
++    }
++
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_ask_closed (GtkPopover *popover,
++               gpointer    user_data)
++{
++    /* Later, because the chosen item is activated after the menu was closed */
++    g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, remove_ask_menu, g_object_ref (popover), g_object_unref);
++}
++
++/* Opens a menu at the pointer, and calls @callback when the user chose an action. */
++void
++nautilus_dnd_ask (GtkWidget              *widget,
++                  GSList                 *files,
++                  GFile                  *target_location,
++                  NautilusDndAskCallback  callback,
++                  gpointer                user_data,
++                  GDestroyNotify          destroy)
++{
++    static const char *names[] = { "copy", "move", "link" };
++    GtkNative *native = gtk_widget_get_native (widget);
++    GdkSurface *surface = gtk_native_get_surface (native);
++    GdkDevice *pointer = gdk_seat_get_pointer (gdk_display_get_default_seat (gtk_widget_get_display (widget)));
++    g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++    g_autoptr (GMenu) menu = g_menu_new ();
++    g_autoptr (GMenu) actions = g_menu_new ();
++    g_autoptr (GMenu) cancel = g_menu_new ();
++    graphene_point_t point = GRAPHENE_POINT_INIT_ZERO;
++    double x = 0, y = 0, dx = 0, dy = 0;
++    gboolean can_move = TRUE;
++    GtkWidget *popover;
++    AskData *ask = g_new0 (AskData, 1);
++    GClosure *owner;
++
++    ask->callback = callback;
++    ask->user_data = user_data;
++    ask->destroy = destroy;
++
++    for (GSList *l = files; l != NULL && can_move; l = l->next)
++    {
++        g_autoptr (NautilusFile) file = nautilus_file_get (l->data);
++
++        can_move = nautilus_file_can_delete (file) && !g_file_has_parent (l->data, target_location);
++    }
++
++    /* The closure keeps the data as long as the actions live, which is as long as the menu */
++    owner = g_cclosure_new (G_CALLBACK (on_ask_activate), ask, ask_data_free);
++    for (guint i = 0; i < G_N_ELEMENTS (names); i++)
++    {
++        g_autoptr (GSimpleAction) action = g_simple_action_new (names[i], NULL);
++
++        g_simple_action_set_enabled (action, i != 1 || can_move);
++        g_signal_connect_closure (action, "activate", owner, FALSE);
++        g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (action));
++    }
++
++    g_menu_append (actions, _("_Copy Here"), "drop.copy");
++    g_menu_append (actions, _("_Move Here"), "drop.move");
++    g_menu_append (actions, _("_Link Here"), "drop.link");
++    g_menu_append_section (menu, NULL, G_MENU_MODEL (actions));
++    /* An action that does not exist would be grey, so it gets one that does nothing */
++    {
++        g_autoptr (GSimpleAction) action = g_simple_action_new ("cancel", NULL);
++
++        g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (action));
++    }
++    g_menu_append (cancel, _("_Cancel"), "drop.cancel");
++    g_menu_append_section (menu, NULL, G_MENU_MODEL (cancel));
++
++    popover = gtk_popover_menu_new_from_model (G_MENU_MODEL (menu));
++    gtk_widget_insert_action_group (popover, "drop", G_ACTION_GROUP (group));
++    gtk_widget_set_parent (popover, widget);
++    gtk_popover_set_has_arrow (GTK_POPOVER (popover), FALSE);
++    gtk_widget_set_halign (popover, GTK_ALIGN_START);
++
++    gdk_surface_get_device_position (surface, pointer, &x, &y, NULL);
++    gtk_native_get_surface_transform (native, &dx, &dy);
++    if (gtk_widget_compute_point (GTK_WIDGET (native), widget,
++                                  &GRAPHENE_POINT_INIT (x - dx, y - dy), &point))
++    {
++        /* The pointer is then just inside the menu, or the tooltip of what is below would cover it */
++        gtk_popover_set_pointing_to (GTK_POPOVER (popover), &(GdkRectangle){ point.x - 5, point.y - 5, 0, 0 });
++    }
++    g_signal_connect (popover, "closed", G_CALLBACK (on_ask_closed), NULL);
++    gtk_popover_popup (GTK_POPOVER (popover));
++}
++
++typedef struct
++{
++    NautilusFilesView *view;
++    GValue value;
++    GFile *target_location;
++} PendingDrop;
++
++static void
++pending_drop_free (gpointer data)
++{
++    PendingDrop *drop = data;
++
++    g_object_unref (drop->view);
++    g_value_unset (&drop->value);
++    g_object_unref (drop->target_location);
++    g_free (drop);
++}
++
++static void
++pending_drop_perform (GdkDragAction action,
++                      gpointer      user_data)
++{
++    PendingDrop *drop = user_data;
++
++    nautilus_dnd_perform_drop (drop->view, &drop->value, action, drop->target_location);
++}
++
+ gboolean
+ nautilus_dnd_perform_drop (NautilusFilesView *view,
+                            const GValue      *value,
+@@ -239,7 +484,19 @@
+ {
+     g_autofree gchar *target_uri = g_file_get_uri (target_location);
+ 
+-    if (!gdk_drag_action_is_unique (action))
++    if (action == GDK_ACTION_ASK && G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST))
++    {
++        PendingDrop *drop = g_new0 (PendingDrop, 1);
++
++        drop->view = g_object_ref (view);
++        g_value_init (&drop->value, G_VALUE_TYPE (value));
++        g_value_copy (value, &drop->value);
++        drop->target_location = g_object_ref (target_location);
++        nautilus_dnd_ask (GTK_WIDGET (view), g_value_get_boxed (value), target_location,
++                          pending_drop_perform, drop, pending_drop_free);
++        return TRUE;
++    }
++    else if (!gdk_drag_action_is_unique (action))
+     {
+         /* TODO: Implement */
+         return FALSE;
+diff -ru a/src/nautilus-dnd.h b/src/nautilus-dnd.h
+--- a/src/nautilus-dnd.h	2026-12-20 13:38:11.820363769 +0900
++++ b/src/nautilus-dnd.h	2026-12-20 14:23:04.396120934 +0900
+@@ -26,6 +26,21 @@
+ GdkPaintable *     get_paintable_for_drag_selection              (GList            *selection,
+                                                                   int               scale);
+ 
++/* The drag with the right button, which asks at the drop what to do */
++typedef void (*NautilusDndAskCallback) (GdkDragAction action,
++                                        gpointer      user_data);
++
++gboolean           nautilus_dnd_right_button_enabled             (void);
++GdkDragAction      nautilus_dnd_ask_if_wanted                    (const GValue     *value,
++                                                                  GFile            *target_location,
++                                                                  GdkDragAction     action);
++void               nautilus_dnd_ask                              (GtkWidget        *widget,
++                                                                  GSList           *files,
++                                                                  GFile            *target_location,
++                                                                  NautilusDndAskCallback callback,
++                                                                  gpointer          user_data,
++                                                                  GDestroyNotify    destroy);
++
+ gboolean           nautilus_dnd_perform_drop                     (NautilusFilesView *view,
+                                                                   const GValue      *value,
+                                                                   GdkDragAction      action,
+diff -ru a/src/nautilus-list-base.c b/src/nautilus-list-base.c
+--- a/src/nautilus-list-base.c	2026-12-20 13:38:11.887696751 +0900
++++ b/src/nautilus-list-base.c	2026-12-20 14:23:04.397612250 +0900
+@@ -61,6 +61,11 @@
+     guint hover_timer_id;
+     GtkDropTarget *view_drop_target;
+ 
++    /* A press of the right button on an item */
++    NautilusViewCell *right_cell;   /* NULL: the menu is open or the drag has begun */
++    graphene_point_t right_point;
++    guint right_timer_id;
++
+     gdouble amount_scrolled_for_zoom;
+     guint scroll_timeout_id;
+ };
+@@ -198,6 +203,119 @@
+     g_signal_emit (self, signals[POPUP_SELECTION_CONTEXT_MENU], 0, x, y, GTK_WIDGET (cell));
+ }
+ 
++/* The right button, as in Thunar: a drag when the pointer moves, and the menu when the button is
++ * released or held without that. */
++#define RIGHT_BUTTON_MENU_DELAY 225
++
++static void
++right_press_end (NautilusListBase *self)
++{
++    NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
++
++    g_clear_handle_id (&priv->right_timer_id, g_source_remove);
++    g_clear_weak_pointer (&priv->right_cell);
++}
++
++static void
++right_press_open_menu (NautilusListBase *self)
++{
++    NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
++    NautilusViewCell *cell = priv->right_cell;
++    graphene_point_t point = priv->right_point;
++
++    right_press_end (self);
++    /* The cell may show something else since the press, when the list was scrolled */
++    if (cell != NULL && nautilus_view_cell_get_view (cell) == self)
++    {
++        open_context_menu_on_press (self, cell, point.x, point.y);
++    }
++}
++
++static gboolean
++on_right_press_timeout (gpointer user_data)
++{
++    NautilusListBase *self = user_data;
++    NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
++
++    priv->right_timer_id = 0;
++    right_press_open_menu (self);
++
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_right_drag_gesture_begin (GtkGesture       *gesture,
++                             GdkEventSequence *sequence,
++                             gpointer          user_data)
++{
++    NautilusViewCell *cell = user_data;
++    NautilusListBase *self = nautilus_view_cell_get_view (cell);
++
++    g_return_if_fail (self != NULL);
++
++    NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
++    double x, y;
++
++    right_press_end (self);
++    gtk_gesture_get_point (gesture, sequence, &x, &y);
++    g_set_weak_pointer (&priv->right_cell, cell);
++    graphene_point_init (&priv->right_point, x, y);
++    priv->right_timer_id = g_timeout_add (RIGHT_BUTTON_MENU_DELAY, on_right_press_timeout, self);
++}
++
++static void
++on_right_drag_gesture_update (GtkGesture       *gesture,
++                              GdkEventSequence *sequence,
++                              gpointer          user_data)
++{
++    NautilusViewCell *cell = user_data;
++    NautilusListBase *self = nautilus_view_cell_get_view (cell);
++
++    if (self == NULL)
++    {
++        return;
++    }
++
++    NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
++    double x, y;
++
++    gtk_gesture_get_point (gesture, sequence, &x, &y);
++    if (priv->right_timer_id != 0 &&
++        gtk_drag_check_threshold (GTK_WIDGET (cell), priv->right_point.x, priv->right_point.y, x, y))
++    {
++        /* It will be a drag. The menu opens only if the button is released before that. */
++        g_clear_handle_id (&priv->right_timer_id, g_source_remove);
++    }
++}
++
++static void
++on_right_drag_gesture_end (GtkGesture       *gesture,
++                           GdkEventSequence *sequence,
++                           gpointer          user_data)
++{
++    NautilusViewCell *cell = user_data;
++    NautilusListBase *self = nautilus_view_cell_get_view (cell);
++
++    if (self != NULL)
++    {
++        right_press_open_menu (self);
++    }
++}
++
++static void
++on_right_drag_gesture_cancel (GtkGesture       *gesture,
++                              GdkEventSequence *sequence,
++                              gpointer          user_data)
++{
++    NautilusViewCell *cell = user_data;
++    NautilusListBase *self = nautilus_view_cell_get_view (cell);
++
++    if (self != NULL)
++    {
++        right_press_end (self);
++    }
++}
++
+ static void
+ rubberband_set_state (NautilusListBase *self,
+                       gboolean          enabled)
+@@ -289,6 +407,11 @@
+         nautilus_list_base_activate_selection (self, TRUE);
+         gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+     }
++    else if (button == GDK_BUTTON_SECONDARY && nautilus_dnd_right_button_enabled ())
++    {
++        /* The menu or the drag follows, see on_right_drag_gesture_begin() */
++        select_single_item_if_not_selected (self, cell);
++    }
+     else if (button == GDK_BUTTON_SECONDARY && n_press == 1)
+     {
+         open_context_menu_on_press (self, cell, x, y);
+@@ -427,6 +550,19 @@
+     GtkBitsetIter iter;
+     guint i;
+ 
++    if (gtk_gesture_single_get_button (GTK_GESTURE_SINGLE (source)) == GDK_BUTTON_SECONDARY)
++    {
++        if (priv->right_cell != cell)
++        {
++            /* The menu is open already */
++            return NULL;
++        }
++        if (!priv->dnd_disabled)
++        {
++            right_press_end (self);
++        }
++    }
++
+     if (priv->dnd_disabled)
+     {
+         return NULL;
+@@ -846,6 +982,8 @@
+     /* In x11 the leave signal isn't emitted on a drop so we need to clear the timeout */
+     g_clear_handle_id (&priv->hover_timer_id, g_source_remove);
+ 
++    actions = nautilus_dnd_ask_if_wanted (value, target_location, actions);
++
+     g_signal_emit (self, signals[PERFORM_DROP], 0,
+                    value, actions, target_location,
+                    &accepted);
+@@ -949,6 +1087,8 @@
+     }
+     #endif
+ 
++    actions = nautilus_dnd_ask_if_wanted (value, target_location, actions);
++
+     g_signal_emit (self, signals[PERFORM_DROP], 0,
+                    value, actions, target_location,
+                    &accepted);
+@@ -987,6 +1127,19 @@
+     gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+     g_signal_connect (controller, "prepare", G_CALLBACK (on_item_drag_prepare), cell);
+ 
++    if (nautilus_dnd_right_button_enabled ())
++    {
++        controller = GTK_EVENT_CONTROLLER (gtk_drag_source_new ());
++        gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (controller), GDK_BUTTON_SECONDARY);
++        gtk_widget_add_controller (GTK_WIDGET (cell), controller);
++        gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
++        g_signal_connect (controller, "begin", G_CALLBACK (on_right_drag_gesture_begin), cell);
++        g_signal_connect (controller, "update", G_CALLBACK (on_right_drag_gesture_update), cell);
++        g_signal_connect (controller, "end", G_CALLBACK (on_right_drag_gesture_end), cell);
++        g_signal_connect (controller, "cancel", G_CALLBACK (on_right_drag_gesture_cancel), cell);
++        g_signal_connect (controller, "prepare", G_CALLBACK (on_item_drag_prepare), cell);
++    }
++
+     /* TODO: Implement GDK_ACTION_ASK */
+     drop_target = gtk_drop_target_new (G_TYPE_INVALID, GDK_ACTION_ALL);
+     gtk_drop_target_set_preload (drop_target, TRUE);
+@@ -1175,6 +1328,7 @@
+     NautilusListBase *self = NAUTILUS_LIST_BASE (object);
+     NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
+ 
++    right_press_end (self);
+     g_clear_object (&priv->directory_as_file);
+     g_clear_object (&priv->model);
+     g_clear_handle_id (&priv->hover_timer_id, g_source_remove);
+diff -ru a/src/nautilus-pathbar.c b/src/nautilus-pathbar.c
+--- a/src/nautilus-pathbar.c	2026-12-20 13:38:11.840140672 +0900
++++ b/src/nautilus-pathbar.c	2026-12-20 14:23:04.396475928 +0900
+@@ -897,6 +897,8 @@
+     }
+     #endif
+ 
++    action = nautilus_dnd_ask_if_wanted (value, target_location, action);
++
+     return nautilus_dnd_perform_drop (target_view, value, action, target_location);
+ }
+ 
+diff -ru a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+--- a/src/nautilus-sidebar.c	2026-12-20 13:38:11.849462812 +0900
++++ b/src/nautilus-sidebar.c	2026-12-20 14:23:04.397243511 +0900
+@@ -1524,6 +1524,33 @@
+     }
+ }
+ 
++typedef struct
++{
++    NautilusSidebar *sidebar;
++    GFile *dest_file;
++    GSList *files;
++} SidebarDrop;
++
++static void
++sidebar_drop_free (gpointer data)
++{
++    SidebarDrop *drop = data;
++
++    g_object_unref (drop->sidebar);
++    g_object_unref (drop->dest_file);
++    g_slist_free_full (drop->files, g_object_unref);
++    g_free (drop);
++}
++
++static void
++sidebar_drop_perform (GdkDragAction action,
++                      gpointer      user_data)
++{
++    SidebarDrop *drop = user_data;
++
++    emit_drag_perform_drop (drop->sidebar, drop->dest_file, drop->files, action);
++}
++
+ static gboolean
+ drag_drop_callback (GtkDropTarget   *target,
+                     const GValue    *value,
+@@ -1610,10 +1637,23 @@
+             }
+           #endif
+ 
+-            emit_drag_perform_drop (sidebar,
+-                                    dest_file,
+-                                    file_list,
+-                                    actions);
++            if (nautilus_dnd_ask_if_wanted (value, dest_file, actions) == GDK_ACTION_ASK)
++            {
++                SidebarDrop *drop = g_new0 (SidebarDrop, 1);
++
++                drop->sidebar = g_object_ref (sidebar);
++                drop->dest_file = g_object_ref (dest_file);
++                drop->files = g_slist_copy_deep (file_list, (GCopyFunc) (void (*)(void)) g_object_ref, NULL);
++                nautilus_dnd_ask (GTK_WIDGET (sidebar), file_list, dest_file,
++                                  sidebar_drop_perform, drop, sidebar_drop_free);
++            }
++            else
++            {
++                emit_drag_perform_drop (sidebar,
++                                        dest_file,
++                                        file_list,
++                                        actions);
++            }
+ 
+             g_object_unref (dest_file);
+         }
+diff -ru a/src/nautilus-window.c b/src/nautilus-window.c
+--- a/src/nautilus-window.c	2026-12-20 13:38:11.856962952 +0900
++++ b/src/nautilus-window.c	2026-12-20 14:23:04.396664996 +0900
+@@ -1080,6 +1080,8 @@
+     GFile *target_location = nautilus_window_slot_get_location (slot);
+     GdkDragAction action = adw_tab_bar_get_extra_drag_preferred_action (self);
+ 
++    action = nautilus_dnd_ask_if_wanted (value, target_location, action);
++
+     return nautilus_dnd_perform_drop (view, value, action, target_location);
+ }
+ 

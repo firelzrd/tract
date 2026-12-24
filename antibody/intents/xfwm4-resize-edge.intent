@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Resize a window also at the edge of the screen or a panel
+Title[ja]=画面端やパネルに接したウィンドウも、その辺でリサイズできるように
+Antibodies=xfwm4-resize-inside
+Restart=xfwm4 --replace
+
+[xfwm4-resize-inside]
+Description=Where a side of a window touches the edge of the screen or a panel, its resize handle, which lies outside the window, reaches up to 6 px into the window, so that the resize cursor appears there even when the pointer does not stop on the last pixel; maximized windows still have no handles, so a click in the top right corner of the screen closes a maximized window
+Description[ja]=ウィンドウの辺が画面端やパネルに接しているところでは、ウィンドウの外側にあるリサイズ用のつかみを最大 6 px までウィンドウの内側に入れる。ポインターが最後の 1 px で止まらなくても、そこでリサイズのカーソルが出る。最大化したウィンドウにはこれまでどおりつかみが無いので、画面右上の角をクリックすれば最大化したウィンドウを閉じられる
+Kind=patch
+Fix=patches/xfwm4/window-resize-inside.patch

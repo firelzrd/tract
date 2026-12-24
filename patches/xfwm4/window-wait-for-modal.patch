@@ -1,0 +1,195 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-modal-flash: a press on a window which waits for its modal window shows that modal window.
+
+The press only gave the focus to the modal window, which mostly had it already, so nothing happened and the user
+was left to find out why the window did not answer. Now the modal window is raised and its title bar blinks three
+times between active and inactive, as on Windows: by its frame when xfwm4 draws it, by _NET_WM_STATE_FOCUSED when
+the application draws its own title bar.
+
+Can be turned off at run time (antibody xfwm4-modal-flash).
+
+diff -ru a/src/client.c b/src/client.c
+--- a/src/client.c	2026-12-19 15:04:30.305917585 +0900
++++ b/src/client.c	2026-12-19 15:46:16.410287128 +0900
+@@ -2509,6 +2509,9 @@
+ 
+ /* Antibody dock-peek-window, below */
+ static Client *peek_target;
++/* Antibody xfwm4-modal-flash, below */
++static Client *flash_client;
++static void clientModalFlashStop (void);
+ 
+ void
+ clientUnframe (Client *c, gboolean remap)
+@@ -2531,6 +2534,10 @@
+     {
+         clientPeek (screen_info, NULL, None);
+     }
++    if (c == flash_client)
++    {
++        clientModalFlashStop ();
++    }
+     clientRemoveFromList (c);
+     compositorSetClient (display_info, c->frame, NULL);
+ 
+@@ -5083,3 +5090,102 @@
+     return (c->startup_id);
+ }
+ #endif /* HAVE_LIBSTARTUP_NOTIFICATION */
++
++/* Antibody xfwm4-modal-flash: a press on a window that waits for a modal window of its own
++ * brings that modal window up and makes its title bar blink a few times, active and inactive,
++ * as on Windows, so that the user sees what has to be closed first. Before, the press only gave
++ * the focus to the modal window, which mostly had it already: nothing happened. The title bar
++ * drawn by xfwm4 blinks by its frame, the one drawn by the application by _NET_WM_STATE_FOCUSED. */
++
++#define MODAL_FLASH_STEPS     6    /* 3 blinks */
++#define MODAL_FLASH_INTERVAL  70   /* ms */
++
++static guint flash_timeout_id = 0;
++static gint flash_steps = 0;
++static gboolean flash_dimmed = FALSE;
++
++static void
++clientModalFlashDraw (Client *c)
++{
++    frameQueueDraw (c, FALSE);
++    clientSetNetState (c);
++}
++
++static void
++clientModalFlashStop (void)
++{
++    Client *c = flash_client;
++
++    if (flash_timeout_id)
++    {
++        g_source_remove (flash_timeout_id);
++        flash_timeout_id = 0;
++    }
++    flash_client = NULL;
++    flash_steps = 0;
++    if (c && flash_dimmed)
++    {
++        flash_dimmed = FALSE;
++        clientModalFlashDraw (c);
++    }
++    flash_dimmed = FALSE;
++}
++
++static gboolean
++clientModalFlashStep (gpointer data)
++{
++    Client *c = flash_client;
++
++    if (!c || flash_steps <= 0)
++    {
++        flash_timeout_id = 0;
++        clientModalFlashStop ();
++        return FALSE;
++    }
++    flash_steps--;
++    flash_dimmed = !flash_dimmed;
++    clientModalFlashDraw (c);
++    if (flash_steps == 0)
++    {
++        flash_timeout_id = 0;
++        clientModalFlashStop ();
++        return FALSE;
++    }
++    return TRUE;
++}
++
++gboolean
++clientModalFlashDimmed (Client *c)
++{
++    return c && c == flash_client && flash_dimmed;
++}
++
++gboolean
++clientModalFlash (Client *c, guint32 timestamp)
++{
++    ScreenInfo *screen_info;
++    Client *modal;
++
++    g_return_val_if_fail (c != NULL, FALSE);
++
++    if (antibody_disabled ("xfwm4-modal-flash"))
++    {
++        return FALSE;
++    }
++    modal = clientGetModalFor (c);
++    if (!modal || !FLAG_TEST (modal->xfwm_flags, XFWM_FLAG_VISIBLE))
++    {
++        return FALSE;
++    }
++    screen_info = modal->screen_info;
++
++    clientModalFlashStop ();
++    clientRaise (modal, None);
++    clientSetFocus (screen_info, modal, timestamp, NO_FOCUS_FLAG);
++    flash_client = modal;
++    flash_steps = MODAL_FLASH_STEPS;
++    flash_dimmed = FALSE;
++    clientModalFlashStep (NULL);
++    flash_timeout_id = g_timeout_add (MODAL_FLASH_INTERVAL, clientModalFlashStep, NULL);
++    return TRUE;
++}
+diff -ru a/src/client.h b/src/client.h
+--- a/src/client.h	2026-12-19 15:00:47.438508632 +0900
++++ b/src/client.h	2026-12-19 15:46:16.597693228 +0900
+@@ -507,6 +507,9 @@
+ void                     clientPeek                             (ScreenInfo *,
+                                                                  Client *,
+                                                                  Window);
++gboolean                 clientModalFlash                       (Client *,
++                                                                 guint32);
++gboolean                 clientModalFlashDimmed                 (Client *);
+ void                     clientPeekWindowGone                   (DisplayInfo *,
+                                                                  Window);
+ void                     clientSetOpacity                       (Client *,
+diff -ru a/src/events.c b/src/events.c
+--- a/src/events.c	2026-12-19 15:00:47.439750805 +0900
++++ b/src/events.c	2026-12-19 15:46:16.830925228 +0900
+@@ -942,6 +942,12 @@
+         win = event->subwindow;
+         screen_info = c->screen_info;
+ 
++        /* Antibody xfwm4-modal-flash: show the modal window that this one waits for */
++        if (event->button <= Button3 && !(state && state == screen_info->params->easy_click))
++        {
++            clientModalFlash (c, event->time);
++        }
++
+         if ((event->button == Button1) && (state) && (state == screen_info->params->easy_click))
+         {
+             button1Action (c, event);
+diff -ru a/src/frame.c b/src/frame.c
+--- a/src/frame.c	2026-12-19 05:52:51.602659300 +0900
++++ b/src/frame.c	2026-12-19 15:46:16.728397622 +0900
+@@ -840,6 +840,11 @@
+             state = INACTIVE;
+         }
+     }
++    else if (clientModalFlashDimmed (c))
++    {
++        /* Antibody xfwm4-modal-flash */
++        state = INACTIVE;
++    }
+ 
+     if ((state == INACTIVE)
+         && FLAG_TEST(c->xfwm_flags, XFWM_FLAG_DRAW_ACTIVE | XFWM_FLAG_FIRST_MAP))
+diff -ru a/src/netwm.c b/src/netwm.c
+--- a/src/netwm.c	2026-12-19 05:52:51.602897490 +0900
++++ b/src/netwm.c	2026-12-19 15:46:16.653562264 +0900
+@@ -131,7 +131,8 @@
+         TRACE ("demands_attention");
+         data[i++] = display_info->atoms[NET_WM_STATE_DEMANDS_ATTENTION];
+     }
+-    if (c == clientGetFocus () || c->type & WINDOW_TYPE_STATE_FOCUSED)
++    if ((c == clientGetFocus () || c->type & WINDOW_TYPE_STATE_FOCUSED) &&
++        !clientModalFlashDimmed (c))
+     {
+         TRACE ("focused");
+         data[i++] = display_info->atoms[NET_WM_STATE_FOCUSED];

@@ -1,0 +1,11 @@
+fonts-ud-gothic-tight (2.2.0+1) resolute; urgency=medium
+
+  * BIZ UDGothic is the monospace font for Japanese; this font is for the terminal.
+
+ -- local <local@localhost>  Sun, 20 Dec 2026 17:00:00 +0900
+
+fonts-ud-gothic-tight (2.2.0) resolute; urgency=medium
+
+  * UDEV Gothic JPDOC 2.2.0 with tight lines.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 12:30:00 +0900

@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+override_dh_auto_install:
+	install -D -m644 menuclick.so debian/xserver-xorg-menuclick/usr/lib/xorg/modules/extensions/menuclick.so
+	install -D -m644 60-menuclick.conf debian/xserver-xorg-menuclick/usr/share/X11/xorg.conf.d/60-menuclick.conf
+	install -D -m644 56antibody-disable debian/xserver-xorg-menuclick/etc/X11/Xsession.d/56antibody-disable

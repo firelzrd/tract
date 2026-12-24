@@ -1,0 +1,19 @@
+[Intent]
+Program=GTK 4
+Title=GTK 4 windows keep their size, shadow and resize borders
+Title[ja]=GTK 4 のウィンドウの大きさ・影・リサイズ用の縁を保つ
+Antibodies=gtk-unmaximize-size;gtk-shadow-after-wm-restart
+Restart=Restart the application
+Restart[ja]=アプリを起動し直す
+
+[gtk-unmaximize-size]
+Description=A window which was maximized when it was last closed (Files, Text Editor) gets the size it had back when it is unmaximized; it lost the width of its shadow at each round of maximize, close, open and unmaximize
+Description[ja]=前回最大化したまま閉じたウィンドウ (ファイル、テキストエディターなど) の最大化を解くと、元の大きさに戻る。これまでは最大化・終了・起動・最大化解除のたびに影の幅の分だけ縮んでいった
+Kind=patch
+Fix=patches/gtk4/unmaximize-size.patch
+
+[gtk-shadow-after-wm-restart]
+Description=After the window manager was restarted (as after an update), windows opened later keep their shadow and the invisible borders to resize them; before, they had neither until the application was restarted
+Description[ja]=ウィンドウマネージャーを起動し直したあと (更新したときなど) に開いたウィンドウにも、影とリサイズ用の見えない縁が付く。これまではアプリを起動し直すまで、どちらも付かなかった
+Kind=patch
+Fix=patches/gtk4/shadow-after-wm-restart.patch

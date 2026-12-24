@@ -1,0 +1,175 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-zorinmenulite-plugin
+diff -ru a/panel-plugin/page.cpp b/panel-plugin/page.cpp
+--- a/panel-plugin/page.cpp	2026-12-19 05:36:18.490108686 +0900
++++ b/panel-plugin/page.cpp	2026-12-19 05:36:18.548495063 +0900
+@@ -18,6 +18,8 @@
+ 
+ #include "page.h"
+ 
++#include "Antibody.hpp"
++
+ #include "launcher.h"
+ #include "launcher-view.h"
+ #include "slot.h"
+@@ -207,6 +209,73 @@
+ 
+ //-----------------------------------------------------------------------------
+ 
++// Antibody menu-pin-to-dock: the id that the dock (docklike) gives the application of a launcher,
++// the name of its desktop file without .desktop
++static gchar* dock_id(Launcher* launcher)
++{
++	GFile* file = launcher->get_file();
++	if (!file)
++	{
++		return NULL;
++	}
++	gchar* basename = g_file_get_basename(file);
++	g_object_unref(file);
++	if (basename && g_str_has_suffix(basename, ".desktop"))
++	{
++		basename[strlen(basename) - strlen(".desktop")] = '\0';
++	}
++	return basename;
++}
++
++// Whether the panel has a dock, and whether the application is pinned there; the pins of each
++// dock are in its file in the configuration of the panel, saved at once when they change
++static bool dock_state(Launcher* launcher, bool* pinned)
++{
++	gchar* id = dock_id(launcher);
++	if (!id)
++	{
++		return false;
++	}
++	gchar* dir = g_build_filename(g_get_user_config_dir(), "xfce4", "panel", NULL);
++	GDir* gdir = g_dir_open(dir, 0, NULL);
++	bool found = false;
++	*pinned = false;
++	const gchar* name;
++	while (gdir && (name = g_dir_read_name(gdir)))
++	{
++		if (!g_str_has_prefix(name, "docklike-") || !g_str_has_suffix(name, ".rc"))
++		{
++			continue;
++		}
++		found = true;
++		gchar* path = g_build_filename(dir, name, NULL);
++		GKeyFile* file = g_key_file_new();
++		if (g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL))
++		{
++			gchar** list = g_key_file_get_string_list(file, "user", "pinned", NULL, NULL);
++			for (gchar** p = list; p && *p; p++)
++			{
++				if (g_ascii_strcasecmp(*p, id) == 0)
++				{
++					*pinned = true;
++				}
++			}
++			g_strfreev(list);
++		}
++		g_key_file_free(file);
++		g_free(path);
++	}
++	if (gdir)
++	{
++		g_dir_close(gdir);
++	}
++	g_free(dir);
++	g_free(id);
++	return found;
++}
++
++//-----------------------------------------------------------------------------
++
+ void Page::create_context_menu(GtkTreeIter* iter, GdkEvent* event)
+ {
+ 	m_selected_path = gtk_tree_model_get_path(m_view->get_model(), iter);
+@@ -255,6 +324,16 @@
+ 	g_signal_connect_slot<GtkMenuItem*>(menuitem, "activate", &Page::add_selected_to_panel, this);
+ 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), menuitem);
+ 
++	// the same item as in the menu of a dock button, when the panel has a dock
++	bool pinned = false;
++	if (!antibody_disabled("menu-pin-to-dock") && dock_state(launcher, &pinned))
++	{
++		menuitem = gtk_check_menu_item_new_with_label(pinned ? _("Pinned to Dock") : _("Pin to Dock"));
++		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(menuitem), pinned);
++		g_signal_connect_slot<GtkMenuItem*>(menuitem, "activate", &Page::toggle_selected_in_dock, this);
++		gtk_menu_shell_append(GTK_MENU_SHELL(menu), menuitem);
++	}
++
+ 	menuitem = gtk_separator_menu_item_new();
+ 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), menuitem);
+ 
+@@ -377,6 +456,32 @@
+ }
+ 
+ //-----------------------------------------------------------------------------
++
++void Page::toggle_selected_in_dock()
++{
++	Launcher* launcher = get_selected_launcher();
++	g_assert(launcher != NULL);
++	bool pinned = false;
++	gchar* id = dock_id(launcher);
++	if (!id || !dock_state(launcher, &pinned))
++	{
++		g_free(id);
++		return;
++	}
++
++	// every dock of the panel gets the remote event; the panel answers at once
++	GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
++	if (bus)
++	{
++		g_dbus_connection_call(bus, "org.xfce.Panel", "/org/xfce/Panel", "org.xfce.Panel", "PluginEvent",
++				g_variant_new("(ssv)", "docklike", pinned ? "unpin" : "pin", g_variant_new_string(id)),
++				NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++		g_object_unref(bus);
++	}
++	g_free(id);
++}
++
++//-----------------------------------------------------------------------------
+ 
+ void Page::edit_selected()
+ {
+diff -ru a/panel-plugin/page.h b/panel-plugin/page.h
+--- a/panel-plugin/page.h	2026-12-19 05:36:18.490120908 +0900
++++ b/panel-plugin/page.h	2026-12-19 05:36:18.548184722 +0900
+@@ -63,6 +63,7 @@
+ 	void destroy_context_menu(GtkMenuShell* menu);
+ 	void add_selected_to_desktop();
+ 	void add_selected_to_panel();
++	void toggle_selected_in_dock();
+ 	void edit_selected();
+ 	Launcher* get_selected_launcher() const;
+ 	void create_context_menu(GtkTreeIter* iter, GdkEvent* event);
+diff -ru a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-19 05:36:18.493619178 +0900
++++ b/po/ja.po	2026-12-19 05:36:18.548495063 +0900
+@@ -90,3 +90,9 @@
+ 
+ msgid "translator-credits"
+ msgstr "Masato HASHIMOTO <cabezon.hashimoto@gmail.com>, 2013-2017."
++
++msgid "Pin to Dock"
++msgstr "ドックにピン留め"
++
++msgid "Pinned to Dock"
++msgstr "ピン留め済み"
+diff -ru a/po/xfce4-zorinmenulite-plugin.pot b/po/xfce4-zorinmenulite-plugin.pot
+--- a/po/xfce4-zorinmenulite-plugin.pot	2026-12-19 05:36:18.496174902 +0900
++++ b/po/xfce4-zorinmenulite-plugin.pot	2026-12-19 05:38:53.624411274 +0900
+@@ -88,3 +88,9 @@
+ 
+ msgid "Shut _Down"
+ msgstr ""
++
++msgid "Pin to Dock"
++msgstr ""
++
++msgid "Pinned to Dock"
++msgstr ""

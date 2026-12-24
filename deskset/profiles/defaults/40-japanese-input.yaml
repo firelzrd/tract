@@ -1,0 +1,29 @@
+name: 日本語入力 (fcitx5 + Mozc Zen)
+when: {lang: ja, command: fcitx5}
+settings:
+  ime.on: [Henkan, Hangul]
+  ime.off: [Muhenkan, Hangul_Hanja]
+  ime.toggle: [Zenkaku_Hankaku]
+  ime.share: All
+raw:
+  - file: {file: ~/.config/fcitx5/profile, restart: fcitx5}
+    value: |
+      [Groups/0]
+      Name=Default
+      Default Layout=jp
+      DefaultIM=mozczen
+
+      [Groups/0/Items/0]
+      Name=keyboard-jp
+      Layout=
+
+      [Groups/0/Items/1]
+      Name=mozczen
+      Layout=
+
+      [GroupOrder]
+      0=Default
+  - file: {file: ~/.xinputrc}
+    value: |
+      # Made by deskset: use fcitx5 in X sessions
+      run_im fcitx5

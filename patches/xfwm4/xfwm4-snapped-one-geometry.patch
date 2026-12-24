@@ -1,0 +1,253 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+A fix of xfwm4-maximize-at-once: one way for every new size and state of a window.
+
+Maximizing, restoring, snapping, full screen and dragging each sent the state and the size on their own, in their own
+order, and some did not wait for the program to draw: leaving a snap or full screen showed the old picture in the new
+window, a window dragged to the top jumped to the top left first, and one dragged off showed its maximized contents.
+Now they all go through clientApplyGeometry: the screen is held, the program is told its state, then given its size.
+
+--- a/src/client.c
++++ b/src/client.c
+@@ -3570,7 +3570,7 @@
+ 
+     if (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MANAGED))
+     {
+-        clientReconfigure (c, CFG_FORCE_REDRAW);
++        clientApplyGeometry (c, CFG_FORCE_REDRAW);
+     }
+ }
+ 
+@@ -3697,7 +3697,7 @@
+     if (FLAG_TEST (c->flags, CLIENT_FLAG_MAXIMIZED))
+     {
+         clientRecomputeMaximizeSize (c);
+-        clientReconfigure (c, CFG_NOTIFY);
++        clientApplyGeometry (c, CFG_NOTIFY);
+     }
+ }
+ 
+@@ -3881,6 +3881,34 @@
+ #endif /* HAVE_XSYNC */
+ }
+ 
++/* Antibody xfwm4-maximize-at-once: the one way a window gets a new size or state from the window manager (maximized,
++ * snapped, full screen, or back; by a key, a button, a drag or a request of the application), after c has been given
++ * them. In this order: the screen is held and the application asked to say when it has drawn, then it is told its new
++ * state (it may draw no shadows, or some), then its window gets the new size */
++void
++clientApplyGeometry (Client *c, unsigned short flags)
++{
++    setNetFrameExtents (c->screen_info->display_info, c->window,
++                        frameTop (c), frameLeft (c), frameRight (c), frameBottom (c));
++    clientSetNetActions (c);
++
++    if (!antibody_disabled ("xfwm4-maximize-at-once"))
++    {
++        clientHoldUntilDrawn (c);
++        clientSetNetState (c);
++        clientReconfigure (c, flags);
++    }
++    else
++    {
++        clientReconfigure (c, flags);
++        /* (not told while it is being maximized by a drag: it may draw no shadows, and resize) */
++        if (!FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MOVING_RESIZING) || !FLAG_TEST_ALL (c->flags, CLIENT_FLAG_MAXIMIZED))
++        {
++            clientSetNetState (c);
++        }
++    }
++}
++
+ gboolean
+ clientToggleMaximized (Client *c, int mode, gboolean restore_position)
+ {
+@@ -3982,15 +4010,9 @@
+             /* It's a shame, we are configuring the same client twice in a row */
+             clientUnshade (c);
+         }
+-        clientHoldUntilDrawn (c);
+-        clientReconfigure (c, CFG_FORCE_REDRAW);
++        clientApplyGeometry (c, CFG_FORCE_REDRAW);
+     }
+-    /* Do not update the state while moving/resizing, CSD windows may resize */
+-    if (!FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MOVING_RESIZING)
+-        /* Antibody xfwm4-maximize-at-once: a window maximized by a drag to the top is sized with no margins for its
+-         * shadows, so it is told at once, to drop them; told only on the release, it was shown smaller than the screen */
+-        || (FLAG_TEST_ALL (c->flags, CLIENT_FLAG_MAXIMIZED) && !screen_info->params->box_move
+-            && !antibody_disabled ("xfwm4-maximize-at-once")))
++    else if (restore_position)
+     {
+         clientSetNetState (c);
+     }
+@@ -4290,21 +4312,7 @@
+ 
+     if (send_configure)
+     {
+-        setNetFrameExtents (display_info,
+-                            c->window,
+-                            frameTop (c),
+-                            frameLeft (c),
+-                            frameRight (c),
+-                            frameBottom (c));
+-
+-        clientSetNetActions (c);
+-        clientHoldUntilDrawn (c);
+-        clientReconfigure (c, CFG_FORCE_REDRAW);
+-    }
+-    /* Do not update the state while moving/resizing, CSD windows may resize */
+-    if (!FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MOVING_RESIZING))
+-    {
+-        clientSetNetState (c);
++        clientApplyGeometry (c, CFG_FORCE_REDRAW);
+     }
+ 
+     return TRUE;
+@@ -4335,15 +4343,7 @@
+     {
+         clientUntile (c);
+         clientRestoreSizePos (c);
+-        setNetFrameExtents (display_info,
+-                            c->window,
+-                            frameTop (c),
+-                            frameLeft (c),
+-                            frameRight (c),
+-                            frameBottom (c));
+-
+-        clientSetNetActions (c);
+-        clientReconfigure (c, CFG_FORCE_REDRAW);
++        clientApplyGeometry (c, CFG_FORCE_REDRAW);
+ 
+         return TRUE;
+     }
+@@ -4397,7 +4397,7 @@
+     if (c->tile_mode != TILE_NONE)
+     {
+         clientRecomputeTileSize (c);
+-        clientReconfigure (c, CFG_NOTIFY);
++        clientApplyGeometry (c, CFG_NOTIFY);
+     }
+ }
+ 
+--- a/src/client.h
++++ b/src/client.h
+@@ -484,6 +484,8 @@
+ void                     clientSetLayerNormal                   (Client *);
+ void                     clientRemoveMaximizeFlag               (Client *);
+ void                     clientUpdateMaximizeSize               (Client *);
++void                     clientApplyGeometry                     (Client *,
++                                                                  unsigned short);
+ gboolean                 clientToggleMaximized                  (Client *,
+                                                                  int,
+                                                                  gboolean);
+--- a/src/moveresize.c
++++ b/src/moveresize.c
+@@ -1102,12 +1102,12 @@
+             /* mouse pointer on left edge excluding corners */
+             if (x < disp_x + dist)
+             {
+-                return clientTile (c, x, y, TILE_LEFT, !screen_info->params->box_move, FALSE);
++                return clientTile (c, x, y, TILE_LEFT, FALSE, FALSE);
+             }
+             /* mouse pointer on right edge excluding corners */
+             if (x >= disp_max_x - dist)
+             {
+-                return clientTile (c, x, y, TILE_RIGHT, !screen_info->params->box_move, FALSE);
++                return clientTile (c, x, y, TILE_RIGHT, FALSE, FALSE);
+             }
+         }
+ 
+@@ -1124,25 +1124,25 @@
+         if (((x < disp_x + dist_corner) && (y < disp_y + dist))
+             || ((x < disp_x + dist) && (y < disp_y + dist_corner)))
+         {
+-            return clientTile (c, x, y, TILE_UP_LEFT, !screen_info->params->box_move, FALSE);
++            return clientTile (c, x, y, TILE_UP_LEFT, FALSE, FALSE);
+         }
+         /* mouse pointer on top right corner */
+         if (((x >= disp_max_x - dist_corner) && (y < disp_y + dist))
+             || ((x >= disp_max_x - dist) && (y < disp_y + dist_corner)))
+         {
+-            return clientTile (c, x, y, TILE_UP_RIGHT, !screen_info->params->box_move, FALSE);
++            return clientTile (c, x, y, TILE_UP_RIGHT, FALSE, FALSE);
+         }
+         /* mouse pointer on bottom left corner */
+         if (((x < disp_x + dist_corner) && (y >= disp_max_y - dist))
+             || ((x < disp_x + dist) && (y >= disp_max_y - dist_corner)))
+         {
+-            return clientTile (c, x, y, TILE_DOWN_LEFT, !screen_info->params->box_move, FALSE);
++            return clientTile (c, x, y, TILE_DOWN_LEFT, FALSE, FALSE);
+         }
+         /* mouse pointer on bottom right corner */
+         if (((x >= disp_max_x - dist_corner) && (y >= disp_max_y - dist))
+             || ((x >= disp_max_x - dist) && (y >= disp_max_y - dist_corner)))
+         {
+-            return clientTile (c, x, y, TILE_DOWN_RIGHT, !screen_info->params->box_move, FALSE);
++            return clientTile (c, x, y, TILE_DOWN_RIGHT, FALSE, FALSE);
+         }
+     }
+ 
+@@ -1152,6 +1152,9 @@
+ static eventFilterStatus
+ clientMoveEventFilter (XfwmEvent *event, gpointer data)
+ {
++    int width0, height0;
++    unsigned long state0;
++    tilePositionType tile0;
+     ScreenInfo *screen_info;
+     DisplayInfo *display_info;
+     eventFilterStatus status = EVENT_FILTER_STOP;
+@@ -1167,6 +1170,12 @@
+     TRACE ("entering");
+ 
+     c = passdata->c;
++    /* Antibody xfwm4-maximize-at-once: what the window is before this event; it may be restored and snapped again
++     * within one, and the application is told only of what it is in the end */
++    width0 = c->width;
++    height0 = c->height;
++    state0 = c->flags & CLIENT_FLAG_MAXIMIZED;
++    tile0 = c->tile_mode;
+     prev_x=c->x;
+     prev_y=c->y;
+     screen_info = c->screen_info;
+@@ -1334,11 +1343,6 @@
+                     memcpy (c->frame_extents, c->shadow_extents, sizeof (c->frame_extents));
+                     FLAG_SET (c->flags, CLIENT_FLAG_HAS_FRAME_EXTENTS);
+                 }
+-                if (!screen_info->params->box_move)
+-                {
+-                    clientSetNetState (c);
+-                }
+-
+                 /* to keep the distance from the edges of the window proportional. */
+                 passdata->ox = c->x;
+                 passdata->mx = frameExtentX (c) + passdata->pxratio * frameExtentWidth (c);
+@@ -1381,6 +1385,12 @@
+                 clientDrawOutline (c);
+             }
+         }
++        else if (width0 != c->width || height0 != c->height || tile0 != c->tile_mode
++                 || state0 != (c->flags & CLIENT_FLAG_MAXIMIZED))
++        {
++            passdata->move_resized = FALSE;
++            clientApplyGeometry (c, passdata->configure_flags);
++        }
+         else
+         {
+             int changes = CWX | CWY;
+@@ -1560,7 +1570,14 @@
+     /* Set window opacity to its original value */
+     clientSetOpacity (c, c->opacity, OPACITY_MOVE, 0);
+ 
+-    clientSetNetState (c);
++    if (passdata.move_resized)
++    {
++        clientApplyGeometry (c, passdata.configure_flags);
++    }
++    else
++    {
++        clientSetNetState (c);
++    }
+ 
+     wc.x = c->x;
+     wc.y = c->y;

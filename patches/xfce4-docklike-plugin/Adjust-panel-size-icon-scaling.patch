@@ -1,0 +1,19 @@
+Author: Zorin Group (taken unchanged from Zorin OS)
+License: GPL-3+, that of xfce4-docklike-plugin
+--- a/src/Dock.cpp
++++ b/src/Dock.cpp
+@@ -194,11 +194,11 @@
+ 		{
+ 			if (mPanelSize <= 20)
+ 				mIconSize = mPanelSize - 6;
+-			else if (mPanelSize <= 28)
++			else if (mPanelSize <= 30)
+ 				mIconSize = 16;
+-			else if (mPanelSize <= 38)
++			else if (mPanelSize <= 43)
+ 				mIconSize = 24;
+-			else if (mPanelSize <= 41)
++			else if (mPanelSize <= 59)
+ 				mIconSize = 32;
+ 			else
+ 				mIconSize = mPanelSize * 0.8;

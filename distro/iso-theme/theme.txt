@@ -1,0 +1,17 @@
+# the boot menu of the USB stick: it is all TRACT, so with the name and Tux
+title-text: ""
+desktop-image: "background.jpg"
++ boot_menu {
+  left = 8%  width = 56%  top = 39%  height = 45%
+  item_font = "TractUsb Regular 32"
+  selected_item_font = "TractUsb Regular 32"
+  item_color = "#d8ccc2"
+  selected_item_color = "#150e0a"
+  item_height = 42
+  item_spacing = 12
+  item_padding = 0
+  selected_item_pixmap_style = "sel_*.png"
+  scrollbar = false
+}
++ image { left = 96%-398  top = 94%-300  width = 398  height = 300  file = "tux.png" }
++ label { left = 9%  top = 88%  width = 40%  height = 30  id = "__timeout__"  text = "Starting in %d seconds"  font = "Inter Regular 20"  color = "#8a7c72" }

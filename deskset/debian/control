@@ -1,0 +1,13 @@
+Source: deskset
+Section: utils
+Priority: optional
+Maintainer: local <local@localhost>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+
+Package: deskset
+Architecture: all
+Depends: ${misc:Depends}, python3, python3-yaml, python3-gi, procps
+Description: settings of desktops and applications, described once in YAML
+ Applies one description to Xfce, GSettings desktops and configuration files,
+ and brings the default settings of this desktop.

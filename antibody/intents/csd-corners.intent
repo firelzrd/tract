@@ -1,0 +1,14 @@
+[Intent]
+Program=Windows
+Program[ja]=ウィンドウ
+Title=Window corners with no light fringe
+Title[ja]=ウィンドウの角に白い縁を出さない
+Antibodies=csd-corners
+Restart=Log out and in
+Restart[ja]=ログインし直す
+
+[csd-corners]
+Description=The content of windows that draw their own title bar is clipped to the round bottom corners, with no light arc in the corners of dark content such as a terminal
+Description[ja]=自前のタイトルバーを持つウィンドウの中身を下の角丸に合わせて切り抜き、端末など暗い内容でも角に白っぽい弧が出ないようにする
+Kind=module
+Fix=gtk3-module/corners.c

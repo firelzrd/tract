@@ -1,0 +1,317 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody dock-peek-window: show one window in front, and the others almost transparent, while the dock asks.
+
+A client message _ANTIBODY_PEEK to the root window, data.l[0] a window (client or frame) and data.l[1] the window
+of the dock's window list: every other window (normal, dialog, utility, toolbar, splash, menu; not its transients,
+not the desktop and the panels) is drawn at 15 % of its opacity, through the opacity flags as for moving and
+resizing, and the window is drawn in front of the windows of its layer. Only the drawing changes: the stacking
+order and the focus stay as they are. data.l[0] None ends it, and so does the window of the list or the shown
+window going away, so that nothing stays transparent if the dock does. Needs the compositor.
+
+Can be turned off at run time (antibody dock-peek-window).
+
+diff -ruN a/src/client.c b/src/client.c
+--- a/src/client.c	2026-12-19 11:35:24.044905179 +0900
++++ b/src/client.c	2026-12-19 15:04:30.305917585 +0900
+@@ -2507,6 +2507,9 @@
+     return c;
+ }
+ 
++/* Antibody dock-peek-window, below */
++static Client *peek_target;
++
+ void
+ clientUnframe (Client *c, gboolean remap)
+ {
+@@ -2524,6 +2527,10 @@
+     screen_info = c->screen_info;
+     display_info = screen_info->display_info;
+ 
++    if (c == peek_target)
++    {
++        clientPeek (screen_info, NULL, None);
++    }
+     clientRemoveFromList (c);
+     compositorSetClient (display_info, c->frame, NULL);
+ 
+@@ -4386,6 +4393,78 @@
+     }
+ }
+ 
++/*
++ * Antibody dock-peek-window: while the pointer is on a window in the window list of the
++ * dock, that window is shown in front and every other window almost transparent, so that
++ * it is seen in full at its place before it is chosen. The dock asks for it with a client
++ * message _ANTIBODY_PEEK to the root window: data.l[0] the window to show (None: the end),
++ * data.l[1] the window of the list, which ends it when it is unmapped or destroyed, so
++ * that nothing stays transparent when the dock goes away. Only the drawing changes: the
++ * stacking order and the focus stay as they are.
++ */
++static Client *peek_target = NULL;
++static Window peek_requester = None;
++
++static gboolean
++clientPeekFades (Client *c, Client *target)
++{
++    return target != NULL && c != target &&
++           FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) &&
++           (c->type & (WINDOW_NORMAL | WINDOW_DIALOG | WINDOW_MODAL_DIALOG | WINDOW_UTILITY |
++                       WINDOW_TOOLBAR | WINDOW_SPLASHSCREEN | WINDOW_MENU)) &&
++           !clientIsTransientOrModalFor (c, target);
++}
++
++void
++clientPeek (ScreenInfo *screen_info, Client *target, Window requester)
++{
++    Client *old = peek_target;
++    GList *list;
++
++    if (target != NULL &&
++        (antibody_disabled ("dock-peek-window") || !compositorIsUsable (screen_info->display_info) ||
++         !FLAG_TEST (target->xfwm_flags, XFWM_FLAG_VISIBLE) || target->screen_info != screen_info))
++    {
++        target = NULL;
++    }
++    peek_requester = target != NULL ? requester : None;
++    if (target == old)
++    {
++        return;
++    }
++    peek_target = target;
++
++    for (list = screen_info->windows_stack; list; list = g_list_next (list))
++    {
++        Client *c = (Client *) list->data;
++        guint32 peek = clientPeekFades (c, target) ? OPACITY_PEEK : 0;
++
++        if (FLAG_TEST (c->opacity_flags, OPACITY_PEEK) != peek)
++        {
++            clientSetOpacity (c, c->opacity, OPACITY_PEEK, peek);
++        }
++    }
++    if (old != NULL)
++    {
++        compositorPeekRaise (screen_info->display_info, old->frame, FALSE);
++    }
++    if (target != NULL)
++    {
++        compositorPeekRaise (screen_info->display_info, target->frame, TRUE);
++    }
++}
++
++/* A window is unmapped or destroyed: the end of the peek if it was the list or the window shown */
++void
++clientPeekWindowGone (DisplayInfo *display_info, Window w)
++{
++    if (peek_target != NULL && w != None &&
++        (w == peek_requester || w == peek_target->window || w == peek_target->frame))
++    {
++        clientPeek (peek_target->screen_info, NULL, None);
++    }
++}
++
+ void
+ clientSetOpacity (Client *c, guint32 opacity, guint32 clear, guint32 xor)
+ {
+@@ -4428,6 +4507,11 @@
+             multiplier *= c->screen_info->params->inactive_opacity;
+             divisor *= 100;
+         }
++        if (FLAG_TEST (c->opacity_flags, OPACITY_PEEK))
++        {
++            multiplier *= PEEK_OPACITY;
++            divisor *= 100;
++        }
+ 
+         applied = (guint32) (((long long) applied * multiplier / divisor) & G_MAXUINT32);
+     }
+diff -ruN a/src/client.h b/src/client.h
+--- a/src/client.h	2026-12-19 05:52:51.602178382 +0900
++++ b/src/client.h	2026-12-19 15:00:47.438508632 +0900
+@@ -210,6 +210,8 @@
+ #define OPACITY_MOVE                    (1<<0)
+ #define OPACITY_RESIZE                  (1<<1)
+ #define OPACITY_INACTIVE                (1<<2)
++#define OPACITY_PEEK                    (1<<3)  /* Antibody dock-peek-window: another window is shown */
++#define PEEK_OPACITY                    15      /* percent */
+ 
+ /* Convenient macros */
+ #define FLAG_TEST(flag,bits)                   ((flag) & (bits))
+@@ -502,6 +504,11 @@
+ void                     clientUpdateTileSize                   (Client *);
+ void                     clientUpdateOpacity                    (Client *);
+ void                     clientUpdateAllOpacity                 (ScreenInfo *);
++void                     clientPeek                             (ScreenInfo *,
++                                                                 Client *,
++                                                                 Window);
++void                     clientPeekWindowGone                   (DisplayInfo *,
++                                                                 Window);
+ void                     clientSetOpacity                       (Client *,
+                                                                  guint32,
+                                                                  guint32,
+diff -ruN a/src/compositor.c b/src/compositor.c
+--- a/src/compositor.c	2026-12-19 05:52:51.602072266 +0900
++++ b/src/compositor.c	2026-12-19 15:01:13.114810391 +0900
+@@ -5276,6 +5276,88 @@
+ #endif /* HAVE_COMPOSITOR */
+ }
+ 
++/*
++ * Antibody dock-peek-window: draw the window (a frame) in front of the windows of its layer
++ * and below, or back at its place in the stacking order. Only the drawing: the order of the
++ * windows on the X server does not change.
++ */
++void
++compositorPeekRaise (DisplayInfo *display_info, Window id, gboolean raise)
++{
++#ifdef HAVE_COMPOSITOR
++    ScreenInfo *screen_info;
++    CWindow *cw;
++    GList *link, *list;
++
++    g_return_if_fail (display_info != NULL);
++
++    if (!compositorIsUsable (display_info) || id == None ||
++        (cw = find_cwindow_in_display (display_info, id)) == NULL)
++    {
++        return;
++    }
++    screen_info = cw->screen_info;
++    link = g_list_find (screen_info->cwindows, cw);
++    if (link == NULL)
++    {
++        return;
++    }
++
++    if (raise && cw->c != NULL)
++    {
++        /* above the topmost window of a client in the same layer or below (the list is from the top) */
++        for (list = screen_info->cwindows; list; list = g_list_next (list))
++        {
++            CWindow *cw2 = (CWindow *) list->data;
++
++            if (cw2 == cw)
++            {
++                return;     /* already there */
++            }
++            if (cw2->c != NULL && cw2->c->win_layer <= cw->c->win_layer)
++            {
++                break;
++            }
++        }
++        if (list == NULL)
++        {
++            return;
++        }
++        screen_info->cwindows = g_list_delete_link (screen_info->cwindows, link);
++        screen_info->cwindows = g_list_insert_before (screen_info->cwindows, list, cw);
++    }
++    else if (!raise)
++    {
++        /* back above the window just below it on the server */
++        Window root_return, parent_return, *children = NULL, below = None;
++        unsigned int n = 0, i = 0;
++
++        myDisplayErrorTrapPush (display_info);
++        if (XQueryTree (display_info->dpy, screen_info->xroot, &root_return, &parent_return, &children, &n))
++        {
++            for (i = 0; i < n; i++)
++            {
++                if (children[i] == id)
++                {
++                    below = i > 0 ? children[i - 1] : None;
++                    break;
++                }
++            }
++            if (children)
++            {
++                XFree (children);
++            }
++        }
++        myDisplayErrorTrapPopIgnored (display_info);
++        if (i < n)
++        {
++            restack_win (cw, below);
++        }
++    }
++    damage_screen (screen_info);
++#endif /* HAVE_COMPOSITOR */
++}
++
+ void
+ compositorWindowSetOpacity (DisplayInfo *display_info, Window id, guint32 opacity)
+ {
+diff -ruN a/src/compositor.h b/src/compositor.h
+--- a/src/compositor.h	2026-12-19 05:52:51.602750228 +0900
++++ b/src/compositor.h	2026-12-19 15:00:47.439914998 +0900
+@@ -66,6 +66,9 @@
+                                                                  gboolean);
+ void                     compositorUpdateScreenSize             (ScreenInfo *);
+ 
++void                     compositorPeekRaise                    (DisplayInfo *,
++                                                                 Window,
++                                                                 gboolean);
+ void                     compositorWindowSetOpacity             (DisplayInfo *,
+                                                                  Window,
+                                                                  guint32);
+diff -ruN a/src/display.c b/src/display.c
+--- a/src/display.c	2026-12-19 05:52:51.602504645 +0900
++++ b/src/display.c	2026-12-19 15:00:47.438332908 +0900
+@@ -166,7 +166,8 @@
+         "XFWM4_TIMESTAMP_PROP",
+         "_XROOTPMAP_ID",
+         "_XSETROOT_ID",
+-        "_GTK_READ_RCFILES"
++        "_GTK_READ_RCFILES",
++        "_ANTIBODY_PEEK"
+     };
+ 
+     g_assert (ATOM_COUNT == G_N_ELEMENTS (atom_names));
+diff -ruN a/src/display.h b/src/display.h
+--- a/src/display.h	2026-12-19 05:52:51.602221652 +0900
++++ b/src/display.h	2026-12-19 15:00:47.438130875 +0900
+@@ -272,6 +272,7 @@
+     XROOTPMAP,
+     XSETROOT,
+     GTK_READ_RCFILES,
++    ANTIBODY_PEEK,
+     ATOM_COUNT
+ };
+ 
+diff -ruN a/src/events.c b/src/events.c
+--- a/src/events.c	2026-12-19 05:52:51.602949596 +0900
++++ b/src/events.c	2026-12-19 15:00:47.439750805 +0900
+@@ -1161,6 +1161,7 @@
+     TRACE ("window (0x%lx)", ev->window);
+ 
+     status = EVENT_FILTER_PASS;
++    clientPeekWindowGone (display_info, ev->window);
+ 
+     c = myDisplayGetClientFromWindow (display_info, ev->window, SEARCH_WINDOW);
+     if (c)
+@@ -1259,6 +1260,7 @@
+         TRACE ("ignoring UnmapNotify caused by parent's resize");
+         return status;
+     }
++    clientPeekWindowGone (display_info, ev->window);
+ 
+     c = myDisplayGetClientFromWindow (display_info, ev->window, SEARCH_WINDOW);
+     if (c)
+@@ -2035,6 +2037,16 @@
+                 getDesktopLayout(display_info, screen_info->xroot, screen_info->workspace_count, &screen_info->desktop_layout);
+             }
+         }
++        else if ((ev->message_type == display_info->atoms[ANTIBODY_PEEK]) && (ev->format == 32))
++        {
++            Client *target = NULL;
++
++            if ((Window) ev->data.l[0] != None)
++            {
++                target = myDisplayGetClientFromWindow (display_info, (Window) ev->data.l[0], SEARCH_WINDOW | SEARCH_FRAME);
++            }
++            clientPeek (screen_info, target, (Window) ev->data.l[1]);
++        }
+         else if ((ev->message_type == display_info->atoms[NET_SHOWING_DESKTOP]) && (ev->format == 32))
+         {
+             TRACE ("root has received a NET_SHOWING_DESKTOP event");

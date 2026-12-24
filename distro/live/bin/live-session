@@ -1,0 +1,13 @@
+#!/bin/sh
+# In the live session only: the icon of the installer on the desktop, marked as trusted for xfdesktop
+[ -e /cdrom/casper/filesystem.squashfs ] || exit 0
+f=/usr/share/applications/@ID@-installer.desktop d=$(xdg-user-dir DESKTOP); t=$d/${f##*/}
+# started in Japanese: the clock and the place the installer proposes are those of Japan
+case $LANG in ja_JP*)
+    sudo timedatectl set-timezone Asia/Tokyo
+    sudo sed -i 's|^region: .*|region: "Asia"|; s|^zone: .*|zone: "Tokyo"|' /etc/calamares/modules/locale.conf;;
+esac
+mkdir -p "$d"; install -m 755 "$f" "$t"
+gio set "$t" metadata::xfce-exe-checksum "$(sha256sum "$t" | cut -d' ' -f1)"
+# no screen saver or lock while the system is tried or installed
+xset s off -dpms; sleep 5; pkill -u "$(id -u)" xfce4-screensav || true

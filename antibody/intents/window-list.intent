@@ -1,0 +1,31 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=A window list of the taskbar that follows the pointer and the hand
+Title[ja]=タスクバーのウィンドウ一覧を、ポインターと操作に素直に従わせる
+Antibodies=dock-peek-delay;dock-peek-window;dock-hide-peek-on-press;dock-middle-click-close
+Restart=xfce4-panel -r
+
+[dock-peek-delay]
+Description=The window list appears after a delay set in the dock settings (300 ms); while one is shown, the list of another button replaces it only when the pointer stays on that button for a shorter delay, also set there (150 ms), so that a pointer which only passes over a neighbouring button keeps the open list
+Description[ja]=ウィンドウ一覧は、ドックの設定で決めた時間(300ミリ秒)のあとに出る。一覧が出ている間は、別のボタンの上にポインターが短い時間(同じく設定で決める。150ミリ秒)とどまった時だけ、その一覧に切り替わる。隣のボタンを一瞬かすめても、開いている一覧は消えも切り替わりもしない
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/window-list-delay-and-close.patch;patches/xfce4-docklike-plugin/window-peek.patch
+
+[dock-peek-window]
+Description=While the pointer is on a window of the list, that window is shown in front at its place and every other window almost transparent, at once; leaving the list, a click or the list closing ends it. Needs the compositor
+Description[ja]=一覧のウィンドウにポインターを置いている間、そのウィンドウを元の位置で手前に見せ、ほかのウィンドウをほとんど透明にする。待たずにすぐ効き、一覧から離れる・クリックする・一覧が閉じると元に戻る。コンポジターが必要
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/window-peek.patch;patches/xfwm4/window-peek.patch
+
+[dock-hide-peek-on-press]
+Description=A click outside the dock, such as on the start button, or a key closes the window list at once
+Description[ja]=スタートボタンなど、ドックの外でのクリックやキー操作で、ウィンドウ一覧をすぐに閉じる
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/window-list-delay-and-close.patch
+
+[dock-middle-click-close]
+Description=A middle click on a window in the list closes it
+Description[ja]=一覧のウィンドウを中クリックすると、そのウィンドウを閉じる
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/window-list-delay-and-close.patch

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Antibody chromium-wheel-first-step: Brave Origin starts with a library that keeps the first wheel step after the
+# pointer came into it (see /usr/share/doc/antibody-chromium-wheel/chromium-wheel.c.gz). Brave itself is at
+# /usr/bin/brave-origin-stable.real (dpkg-divert). Turned off like every antibody (Antibodies, ANTIBODY_DISABLE).
+L=/usr/lib/antibody/libantibody-chromium-wheel.so
+[ -r "$L" ] && export LD_PRELOAD="$L${LD_PRELOAD:+ $LD_PRELOAD}"
+exec /usr/bin/brave-origin-stable.real "$@"

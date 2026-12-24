@@ -1,0 +1,14 @@
+Section: misc
+Priority: optional
+Standards-Version: 4.6.2
+Package: tract-wallpapers
+Version: 0.6
+Maintainer: local <local@localhost>
+Architecture: all
+Files: tract-pillow.jpg /usr/share/backgrounds/antibody/
+ tract-login.jpg /usr/share/backgrounds/antibody/
+ 70_tract-background.conf /usr/share/lightdm/lightdm-gtk-greeter.conf.d/
+ tract-wallpapers.xml /usr/share/gnome-background-properties/
+Description: The wallpaper of Antibody
+ A white pillow on a linen sheet in warm sunlight (3840 x 2160), the
+ default wallpaper of the distribution, and the background of the login screen.

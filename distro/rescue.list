@@ -1,0 +1,9 @@
+# To rescue another system from the live one. Put in without what they only recommend (a mail server, for two of them),
+# and taken away from the installed system, with the installer. htop, gparted and smartmontools stay: packages.list.
+gddrescue testdisk extundelete
+nvme-cli gdisk f2fs-tools mdadm
+partclone fsarchiver pv
+arch-install-scripts chntpw
+iotop-c ncdu inxi lm-sensors
+mc tmux sshfs
+memtest86+

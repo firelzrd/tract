@@ -1,0 +1,31 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=Taskbar buttons that behave like Windows
+Title[ja]=タスクバーのボタンをWindowsのように
+Antibodies=dock-square-buttons;dock-plain-drag;dock-keep-missing-pins;dock-middle-click-new-window
+Restart=xfce4-panel -r
+
+[dock-square-buttons]
+Description=Square buttons, as wide as the start button
+Description[ja]=スタートボタンと同じ幅の正方形のボタン
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/square-buttons-plain-drag-new-window.patch
+
+[dock-plain-drag]
+Description=Reorder pinned buttons by a plain drag
+Description[ja]=固定したボタンをそのままドラッグして並べ替える
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/square-buttons-plain-drag-new-window.patch
+
+[dock-keep-missing-pins]
+Description=Keep the pin of an application that is not found
+Description[ja]=見つからないアプリの固定を消さない
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/square-buttons-plain-drag-new-window.patch
+
+[dock-middle-click-new-window]
+Description=Middle click and Shift+click open a new window, also in Files
+Description[ja]=中クリックとShift+クリックで新しいウィンドウを開く(ファイルでも)
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/square-buttons-plain-drag-new-window.patch

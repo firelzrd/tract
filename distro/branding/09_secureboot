@@ -1,0 +1,12 @@
+#!/bin/sh
+# @NAME@: the Antibody kernel is not signed. Where Secure Boot is on, GRUB would refuse it and the PC would not
+# start: choose the newest kernel of Ubuntu there instead. (GRUB sets "lockdown" itself when Secure Boot is on.)
+set -e
+v=$(ls /boot/vmlinuz-*-generic 2>/dev/null | sed 's|/boot/vmlinuz-||' | sort -V | tail -1)
+[ -n "$v" ] || exit 0
+u=$(grub-probe --target=fs_uuid / 2>/dev/null) || exit 0
+cat <<E
+if [ "\$lockdown" = "y" ]; then
+    set default="gnulinux-advanced-$u>gnulinux-$v-advanced-$u"
+fi
+E

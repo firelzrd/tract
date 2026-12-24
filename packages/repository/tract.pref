@@ -1,0 +1,7 @@
+# The packages of the TRACT repository are kept even when Ubuntu has a higher version of them: an update of
+# Ubuntu would otherwise replace a patched package and take its fixes away. The CI rebuilds a package from the
+# new Ubuntu source within hours, so Ubuntu's security fixes arrive with ours. (Only the packages that the
+# TRACT repository has are affected; everything else comes from Ubuntu as usual.)
+Package: *
+Pin: release o=TRACT
+Pin-Priority: 1001

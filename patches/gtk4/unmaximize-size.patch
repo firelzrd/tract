@@ -1,0 +1,110 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of gtk4
+Antibody gtk-unmaximize-size: a window maximized before it was shown keeps its size when it is unmaximized.
+
+An application which remembers that its window was maximized (Files, Text Editor) maximizes it before it is
+shown. GTK then counted no shadow for it, so the window was first mapped with the remembered size without the
+shadow, and that is the size the window manager restores on unmaximize. GTK took the restored size, less the
+shadow, as the size to remember, and the application saved it: the window lost the width of its shadow at
+every round of maximize, quit, start and unmaximize.
+
+Now, after such an unmaximize, the size the window manager restored is not remembered: the next layout asks
+for the remembered size with the shadow, and the size is remembered again once the window has it (or after
+three sizes, if the window manager refuses it).
+
+Can be turned off at run time (antibody gtk-unmaximize-size).
+
+diff -ru a/gtk/gtkwindow.c b/gtk/gtkwindow.c
+--- a/gtk/gtkwindow.c	2026-12-19 13:28:09.469780104 +0900
++++ b/gtk/gtkwindow.c	2026-12-19 16:24:25.801355956 +0900
+@@ -269,6 +269,10 @@
+   guint    use_client_shadow         : 1; /* Decorations use client-side shadows */
+   guint    maximized                 : 1;
+   guint    is_set_maximized          : 1;
++  /* Antibody gtk-unmaximize-size: maximized before it was shown, so the window manager
++   * never saw the size of the window with its shadow; restoring takes the default size. */
++  guint    maximized_before_shown    : 1;
++  guint    restore_default_size      : 2;
+   guint    suspended                 : 1;
+   guint    fullscreen                : 1;
+   guint    is_set_fullscreen         : 1;
+@@ -5293,6 +5297,16 @@
+     {
+       priv->maximized = (new_surface_state & GDK_TOPLEVEL_STATE_MAXIMIZED) ? TRUE : FALSE;
+ 
++      /* Antibody gtk-unmaximize-size: the window manager restores the size the window was
++       * first mapped with, which lacked the shadow (a maximized window has none); taken as is,
++       * the remembered size lost the shadow at each round, and the application saved it. */
++      if (!priv->maximized && priv->maximized_before_shown)
++        {
++          priv->maximized_before_shown = FALSE;
++          if (priv->default_width > 0 && priv->default_height > 0)
++            priv->restore_default_size = 3;
++        }
++
+       g_object_notify_by_pspec (G_OBJECT (widget), window_props[PROP_MAXIMIZED]);
+     }
+ 
+@@ -5320,12 +5334,46 @@
+     }
+ }
+ 
++/* Antibody gtk-unmaximize-size */
++static gboolean
++restore_default_size_idle (gpointer data)
++{
++  GtkWidget *widget = data;
++
++  if (_gtk_widget_get_realized (widget))
++    gtk_widget_queue_resize (widget);
++  return G_SOURCE_REMOVE;
++}
++
+ static void
+ surface_size_changed (GtkWidget *widget,
+                       int        width,
+                       int        height)
+ {
+   GtkWindow *window = GTK_WINDOW (widget);
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++
++  /* Antibody gtk-unmaximize-size: until the window has the default size with its shadow
++   * again (asked by the next layout), the size the window manager restored is not taken as
++   * the size to remember. Given up after three sizes, if the window manager refuses it. */
++  if (priv->restore_default_size && should_remember_size (window))
++    {
++      int wanted_width = priv->default_width;
++      int wanted_height = priv->default_height;
++
++      gtk_window_update_csd_size (window, &wanted_width, &wanted_height, INCLUDE_CSD_SIZE);
++      if (width == wanted_width && height == wanted_height)
++        priv->restore_default_size = 0;
++      else if (--priv->restore_default_size > 0)
++        {
++          /* asked after GDK has finished with this configure event; a layout asked from
++           * here would be taken while the configure is still pending, and give nothing */
++          g_idle_add_full (G_PRIORITY_DEFAULT, restore_default_size_idle,
++                           g_object_ref (window), g_object_unref);
++          gtk_widget_queue_allocate (widget);
++          return;
++        }
++    }
+ 
+   if (should_remember_size (window))
+     {
+@@ -6108,6 +6156,7 @@
+   else if (!priv->maximized)
+     {
+       priv->maximized = TRUE;
++      priv->maximized_before_shown = !antibody_disabled ("gtk-unmaximize-size");
+       g_object_notify_by_pspec (G_OBJECT (window), window_props[PROP_MAXIMIZED]);
+     }
+ }
+@@ -6151,6 +6200,7 @@
+   else if (priv->maximized)
+     {
+       priv->maximized = FALSE;
++      priv->maximized_before_shown = FALSE;
+       g_object_notify_by_pspec (G_OBJECT (window), window_props[PROP_MAXIMIZED]);
+     }
+ }

@@ -1,0 +1,4 @@
+# NetworkManager manages all devices on this system
+network:
+  version: 2
+  renderer: NetworkManager

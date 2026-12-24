@@ -1,0 +1,26 @@
+[Intent]
+Program=File managers
+Program[ja]=ファイルマネージャー
+Title=Drops follow Shift and Ctrl, without asking every time
+Title[ja]=ドロップはShiftとCtrlに従い、毎回訊かない
+Antibodies=thunar-drop-ask-only-when-asked;xfdesktop-drop-ask-only-when-asked;nautilus-drop-action-from-keys
+Restart=Restart Thunar, Files and the desktop
+Restart[ja]=Thunar、ファイル、デスクトップを起動し直す
+
+[thunar-drop-ask-only-when-asked]
+Description=Thunar asks only when dragged with Alt or the middle button
+Description[ja]=Thunarは、Altか中ボタンでドラッグしたときだけ訊く
+Kind=patch
+Fix=patches/thunar/ask-only-when-asked.patch
+
+[xfdesktop-drop-ask-only-when-asked]
+Description=The desktop asks only when dragged with Alt or the middle button
+Description[ja]=デスクトップは、Altか中ボタンでドラッグしたときだけ訊く
+Kind=patch
+Fix=patches/xfdesktop4/ask-only-when-asked.patch
+
+[nautilus-drop-action-from-keys]
+Description=Files: drops from other applications move with Shift, copy with Ctrl, otherwise move within one disk
+Description[ja]=ファイル: 他のアプリからのドロップはShiftで移動、Ctrlでコピー、キーなしなら同じディスク内は移動
+Kind=patch
+Fix=patches/nautilus/drop-action-from-keys.patch

@@ -1,0 +1,106 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-all-shortcuts: every key of a window manager action works, not only one of them.
+
+When an action has more than one shortcut, as "tile right" has with Super+Right and Super+keypad 6, xfwm4 took
+the first one it found and grabbed only that. Super+Right did nothing because the keypad key had been chosen.
+Now every key of an action is grabbed.
+
+--- a/src/screen.c
++++ b/src/screen.c
+@@ -571,6 +571,11 @@
+         grabKey (screen_info->display_info->devices, dpy,
+                  &screen_info->params->keys[i], screen_info->xroot);
+     }
++    for (i = 0; i < screen_info->params->n_extra_keys; i++)
++    {
++        grabKey (screen_info->display_info->devices, dpy,
++                 &screen_info->params->extra_keys[i], screen_info->xroot);
++    }
+ }
+ 
+ void
+@@ -600,6 +605,20 @@
+         }
+     }
+ 
++    if (key == KEY_COUNT)
++    {
++        gint i;
++
++        for (i = 0; i < screen_info->params->n_extra_keys; i++)
++        {
++            if ((screen_info->params->extra_keys[i].keycode == event->keycode)
++                && (screen_info->params->extra_keys[i].modifier == state))
++            {
++                return screen_info->params->extra_ids[i];
++            }
++        }
++    }
++
+     return key;
+ }
+ 
+--- a/src/settings.c
++++ b/src/settings.c
+@@ -38,6 +38,7 @@
+ #include <libxfce4kbd-private/xfce-shortcuts-provider.h>
+ 
+ #include "screen.h"
++#include "xsync.h"
+ #include "hints.h"
+ #include "parserc.h"
+ #include "client.h"
+@@ -635,6 +636,7 @@
+ 
+     shortcuts = xfce_shortcuts_provider_get_shortcuts (screen_info->shortcuts_provider);
+ 
++    screen_info->params->n_extra_keys = 0;
+     parseShortcut (screen_info, KEY_CANCEL, "cancel_key", shortcuts);
+     parseShortcut (screen_info, KEY_DOWN, "down_key", shortcuts);
+     parseShortcut (screen_info, KEY_LEFT, "left_key", shortcuts);
+@@ -1754,6 +1756,26 @@
+     parseKeyString (dpy, &screen_info->params->keys[id], shortcut);
+ 
+     screen_info->params->keys[id].internal_name = g_strdup (name);
++
++    /* Antibody xfwm4-all-shortcuts: xfwm4 took the first key it found for an action and dropped the others, so which of
++     * <Super>Right and <Super>KP_Right worked was a matter of chance */
++    if (shortcut != NULL && !antibody_disabled ("xfwm4-all-shortcuts"))
++    {
++        GList *iter;
++
++        for (iter = shortcuts; iter != NULL; iter = g_list_next (iter))
++        {
++            XfceShortcut *other = iter->data;
++            int n = screen_info->params->n_extra_keys;
++
++            if (n < MAX_EXTRA_KEYS && g_str_equal (other->command, name) && !g_str_equal (other->shortcut, shortcut))
++            {
++                parseKeyString (dpy, &screen_info->params->extra_keys[n], other->shortcut);
++                screen_info->params->extra_ids[n] = id;
++                screen_info->params->n_extra_keys = n + 1;
++            }
++        }
++    }
+ }
+ 
+ static const gchar *
+--- a/src/settings.h
++++ b/src/settings.h
+@@ -181,9 +181,15 @@
+     gboolean required;
+ };
+ 
++#define MAX_EXTRA_KEYS 64
++
+ struct _XfwmParams
+ {
+     MyKey keys[KEY_COUNT];
++    /* Antibody xfwm4-all-shortcuts: the second and later keys given to one action */
++    MyKey extra_keys[MAX_EXTRA_KEYS];
++    int extra_ids[MAX_EXTRA_KEYS];
++    int n_extra_keys;
+     gchar button_layout[BUTTON_STRING_COUNT + 1];
+     int xfwm_margins[4];
+     int activate_action;

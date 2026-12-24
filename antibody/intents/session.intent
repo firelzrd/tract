@@ -1,0 +1,14 @@
+[Intent]
+Program=Session
+Program[ja]=セッション
+Title=Programs open at once after logging in again
+Title[ja]=ログインし直した直後でもプログラムがすぐ開く
+Antibodies=portal-wait-for-display
+Restart=Log out and in
+Restart[ja]=ログインし直す
+
+[portal-wait-for-display]
+Description=After a quick logout and login, the desktop portal failed and Nautilus and other programs opened nothing for more than a minute
+Description[ja]=すぐにログインし直すとデスクトップポータルが失敗し、Nautilus などが1分以上何も開かなかった
+Kind=session
+Fix=antibody/session/wait-for-display;antibody/session/antibody-wait-for-display.conf

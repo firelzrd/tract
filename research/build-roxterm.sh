@@ -1,0 +1,3 @@
+export DEBIAN_FRONTEND=noninteractive; mkdir /b; V=${V:-3.18.3}; R=${R:-1}; tar xzf /r/roxterm-$V.tar.gz -C /b --strip-components=1; cd /b; apt-get update -qq 2>/dev/null; apt-get install -y -qq devscripts equivs dpkg-dev >/dev/null 2>&1
+[ -d debian ] || { echo "no debian dir"; ls; exit 1; }; head -1 debian/changelog; sed -i "1s/.*/roxterm ($V-1+mod$R) resolute; urgency=medium/" debian/changelog
+mk-build-deps -i -r -t 'apt-get -y -qq --no-install-recommends' debian/control >/out/roxterm.log 2>&1; rm -f /b/*build-deps* /b/../*build-deps*; dpkg-buildpackage -us -uc -b -d >>/out/roxterm.log 2>&1 && echo OK || { echo FAIL; tail -25 /out/roxterm.log; }; rm -f /*dbgsym*; cp /roxterm*.deb /out/ 2>/dev/null; ls /out | grep roxterm

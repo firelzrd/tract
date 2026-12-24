@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # jed is the editor of the console (git, crontab -e, sudoedit), not an entry of the menu
+    dpkg-divert --package tract-desktop --rename --quiet \
+        --divert /usr/share/applications/jed.desktop.hidden --add /usr/share/applications/jed.desktop
+    [ -x /usr/bin/jed ] && update-alternatives --set editor /usr/bin/jed >/dev/null 2>&1 || true
+fi
+exit 0

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Antibody first login
+Comment=Settings made once for each user
+Exec=/usr/libexec/antibody/first-login
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-XFCE-Autostart-Override=true

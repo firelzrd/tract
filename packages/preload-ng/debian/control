@@ -1,0 +1,21 @@
+Source: preload-ng
+Section: admin
+Priority: optional
+Maintainer: local <local@localhost>
+Build-Depends: debhelper-compat (= 13), cargo, rustc, gcc
+Standards-Version: 4.7.2
+Homepage: https://github.com/firelzrd/preload-ng
+Rules-Requires-Root: no
+
+Package: preload-ng
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Conflicts: preload
+Description: start programs faster by reading them ahead of time
+ A daemon which learns which programs are used and in which order, predicts
+ the ones that come next, and reads their binaries and libraries into free
+ memory while the machine has nothing better to do. It only uses memory that is
+ free, keeps 5% of it free, and stops when memory runs short.
+ .
+ "preload-ng top" shows what it predicts and how often it was right (as root,
+ or as a member of the group preload-ng).

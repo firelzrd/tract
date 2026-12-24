@@ -1,0 +1,86 @@
+xfce-lite-tweaks (0.3.11) resolute; urgency=medium
+
+  * Only a gap of up to 16 pixels between two buttons of a header bar goes to the nearer one. A wider one,
+    such as that between the buttons at the two ends, stays free, to move the window by it (antibody
+    gtk-edge-buttons).
+
+ -- local <local@localhost>  Sun, 20 Dec 2026 15:10:00 +0900
+
+xfce-lite-tweaks (0.3.10) resolute; urgency=medium
+
+  * The buttons of a header bar are also found in the title bar GTK draws itself for a window which set none
+    (with GTK_CSD=1, for one: roxterm), and the pointer in the padding which goes to a button shows it as
+    hovered (antibody gtk-edge-buttons).
+
+ -- local <local@localhost>  Sat, 19 Dec 2026 13:26:02 +0900
+
+xfce-lite-tweaks (0.3.9) resolute; urgency=medium
+
+  * In a window which draws its own title bar, a press in the padding between two buttons of the header bar
+    goes to the nearer one, and when maximized its buttons are also pressed from the edge of the screen: above
+    them up to the top edge, and beside the outermost one on each side up to that edge and the corner, also
+    when it is a button of the application; only over the boxes around the buttons (antibody gtk-edge-buttons).
+
+ -- local <local@localhost>  Sat, 19 Dec 2026 12:00:00 +0900
+
+xfce-lite-tweaks (0.3.8) resolute; urgency=medium
+
+  * The round bottom corners keep the content without a light fringe (0.3.7), and each part of the module is an
+    antibody: csd-corners, menu-click-through and gtk3-popup-shadow.
+
+ -- local <local@localhost>  Fri, 18 Dec 2026 14:30:00 +0900
+
+xfce-lite-tweaks (0.3.7) resolute; urgency=medium
+
+  * The round bottom corners stay: the squares of the corners are drawn as the shadow alone and, over it, the
+    whole window through the round shape, so that no light arc shows in the corners of dark windows. Antibody
+    csd-corners.
+
+ -- local <local@localhost>  Fri, 18 Dec 2026 14:00:00 +0900
+
+xfce-lite-tweaks (0.3.4) resolute; urgency=medium
+
+  * Square bottom corners for client-side decorated windows, as in Adwaita, in place of clipping the content to
+    round corners, which left a light arc in the corners of dark windows such as terminals. Antibody
+    csd-square-bottom.
+
+ -- local <local@localhost>  Fri, 18 Dec 2026 13:30:00 +0900
+
+xfce-lite-tweaks (0.3.3) resolute; urgency=medium
+
+  * Follow the setting of xfwm4 for the shadow of menus.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 14:00:00 +0900
+
+xfce-lite-tweaks (0.3.2) resolute; urgency=medium
+
+  * Keep GTK 4 away from Vulkan on the CPU, which crashes on resize.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 12:30:00 +0900
+
+xfce-lite-tweaks (0.3.1) resolute; urgency=medium
+
+  * Pass on a press on the empty part of a menu bar, so that a title bar with
+    a menu bar in it can be dragged.
+  * Treat the shadow around a menu as outside.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 11:10:00 +0900
+
+xfce-lite-tweaks (0.3) resolute; urgency=medium
+
+  * Cover popovers and the lists of combo boxes and entry completions.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 10:30:00 +0900
+
+xfce-lite-tweaks (0.2.2) resolute; urgency=medium
+
+  * Let the press which closes a menu reach the window below it, also for the
+    Zorin menu and the calendar of the panel.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 09:00:00 +0900
+
+xfce-lite-tweaks (0.1) resolute; urgency=medium
+
+  * Clip window content to the rounded corners of the theme.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 08:00:00 +0900

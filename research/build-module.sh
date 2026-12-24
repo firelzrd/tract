@@ -1,0 +1,1 @@
+apt-get update -qq; apt-get install -y -qq debhelper dpkg-dev libgtk-3-dev libxi-dev >/dev/null 2>&1; cp -r /w/gtk3-module /b; cd /b; dpkg-buildpackage -us -uc -b >/l 2>&1 && echo OK || tail /l; grep 'warning:' /l | grep '\.c'; cp /*.deb /out/; chown $(stat -c %u:%g /out) /out/*.deb

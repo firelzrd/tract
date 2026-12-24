@@ -1,0 +1,11 @@
+[Unit]
+Description=End of the boot splash: the logo comes to rest
+DefaultDependencies=no
+# early enough for the half second it takes: the login screen comes about 0.5 s after sysinit.target on a fast machine
+After=local-fs.target plymouth-start.service
+ConditionKernelCommandLine=splash
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=@ID@-end
+TimeoutSec=2

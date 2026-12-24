@@ -1,0 +1,73 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfdesktop4
+diff -u a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
+--- a/src/xfdesktop-file-icon-manager.c
++++ b/src/xfdesktop-file-icon-manager.c
+@@ -2703,6 +2703,45 @@
+     return parent_writable;
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++
+ static GdkDragAction
+ select_drag_action(MonitorData *mdata, GdkDragContext *context, GList *src_files, guint time_, gboolean do_ask) {
+     GFile *dest_file = xfdesktop_file_icon_peek_file(mdata->fmanager->icon_on_drop_dest);
+@@ -2715,12 +2754,15 @@
+ 
+     GdkDragAction actions = gdk_drag_context_get_actions(context);
+ 
+-    GdkDragAction suggested_action;
+-    if ((actions & GDK_ACTION_ASK) != 0) {
+-        // If asking is an option, let's just do that.
+-        suggested_action = GDK_ACTION_ASK;
+-    } else {
+-        suggested_action = gdk_drag_context_get_suggested_action(context);
++    // Ask only when the user asked for it, by dragging with Alt or the middle button: the
++    // sources of GTK 4 offer to ask on every drag. Shift moves and Ctrl copies.
++    GdkDragAction suggested_action = gdk_drag_context_get_suggested_action(context);
++    if (antibody_disabled("xfdesktop-drop-ask-only-when-asked")) {
++        if ((actions & GDK_ACTION_ASK) != 0) {
++            suggested_action = GDK_ACTION_ASK;
++        }
++    } else if (suggested_action != GDK_ACTION_ASK) {
++        actions &= ~GDK_ACTION_ASK;
+     }
+ 
+     if (icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {

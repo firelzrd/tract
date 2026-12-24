@@ -1,0 +1,269 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-zorinmenulite-plugin
+diff -u a/panel-plugin/Antibody.hpp b/panel-plugin/Antibody.hpp
+--- a/panel-plugin/Antibody.hpp
++++ b/panel-plugin/Antibody.hpp
+@@ -0,0 +1,42 @@
++// Antibody: a fix of the mod can be turned off at run time, to compare with the old behaviour, by
++// naming it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++// ~/.config/antibody/disabled.
++#ifndef ANTIBODY_HPP
++#define ANTIBODY_HPP
++
++#include <glib.h>
++
++inline bool antibody_disabled(const gchar* name)
++{
++	static gchar** disabled = nullptr;
++
++	if (disabled == nullptr)
++	{
++		GString* all = g_string_new(g_getenv("ANTIBODY_DISABLE"));
++		gchar* files[2] = {g_strdup("/etc/antibody/disabled"),
++			g_build_filename(g_get_user_config_dir(), "antibody", "disabled", nullptr)};
++
++		for (int i = 0; i < 2; i++)
++		{
++			gchar* text;
++			if (g_file_get_contents(files[i], &text, nullptr, nullptr))
++			{
++				g_string_append_printf(all, ",%s", text);
++				g_free(text);
++			}
++			g_free(files[i]);
++		}
++		g_strdelimit(all->str, "\n", ',');
++		disabled = g_strsplit(all->str, ",", -1);
++		for (int i = 0; disabled[i] != nullptr; i++)
++			g_strstrip(disabled[i]);
++		g_string_free(all, TRUE);
++	}
++
++	for (int i = 0; disabled[i] != nullptr; i++)
++		if (g_strcmp0(disabled[i], name) == 0)
++			return true;
++	return false;
++}
++
++#endif
+diff -u a/panel-plugin/window.cpp b/panel-plugin/window.cpp
+--- a/panel-plugin/window.cpp
++++ b/panel-plugin/window.cpp
+@@ -16,6 +16,7 @@
+  * along with this library.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "Antibody.hpp"
+ #include "window.h"
+ 
+ #include "applications-page.h"
+@@ -38,6 +39,9 @@
+ 
+ using namespace ZorinMenuLite;
+ 
++// Room for the shadow around the menu
++#define SHADOW_MARGIN 24
++
+ //-----------------------------------------------------------------------------
+ 
+ static void grab_pointer(GtkWidget* widget)
+@@ -89,7 +93,9 @@
+ 
+ 	// Create the border of the window
+ 	GtkWidget* frame = gtk_frame_new(NULL);
+-	gtk_frame_set_shadow_type(GTK_FRAME(frame), GTK_SHADOW_OUT);
++	m_frame = frame;
++	m_margin = 0;
++	m_left = m_top = m_right = m_bottom = 0;
+ 	gtk_container_add(GTK_CONTAINER(m_window), frame);
+ 
+ 	// Create window contents stack
+@@ -244,13 +250,28 @@
+ 	gtk_widget_show(frame);
+ 
+ 	// Resize to last known size
+-	gtk_window_set_default_size(m_window, m_geometry.width, m_geometry.height);
+ 
+ 	// Handle transparency
+ 	gtk_widget_set_app_paintable(GTK_WIDGET(m_window), true);
+ 	g_signal_connect_slot(m_window, "draw", &Window::on_draw_event, this);
+ 	g_signal_connect_slot(m_window, "screen-changed", &Window::on_screen_changed_event, this);
+ 	on_screen_changed_event(GTK_WIDGET(m_window), NULL);
++	g_signal_connect_slot(m_window, "composited-changed", &Window::update_margin, this);
++	g_signal_connect_slot(m_window, "size-allocate", &Window::on_size_allocate, this);
++
++	// The shadow and the corners are those of the menus in the theme
++	GtkWidgetPath* path = gtk_widget_path_new();
++	gtk_widget_path_append_type(path, GTK_TYPE_WINDOW);
++	gtk_widget_path_iter_set_object_name(path, -1, "window");
++	gtk_widget_path_iter_add_class(path, -1, "background");
++	gtk_widget_path_iter_add_class(path, -1, "csd");
++	gtk_widget_path_iter_add_class(path, -1, "popup");
++	gtk_widget_path_append_type(path, G_TYPE_NONE);
++	gtk_widget_path_iter_set_object_name(path, -1, "decoration");
++	m_decoration = gtk_style_context_new();
++	gtk_style_context_set_path(m_decoration, path);
++	gtk_widget_path_unref(path);
++	update_margin(GTK_WIDGET(m_window));
+ 
+ 	// Load applications
+ 	m_applications->load_applications();
+@@ -293,6 +314,7 @@
+ 	delete m_user_button;
+ 
+ 	gtk_widget_destroy(GTK_WIDGET(m_window));
++	g_object_unref(m_decoration);
+ 	g_object_unref(m_window);
+ }
+ 
+@@ -422,12 +444,12 @@
+ 	if (m_geometry.width > monitor.width)
+ 	{
+ 		m_geometry.width = monitor.width;
+-		gtk_window_resize(m_window, m_geometry.width, m_geometry.height);
++		apply_margins();
+ 	}
+ 	if (m_geometry.height > monitor.height)
+ 	{
+ 		m_geometry.height = monitor.height;
+-		gtk_window_resize(m_window, m_geometry.width, m_geometry.height);
++		apply_margins();
+ 	}
+ 
+ 	// Find window position
+@@ -448,12 +470,26 @@
+ 	m_geometry.x = CLAMP(m_geometry.x, monitor.x, monitor.x + monitor.width - m_geometry.width);
+ 	m_geometry.y = CLAMP(m_geometry.y, monitor.y, monitor.y + monitor.height - m_geometry.height);
+ 
++	// No room for the shadow on the side of the panel: the window would cover the panel there,
++	// and under the grab of the menu its buttons could not be clicked (the shadow is hidden by
++	// the panel on that side anyway)
++	m_left = m_top = m_right = m_bottom = m_margin;
++	if (position == PositionHorizontal)
++	{
++		(layout_bottom ? m_bottom : m_top) = 0;
++	}
++	else if (position == PositionVertical)
++	{
++		(layout_left ? m_left : m_right) = 0;
++	}
++	apply_margins();
++
+ 	// Move window
+-	gtk_window_move(m_window, m_geometry.x, m_geometry.y);
++	gtk_window_move(m_window, m_geometry.x - m_left, m_geometry.y - m_top);
+ 
+ 	// Show window
+ 	gtk_widget_show(GTK_WIDGET(m_window));
+-	gtk_window_move(m_window, m_geometry.x, m_geometry.y);
++	gtk_window_move(m_window, m_geometry.x - m_left, m_geometry.y - m_top);
+ }
+ 
+ //-----------------------------------------------------------------------------
+@@ -681,14 +717,76 @@
+ 	}
+ 
+ 	GtkStyleContext* context = gtk_widget_get_style_context(widget);
+-	const double width = gtk_widget_get_allocated_width(widget);
+-	const double height = gtk_widget_get_allocated_height(widget);
+-	gtk_render_background(context, cr, 0.0, 0.0, width, height);
++	const double x = m_left;
++	const double y = m_top;
++	const double width = gtk_widget_get_allocated_width(widget) - m_left - m_right;
++	const double height = gtk_widget_get_allocated_height(widget) - m_top - m_bottom;
++
++	if (m_margin == 0)
++	{
++		gtk_render_background(context, cr, x, y, width, height);
++		return false;
++	}
++
++	// Remove what the toolkit has drawn under the shadow
++	cairo_save(cr);
++	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
++	cairo_paint(cr);
++	cairo_restore(cr);
++
++	gtk_render_background(m_decoration, cr, x, y, width, height);
++
++	gint radius = 0;
++	gtk_style_context_get(m_decoration, gtk_style_context_get_state(m_decoration), "border-radius", &radius, NULL);
++	cairo_save(cr);
++	cairo_new_sub_path(cr);
++	cairo_arc(cr, x + width - radius, y + radius, radius, -G_PI_2, 0);
++	cairo_arc(cr, x + width - radius, y + height - radius, radius, 0, G_PI_2);
++	cairo_arc(cr, x + radius, y + height - radius, radius, G_PI_2, G_PI);
++	cairo_arc(cr, x + radius, y + radius, radius, G_PI, 3 * G_PI_2);
++	cairo_close_path(cr);
++	cairo_clip(cr);
++	gtk_render_background(context, cr, x, y, width, height);
++	cairo_restore(cr);
+ 
+ 	return false;
+ }
+ 
+ //-----------------------------------------------------------------------------
++
++void ZorinMenuLite::Window::update_margin(GtkWidget* widget)
++{
++	// Without a compositor there is no transparency: a plain frame and no shadow
++	bool composited = gtk_widget_is_composited(widget) && !antibody_disabled("menu-shadow");
++	m_margin = composited ? SHADOW_MARGIN : 0;
++	m_left = m_top = m_right = m_bottom = m_margin;
++	gtk_frame_set_shadow_type(GTK_FRAME(m_frame), composited ? GTK_SHADOW_NONE : GTK_SHADOW_OUT);
++	apply_margins();
++}
++
++//-----------------------------------------------------------------------------
++
++void ZorinMenuLite::Window::apply_margins()
++{
++	gtk_widget_set_margin_start(m_frame, m_left);
++	gtk_widget_set_margin_top(m_frame, m_top);
++	gtk_widget_set_margin_end(m_frame, m_right);
++	gtk_widget_set_margin_bottom(m_frame, m_bottom);
++	gtk_window_resize(m_window, m_geometry.width + m_left + m_right, m_geometry.height + m_top + m_bottom);
++}
++
++//-----------------------------------------------------------------------------
++
++void ZorinMenuLite::Window::on_size_allocate(GtkWidget* widget, GtkAllocation* allocation)
++{
++	// Clicks on the shadow belong to what is under it
++	cairo_rectangle_int_t area = { m_left, m_top, allocation->width - m_left - m_right, allocation->height - m_top - m_bottom };
++	cairo_region_t* region = cairo_region_create_rectangle(&area);
++	gtk_widget_input_shape_combine_region(widget, region);
++	cairo_region_destroy(region);
++}
++
++//-----------------------------------------------------------------------------
+ 
+ void ZorinMenuLite::Window::category_activated(Category* category)
+ {
+diff -u a/panel-plugin/window.h b/panel-plugin/window.h
+--- a/panel-plugin/window.h
++++ b/panel-plugin/window.h
+@@ -85,6 +85,9 @@
+ 	gboolean on_state_flags_changed_event(GtkWidget*widget, GtkStateFlags);
+ 	void on_screen_changed_event(GtkWidget* widget, GdkScreen* old_screen);
+ 	gboolean on_draw_event(GtkWidget* widget, cairo_t* cr);
++	void update_margin(GtkWidget* widget);
++	void apply_margins();
++	void on_size_allocate(GtkWidget* widget, GtkAllocation* allocation);
+ 	void show_default_page();
+ 	void search();
+ 
+@@ -92,6 +95,13 @@
+ 	Plugin* m_plugin;
+ 
+ 	GtkWindow* m_window;
++	GtkWidget* m_frame;
++	GtkStyleContext* m_decoration;
++	gint m_margin;
++	gint m_left;
++	gint m_top;
++	gint m_right;
++	gint m_bottom;
+ 
+ 	GtkStack* m_window_stack;
+ 	GtkSpinner* m_window_load_spinner;

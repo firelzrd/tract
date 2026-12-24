@@ -1,0 +1,7 @@
+preload-ng (0.4.0-1) resolute; urgency=medium
+
+  * First package, of version 0.4.0. Built for every x86-64 processor (the
+    source tree builds for the processor of the machine it is built on).
+  * The service is on when the package is installed.
+
+ -- local <local@localhost>  Sat, 19 Dec 2026 17:30:00 +0900

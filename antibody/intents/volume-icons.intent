@@ -1,0 +1,14 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=Tell the speaker and microphone sliders apart
+Title[ja]=スピーカーとマイクのスライダーを見分けられるように
+Antibodies=volume-icons
+Restart=xfce4-panel -r
+
+[volume-icons]
+Description=The sliders in the menu of the volume button have the icons of the speaker and of the microphone
+Description[ja]=音量ボタンのメニューのスライダーに、スピーカーとマイクのアイコンを付ける
+Kind=patch
+Fix=patches/xfce4-pulseaudio-plugin/volume-icons.patch
+Switch=none

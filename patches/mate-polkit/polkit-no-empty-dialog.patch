@@ -1,0 +1,74 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of mate-polkit
+The authentication window comes up only when there is something to ask.
+
+An account without a password passes at once; the window flashed for a moment (antibody polkit-no-empty-dialog).
+
+--- a/src/polkitmateauthenticator.c
++++ b/src/polkitmateauthenticator.c
+@@ -381,15 +381,63 @@
+ }
+ 
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
+ static gboolean
+ do_initiate (gpointer user_data)
+ {
+   PolkitMateAuthenticator *authenticator = POLKIT_MATE_AUTHENTICATOR (user_data);
+   PolkitIdentity *identity;
+   gint num_tries;
++  gchar *user;
++
++  /* Antibody polkit-no-empty-dialog: the window comes up only when there is something to ask: here when the user is
++   * yet to be picked, else when PAM asks for input or says something. An account without a password passes at once, and
++   * the window only flashed. */
++  user = polkit_mate_authentication_dialog_get_selected_user (POLKIT_MATE_AUTHENTICATION_DIALOG (authenticator->dialog));
++  if (user == NULL || antibody_disabled ("polkit-no-empty-dialog"))
++    {
++      gtk_widget_show_all (GTK_WIDGET (authenticator->dialog));
++      gtk_window_present (GTK_WINDOW (authenticator->dialog));
++    }
++  g_free (user);
+ 
+-  gtk_widget_show_all (GTK_WIDGET (authenticator->dialog));
+-  gtk_window_present (GTK_WINDOW (authenticator->dialog));
+   if (!polkit_mate_authentication_dialog_run_until_user_is_selected (POLKIT_MATE_AUTHENTICATION_DIALOG (authenticator->dialog)))
+     {
+       /* user cancelled the dialog */

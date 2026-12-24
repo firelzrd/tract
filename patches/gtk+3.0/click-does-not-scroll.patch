@@ -1,0 +1,72 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of gtk+3.0
+Description: Antibody gtk-click-stays
+ A widget that takes the focus is scrolled into view. At a click on a widget that was only partly visible (a
+ button, a check box, an entry), the view moved at the press, and the click could land elsewhere. It does not
+ scroll when the focus moves because of a press of a button or a touch; with the keyboard, or when the program
+ moves the focus itself, it is as before.
+--- a/gtk/gtkcontainer.c
++++ b/gtk/gtkcontainer.c
+@@ -2672,6 +2672,53 @@
+   *vexpand_p = data.vexpand;
+ }
+ 
++/* Whether the antibody gtk-click-stays is turned off: named in ANTIBODY_DISABLE (separated by commas) or on a
++ * line of /etc/antibody/disabled or ~/.config/antibody/disabled. */
++static gboolean
++antibody_click_stays_off (void)
++{
++  gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                      g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++  GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++  gboolean off = FALSE;
++  gchar **names, *text;
++  gint i;
++
++  for (i = 0; i < 2; i++)
++    {
++      if (g_file_get_contents (files[i], &text, NULL, NULL))
++        {
++          g_string_append_printf (all, ",%s", text);
++          g_free (text);
++        }
++      g_free (files[i]);
++    }
++  g_strdelimit (all->str, "\n", ',');
++  names = g_strsplit (all->str, ",", -1);
++  for (i = 0; names[i] != NULL; i++)
++    off = off || g_strcmp0 (g_strstrip (names[i]), "gtk-click-stays") == 0;
++  g_strfreev (names);
++  g_string_free (all, TRUE);
++  return off;
++}
++
++
++/* Whether the focus moves because of a press of a button or a touch: the widget is then under
++ * the pointer, and scrolling to show all of it would move it away. */
++static gboolean
++antibody_focus_from_press (void)
++{
++  GdkEvent *event = gtk_get_current_event ();
++  gboolean press;
++
++  if (event == NULL)
++    return FALSE;
++  press = event->type == GDK_BUTTON_PRESS || event->type == GDK_TOUCH_BEGIN;
++  gdk_event_free (event);
++
++  return press && !antibody_click_stays_off ();
++}
++
+ static void
+ gtk_container_real_set_focus_child (GtkContainer     *container,
+                                     GtkWidget        *child)
+@@ -2695,7 +2742,7 @@
+     }
+ 
+   /* Check for h/v adjustments and scroll to show the focus child if possible */
+-  if (priv->focus_child)
++  if (priv->focus_child && !antibody_focus_from_press ())
+     {
+       GtkAdjustment *hadj;
+       GtkAdjustment *vadj;

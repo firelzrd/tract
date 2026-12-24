@@ -1,0 +1,1 @@
+The settings of removable drives and media reset each tab, or all of them, to the defaults of the system, each asked first (antibody settings-reset, can be turned off at run time). A command left with no value after a reset no longer makes the settings dialog crash. The patches name their author and license on top.

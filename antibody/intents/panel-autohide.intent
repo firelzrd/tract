@@ -1,0 +1,31 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=Hide the panel at once, without animation, and bring it back when nothing is over it
+Title[ja]=パネルを瞬時に、アニメーションなしで隠し、何も重ならなくなったら戻す
+Antibodies=panel-autohide-at-once;panel-recheck-frame-extents;panel-show-without-active-window;panel-strip-click
+Restart=xfce4-panel -r
+
+[panel-autohide-at-once]
+Description=A window over the panel hides it at once, also while dragged; no slide; no strip at the edge
+Description[ja]=ウィンドウが重なると引きずり中でも即座に隠す、スライドしない、端に帯を描かない
+Kind=patch
+Fix=patches/xfce4-panel/autohide-at-once.patch
+
+[panel-recheck-frame-extents]
+Description=After a window near the panel was restored from maximized, the panel stayed hidden until the window was moved
+Description[ja]=パネルの近くのウィンドウを最大化から戻すと、ウィンドウを動かすまでパネルが隠れたままだった
+Kind=patch
+Fix=patches/xfce4-panel/stale-autohide.patch
+
+[panel-show-without-active-window]
+Description=When the active window was closed and no other became active, the panel stayed hidden
+Description[ja]=アクティブなウィンドウを閉じて他が何もアクティブにならないと、パネルが隠れたままだった
+Kind=patch
+Fix=patches/xfce4-panel/stale-autohide.patch
+
+[panel-strip-click]
+Description=A click on the strip of a hidden panel shows the panel and clicks what is under the pointer there, so that the pointer thrown into the corner opens the start menu with one click even while the panel hides; before, the click only brought the panel back
+Description[ja]=隠れているパネルの帯をクリックすると、パネルが出て、ポインターの下にあるものがそのままクリックされる。パネルが隠れていても、ポインターを角に投げて 1 回クリックすればスタートメニューが開く。元はクリックしてもパネルが出てくるだけだった
+Kind=patch
+Fix=patches/xfce4-panel/strip-click.patch

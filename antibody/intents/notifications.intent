@@ -1,0 +1,32 @@
+[Intent]
+Program=Notifications
+Program[ja]=通知
+Title=Notifications that do not get in the way
+Title[ja]=邪魔をしない通知
+Antibodies=notify-panel-area;panel-area;notify-fullscreen-dnd;notify-gentle-exit
+Restart=Log out and in
+Restart[ja]=ログインし直す
+
+[notify-panel-area]
+Description=Notifications are placed off the panel, also off one that is hidden
+Description[ja]=通知はパネルを避けて出る。隠れているパネルの場所も避ける
+Kind=patch
+Fix=patches/xfce4-notifyd/xfce4-notifyd-quiet-and-placed.patch
+
+[panel-area]
+Description=The panel says where it comes up, which a hidden panel did not, so that notifications can stay off it
+Description[ja]=パネルが出てくる場所を知らせる。隠れたパネルの場所は元は分からなかった
+Kind=patch
+Fix=patches/xfce4-panel/xfce4-panel-areas-and-popups.patch
+
+[notify-fullscreen-dnd]
+Description=No notifications while a full screen window covers their monitor (urgent ones still come up); they are kept in the log
+Description[ja]=通知を出すモニターを全画面表示が覆っている間は通知を出さない(緊急のものは出す)。通知はログに残る
+Kind=patch
+Fix=patches/xfce4-notifyd/xfce4-notifyd-quiet-and-placed.patch
+
+[notify-gentle-exit]
+Description=A notification gets a little paler before it goes and slides away, hovering over it or new words keep it, and the ones after it slide into the gap after a moment
+Description[ja]=通知は少し薄くなってから右へ滑って消える。マウスを置くか文面が書き換わると延長する。消えた跡は少しおいてから後続の通知がなめらかに詰める
+Kind=patch
+Fix=patches/xfce4-notifyd/xfce4-notifyd-z-gentle-exit.patch

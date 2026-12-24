@@ -1,0 +1,128 @@
+# The boot splash of @NAME@. The frames are made by distro/logo/nap/make.py at 25 per second; this function is called
+# 50 times per second. Frames before LOOP are shown once, at the start; from LOOP on they repeat without a seam.
+FRAMES = @FRAMES@;
+LOOP = @LOOP@;
+
+Window.SetBackgroundTopColor(0.16863, 0.16863, 0.18039);      # #2b2b2e, as in the frames
+Window.SetBackgroundBottomColor(0.16863, 0.16863, 0.18039);
+center_x = Window.GetX() + Window.GetWidth() / 2;
+center_y = Window.GetY() + Window.GetHeight() / 2;
+
+frame = 0;
+if (Plymouth.GetMode() != "boot") frame = LOOP;               # no entrance when the machine goes down
+half = 0;
+logo = Sprite();
+# no global variable may be called "image": Sprite() without a picture would take it
+first = Image("f" + frame + ".png");
+size = first.GetWidth();
+height = first.GetHeight();
+logo.SetPosition(Math.Int(center_x - size / 2), Math.Int(center_y - height / 2), 0);
+logo.SetImage(first);
+below = center_y + height / 2 + 24;
+
+# the end, once the system is nearly up: the + settle at their places in the logo, and all is still.
+# @ID@-splash-end.service gives the sign; nothing waits for this, and its last picture stays until the login screen comes
+END = @END@;
+FADE = @FADE@;            # the first ones are laid over the moving picture with growing opacity
+ending = -1;
+over = Sprite();
+over.SetPosition(logo.GetX(), logo.GetY(), 5);
+# then, when all is still, the words come out under it: they fade in as they rise a little
+WORD = 8;                 # frames, 0.32 s
+word_image = Image("word.png");
+word = Sprite(word_image);
+word_x = Math.Int(center_x - word_image.GetWidth() / 2);
+word.SetPosition(word_x, Math.Int(below), 5);
+word.SetOpacity(0);
+worded = 0;
+fun show_word(t) {        # t from 0 to 1
+    word.SetOpacity(t);
+    word.SetPosition(word_x, Math.Int(below + 10 * (1 - t) * (1 - t)), 5);
+}
+fun update_status(status) {
+    if (status == "@ID@-end" && global.ending < 0 && Plymouth.GetMode() == "boot") global.ending = 0;
+}
+Plymouth.SetUpdateStatusFunction(update_status);
+
+fun refresh() {
+    global.half = 1 - global.half;
+    if (global.half) return;
+    # not before 1.6 s: a short look at the nap first
+    if (global.ending >= 0 && global.ending < END && global.frame >= 40) {
+        over.SetImage(Image("end" + global.ending + ".png"));
+        if (global.ending < FADE) over.SetOpacity((global.ending + 1) / FADE);
+        else over.SetOpacity(1);
+        global.ending++;
+    }
+    if (global.ending >= END && global.worded < WORD) {
+        global.worded++;
+        show_word(global.worded / WORD);
+    }
+    if (global.ending >= FADE) return;                        # covered: the moving picture is not seen any more
+    global.frame++;
+    if (global.frame >= FRAMES) global.frame = LOOP;
+    logo.SetImage(Image("f" + global.frame + ".png"));        # read again each time: all at once would take 23 MB
+}
+Plymouth.SetRefreshFunction(refresh);
+# the last picture stays on the screen until the login screen comes: if the splash is told to go before the words
+# are out, it goes with them all there
+fun on_quit() {
+    if (global.ending >= 0 && global.worded < WORD) { global.worded = WORD; show_word(1); }
+}
+Plymouth.SetQuitFunction(on_quit);
+
+# the password of an encrypted disk: a lock and a field, so that it is clear without any font too
+entry_image = Image("entry.png");
+bullet_image = Image("bullet.png");
+entry = Sprite(entry_image);
+entry.SetPosition(Math.Int(center_x - entry_image.GetWidth() / 2), Math.Int(below + 30), 10);
+entry.SetOpacity(0);
+prompt = Sprite();
+bullets[0] = NULL;
+shown = 0;
+
+fun clear_bullets() {
+    for (i = 0; i < global.shown; i++) bullets[i] = NULL;
+    global.shown = 0;
+}
+fun ask_password(text, count) {
+    entry.SetOpacity(1);
+    label = Image.Text(text, 0.91, 0.91, 0.92);
+    prompt.SetImage(label);
+    prompt.SetPosition(Math.Int(center_x - label.GetWidth() / 2), Math.Int(below), 10);
+    prompt.SetOpacity(1);
+    clear_bullets();
+    for (i = 0; i < count && i < 18; i++) {
+        bullets[i] = Sprite(bullet_image);
+        bullets[i].SetPosition(entry.GetX() + 46 + i * 14, Math.Int(entry.GetY() + (entry_image.GetHeight() - bullet_image.GetHeight()) / 2), 11);
+        global.shown = i + 1;
+    }
+}
+Plymouth.SetDisplayPasswordFunction(ask_password);
+
+fun back_to_normal() {
+    entry.SetOpacity(0);
+    prompt.SetOpacity(0);
+    clear_bullets();
+}
+Plymouth.SetDisplayNormalFunction(back_to_normal);
+
+# messages, such as of a check of the disks: one line at the bottom. "keys:" and "fsckd-cancel-msg:" are marks for the theme
+message = Sprite();
+fun length(text) {
+    i = 0;
+    while (String(text).CharAt(i)) i++;
+    return i;
+}
+fun show_message(text) {
+    if (!text) { message.SetOpacity(0); return; }
+    if (String(text).SubString(0, 5) == "keys:") text = String(text).SubString(5, length(text));
+    if (String(text).SubString(0, 17) == "fsckd-cancel-msg:") text = String(text).SubString(17, length(text));
+    label = Image.Text(text, 0.75, 0.75, 0.77);
+    message.SetImage(label);
+    message.SetPosition(Math.Int(center_x - label.GetWidth() / 2), Math.Int(Window.GetY() + Window.GetHeight() - label.GetHeight() - 40), 10);
+    message.SetOpacity(1);
+}
+fun hide_message(text) { message.SetOpacity(0); }
+Plymouth.SetMessageFunction(show_message);
+Plymouth.SetHideMessageFunction(hide_message);

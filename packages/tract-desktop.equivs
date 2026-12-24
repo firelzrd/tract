@@ -1,0 +1,18 @@
+Section: metapackages
+Package: tract-desktop
+Version: 0.89
+Maintainer: local <local@localhost>
+Architecture: all
+Depends: antibody-chromium-wheel (>= 0.5), desktop-appearance (>= 5.5.7+mod3), zorin-auto-theme (>= 1.4.3+1+mod1), celluloid (>= 0.29-3+mod1), mate-polkit (>= 1.26.1-6+mod1), winetricks (>= 20260125-0tract1), mission-center, gnome-software, gnome-software-plugin-flatpak, gnome-software-plugin-snap, im-config, tract-repository (>= 0.3), antibodies (>= 0.59), keyboard-remapper (>= 1.0.0), jed, seahorse, mate-user-admin, libgtk-3-0t64 (>= 3.24.52-0ubuntu1+mod4), libgtk-4-1 (>= 4.22.4+ds-0ubuntu0.2+mod7), menulibre, nautilus (>= 1:50.2.2-0ubuntu0.2+mod4), xfdesktop4 (>= 4.20.1-1ubuntu2+mod4), xfce4-panel (>= 4.20.7-1+mod12), xfce4-pulseaudio-plugin (>= 0.5.1-1+mod8), xfce4-power-manager-plugins (>= 4.20.0-1build1+mod5), xfce4-power-manager (>= 4.20.0-1build1+mod5), xfce4-notifyd (>= 0.9.7-2build1+mod6), xfce4-indicator-plugin (>= 2.4.2-1build3+mod4), libxfce4ui-2-0 (>= 4.20.2-1+mod2), xfce4-screensaver (>= 4.20.1-1build1+mod2), thunar-volman (>= 4.20.0-1build1+mod2), fluent-gtk-theme (>= 2025.12.10+mod4), xfce-lite-tweaks (>= 0.3.11), deskset (>= 0.3), fonts-ud-gothic-tight, libadwaita-1-0 (>= 1.9.1-0ubuntu0.2+mod5), xserver-xorg-menuclick (>= 0.3), roxterm, xfwm4 (>= 4.20.0-1build1+resize43), xfce4-settings (>= 4.20.1-1ubuntu2+mod4), xfce4-docklike-plugin (>= 0.5.1-2+mod7), zorin-os-lite-default-settings (>= 18.2+mod32), zorin-os-wallpapers, zorin-agent-geoclue2, xfce4-zorinmenulite-plugin (>= 1.1.5+mod10), zorin-appgrid-lite, xfce4-zorinappgridlite-plugin, zorin-appearance-layouts-support, zorin-appearance-layouts-xfce-core, zorin-desktop-themes, zorin-icon-themes, zorin-sound-theme, zorin-additional-hicolor-icons, xfce4-session, xfconf, thunar (>= 4.20.7-1+mod3), thunar-volman, thunar-archive-plugin, xfce4-notifyd, xfce4-pulseaudio-plugin, xfce4-indicator-plugin, xfce4-screenshooter, xfce4-taskmanager, xfce4-appfinder, lightdm, lightdm-gtk-greeter, gnome-text-editor, ristretto, pavucontrol, network-manager-gnome, blueman, mugshot
+Conflicts: vim, vim-runtime, vim-tiny, neovim, zorin-lite-mod-desktop
+Replaces: zorin-lite-mod-desktop
+Postinst: tract-desktop.postinst
+Postrm: tract-desktop.postrm
+Files: applications/antibody-user-admin.desktop /usr/share/applications/
+ system/install-defaults /usr/libexec/antibody/
+ system/61antibody-xdg-path /etc/X11/Xsession.d/
+ terminal/helpers/roxterm.desktop /usr/share/xfce4/helpers/
+ zorin-applications/org.gnome.Nautilus.desktop /usr/share/zorin-os-lite/applications/
+Recommends: tract-japanese, brave-origin, preload-ng (>= 0.4.0)
+Description: The desktop of TRACT (Zorin OS Lite desktop on Ubuntu 26.04)
+ Installs the ported Zorin OS Lite desktop with an improved Xfce.

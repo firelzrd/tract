@@ -1,0 +1,20 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of gtk+3.0
+diff -ru a/gdk/x11/gdkdnd-x11.c b/gdk/x11/gdkdnd-x11.c
+--- a/gdk/x11/gdkdnd-x11.c	2026-12-20 14:11:56.662417694 +0900
++++ b/gdk/x11/gdkdnd-x11.c	2026-12-20 14:11:56.708416095 +0900
+@@ -2946,7 +2946,13 @@
+   GdkWindow *dest_window;
+   GdkDragProtocol protocol;
+ 
+-  gdk_drag_get_current_actions (mods, GDK_BUTTON_PRIMARY, x11_context->actions,
++  /* A drag with the right or the middle button asks at the drop what to do, when the source
++   * allows it. The button was always taken for the left one here. */
++  gdk_drag_get_current_actions (mods,
++                                (mods & GDK_BUTTON1_MASK) ? GDK_BUTTON_PRIMARY :
++                                (mods & GDK_BUTTON3_MASK) ? GDK_BUTTON_SECONDARY :
++                                (mods & GDK_BUTTON2_MASK) ? GDK_BUTTON_MIDDLE : GDK_BUTTON_PRIMARY,
++                                x11_context->actions,
+                                 &action, &possible_actions);
+ 
+   gdk_drag_find_window_for_screen (context,

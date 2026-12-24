@@ -1,0 +1,15 @@
+[Desktop Entry]
+# The menu entry of mate-user-admin is for MATE only (OnlyShowIn=MATE); this one shows it in Xfce,
+# in the menu and in the Settings Manager.
+Type=Application
+Name=Users and Groups
+Name[ja]=ユーザーとグループ
+Comment=Add and remove users, change their passwords and groups
+Comment[ja]=ユーザーの追加と削除、パスワードやグループの変更
+Exec=mate-user-admin
+Icon=system-users
+Terminal=false
+StartupNotify=true
+Categories=GTK;Settings;System;X-XFCE-SettingsDialog;X-XFCE-SystemSettings;
+Keywords=user;users;account;group;password;
+Keywords[ja]=ユーザー;アカウント;グループ;パスワード;

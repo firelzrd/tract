@@ -1,0 +1,281 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of xfce4-docklike-plugin
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-18 03:55:02.266077511 +0900
++++ b/po/ja.po	2026-12-18 03:58:14.560541550 +0900
+@@ -239,3 +239,10 @@
+ #: src/_dialogs.ui:553
+ msgid "Keyboard hotkeys"
+ msgstr "キーボードショートカット"
++
++#. Antibody dock-peek-delay
++msgid "_Delay before the window list appears (milliseconds):"
++msgstr "ウィンドウ一覧を出すまでの時間 (ミリ秒)(_D):"
++
++msgid "While the list of another button is open, the list follows the pointer at once."
++msgstr "ほかのボタンの一覧が開いているときは、待たずにポインターの先の一覧に切り替わります。"
+diff -ruN a/src/Group.cpp b/src/Group.cpp
+--- a/src/Group.cpp	2026-12-18 03:55:02.274164714 +0900
++++ b/src/Group.cpp	2026-12-18 03:57:54.902645347 +0900
+@@ -18,6 +18,13 @@
+ 
+ #include "Antibody.hpp"
+ #include "Group.hpp"
++#include "Dock.hpp"
++#include "Settings.hpp"
++#ifdef ENABLE_X11
++#include <X11/Xlib.h>
++#include <X11/extensions/XInput2.h>
++#include <gdk/gdkx.h>
++#endif
+ 
+ static GtkTargetEntry entries[1] = {{(gchar*)"application/docklike_group", 0, 0}};
+ static GtkTargetList* targetList = gtk_target_list_new(entries, 1);
+@@ -198,6 +205,17 @@
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventCrossing* event, Group* me) {
+ 			Help::Gtk::cssClassAdd(me->mButton, "hover_group");
+ 			me->mLeaveTimeout.stop();
++			if (antibody_disabled("dock-peek-delay"))
++				me->mMenuShowTimeout.mDuration = 90;
++			else
++			{
++				// the list of another button is open: follow the pointer at once
++				bool shown = false;
++				Dock::mGroups.forEach([&shown](std::pair<std::shared_ptr<AppInfo>, std::shared_ptr<Group>> g) -> void {
++					shown = shown || g.second->mGroupMenu.mVisible;
++				});
++				me->mMenuShowTimeout.mDuration = shown ? 0 : (uint)Settings::menuShowDelay;
++			}
+ 			me->mMenuShowTimeout.start();
+ 
+ 			if (Settings::showPreviews)
+@@ -806,8 +824,109 @@
+ 	}
+ }
+ 
++#ifdef ENABLE_X11
++// Antibody dock-hide-peek-on-press: a press outside the dock and its window list (on the start button, say,
++// which is another program) or any key closes the list at once. The presses of the other programs are seen as
++// XInput 2 raw events, on a connection of our own.
++namespace
++{
++	Display* sWatchDisplay = nullptr;
++	int sXiOpcode = 0;
++
++	bool insideWindow(GtkWidget* widget, int x, int y)
++	{
++		GdkWindow* window = widget != nullptr ? gtk_widget_get_window(widget) : nullptr;
++		GtkAllocation a;
++		int ox, oy, scale;
++
++		if (window == nullptr || !gtk_widget_get_mapped(widget))
++			return false;
++		gdk_window_get_origin(window, &ox, &oy);
++		gtk_widget_get_allocation(widget, &a);
++		if (!gtk_widget_get_has_window(widget))
++		{
++			ox += a.x;
++			oy += a.y;
++		}
++		scale = gdk_window_get_scale_factor(window);
++		return x >= ox * scale && x < (ox + a.width) * scale && y >= oy * scale && y < (oy + a.height) * scale;
++	}
++
++	void closeLists(bool key)
++	{
++		Window root, child;
++		int x = 0, y = 0, wx, wy;
++		unsigned int mask;
++
++		XQueryPointer(sWatchDisplay, DefaultRootWindow(sWatchDisplay), &root, &child, &x, &y, &wx, &wy, &mask);
++		Dock::mGroups.forEach([key, x, y](std::pair<std::shared_ptr<AppInfo>, std::shared_ptr<Group>> g) -> void {
++			Group* group = g.second.get();
++
++			if (!group->mGroupMenu.mVisible)
++				return;
++			if (!key && (insideWindow(Dock::mBox, x, y) || insideWindow(group->mGroupMenu.mWindow, x, y)))
++				return;
++			group->mLeaveTimeout.stop();
++			group->mMenuShowTimeout.stop();
++			group->mGroupMenu.mMouseHover = false;
++			group->mGroupMenu.hide();
++		});
++	}
++
++	gboolean watchReady(GIOChannel* channel, GIOCondition condition, gpointer data)
++	{
++		bool press = false, key = false;
++
++		while (XPending(sWatchDisplay))
++		{
++			XEvent event;
++
++			XNextEvent(sWatchDisplay, &event);
++			if (event.type == GenericEvent && event.xcookie.extension == sXiOpcode)
++			{
++				press = press || event.xcookie.evtype == XI_RawButtonPress;
++				key = key || event.xcookie.evtype == XI_RawKeyPress;
++			}
++		}
++		if (press || key)
++			closeLists(key);
++		return G_SOURCE_CONTINUE;
++	}
++
++	void watchPresses()
++	{
++		static bool tried = false;
++		int event, error, major = 2, minor = 2;
++		unsigned char bits[XIMaskLen(XI_LASTEVENT)] = {0};
++		XIEventMask mask = {XIAllMasterDevices, sizeof(bits), bits};
++
++		if (tried || antibody_disabled("dock-hide-peek-on-press") || !GDK_IS_X11_DISPLAY(gdk_display_get_default()))
++			return;
++		tried = true;
++		sWatchDisplay = XOpenDisplay(gdk_display_get_name(gdk_display_get_default()));
++		if (sWatchDisplay == nullptr)
++			return;
++		if (!XQueryExtension(sWatchDisplay, "XInputExtension", &sXiOpcode, &event, &error)
++			|| XIQueryVersion(sWatchDisplay, &major, &minor) != Success)
++		{
++			XCloseDisplay(sWatchDisplay);
++			sWatchDisplay = nullptr;
++			return;
++		}
++		XISetMask(bits, XI_RawButtonPress);
++		XISetMask(bits, XI_RawKeyPress);
++		XISelectEvents(sWatchDisplay, DefaultRootWindow(sWatchDisplay), &mask, 1);
++		XFlush(sWatchDisplay);
++		g_io_add_watch(g_io_channel_unix_new(ConnectionNumber(sWatchDisplay)), G_IO_IN, watchReady, nullptr);
++	}
++} // namespace
++#endif
++
+ void Group::onMouseEnter()
+ {
++#ifdef ENABLE_X11
++	watchPresses();
++#endif
+ 	Dock::mGroups.forEach([this](std::pair<std::shared_ptr<AppInfo>, std::shared_ptr<Group>> g) -> void {
+ 		if (&(g.second->mGroupMenu) != &(this->mGroupMenu))
+ 			g.second->mGroupMenu.mGroup->onMouseLeave();
+diff -ruN a/src/GroupMenuItem.cpp b/src/GroupMenuItem.cpp
+--- a/src/GroupMenuItem.cpp	2026-12-18 03:55:02.266452151 +0900
++++ b/src/GroupMenuItem.cpp	2026-12-18 04:07:20.881579116 +0900
+@@ -21,6 +21,7 @@
+ #include <libxfce4windowing/xfw-x11.h>
+ #endif
+ 
++#include "Antibody.hpp"
+ #include "GroupMenuItem.hpp"
+ 
+ static GtkTargetEntry entries[1] = {{(gchar*)"any", 0, 0}};
+@@ -102,6 +103,25 @@
+ 		}),
+ 		this);
+ 
++	// Antibody dock-middle-click-close: a middle click on a window of the list closes it, as in the other
++	// desktops; it is done on the release over the item, so that moving away before releasing cancels it
++	if (!antibody_disabled("dock-middle-click-close"))
++	{
++		gtk_widget_add_events(GTK_WIDGET(mItem), GDK_BUTTON_RELEASE_MASK);
++		g_signal_connect(G_OBJECT(mItem), "button-release-event",
++			G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* event, GroupMenuItem* me) {
++				GtkAllocation a;
++
++				if (event->button != GDK_BUTTON_MIDDLE)
++					return false;
++				gtk_widget_get_allocation(widget, &a);
++				if (event->x >= 0 && event->y >= 0 && event->x < a.width && event->y < a.height)
++					Xfw::close(me->mGroupWindow, event->time);
++				return true;
++			}),
++			this);
++	}
++
+ 	g_signal_connect(G_OBJECT(mItem), "enter-notify-event",
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventCrossing* event, GroupMenuItem* me) {
+ 			if (event->state & GDK_BUTTON1_MASK)
+diff -ruN a/src/Settings.cpp b/src/Settings.cpp
+--- a/src/Settings.cpp	2026-12-18 03:55:02.266544661 +0900
++++ b/src/Settings.cpp	2026-12-18 03:57:54.902304600 +0900
+@@ -52,6 +52,7 @@
+ 	State<int> dockSize;
+ 	State<double> previewScale;
+ 	State<int> previewSleep;
++	State<int> menuShowDelay;
+ 
+ 	void init()
+ 	{
+@@ -288,6 +289,15 @@
+ 				g_key_file_set_integer(mFile.get(), "user", "previewSleep", _previewSleep);
+ 				saveFile();
+ 			});
++
++		// a little longer than the 90 ms of before, so that passing over the dock does not open it
++		menuShowDelay.setup(g_key_file_has_key(file, "user", "menuShowDelay", nullptr)
++				? CLAMP(g_key_file_get_integer(file, "user", "menuShowDelay", nullptr), 0, 2000)
++				: 300,
++			[](int _menuShowDelay) -> void {
++				g_key_file_set_integer(mFile.get(), "user", "menuShowDelay", _menuShowDelay);
++				saveFile();
++			});
+ 	}
+ 
+ 	void finalize()
+diff -ruN a/src/Settings.hpp b/src/Settings.hpp
+--- a/src/Settings.hpp	2026-12-18 03:55:02.266554850 +0900
++++ b/src/Settings.hpp	2026-12-18 03:57:54.901736835 +0900
+@@ -68,6 +68,8 @@
+ 	extern State<int> dockSize;
+ 	extern State<double> previewScale;
+ 	extern State<int> previewSleep;
++	// Antibody dock-peek-delay: milliseconds before the window list of a hovered button appears
++	extern State<int> menuShowDelay;
+ }; // namespace Settings
+ 
+ #endif // SETTINGS_HPP
+diff -ruN a/src/SettingsDialog.cpp b/src/SettingsDialog.cpp
+--- a/src/SettingsDialog.cpp	2026-12-18 03:55:02.266563736 +0900
++++ b/src/SettingsDialog.cpp	2026-12-18 03:58:10.524098383 +0900
+@@ -16,6 +16,7 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "Antibody.hpp"
+ #include "SettingsDialog.hpp"
+ #include "Plugin.hpp"
+ #ifdef ENABLE_X11
+@@ -127,6 +128,32 @@
+ 			gtk_widget_hide(GTK_WIDGET(showPreviews));
+ 		}
+ 
++		// Antibody dock-peek-delay: the time before the window list of a hovered button appears
++		if (!antibody_disabled("dock-peek-delay"))
++		{
++			GtkWidget* grid = gtk_widget_get_parent(GTK_WIDGET(showPreviews));
++			GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
++			GtkWidget* label = gtk_label_new_with_mnemonic(_("_Delay before the window list appears (milliseconds):"));
++			GtkWidget* spin = gtk_spin_button_new_with_range(0, 2000, 50);
++
++			gtk_widget_set_tooltip_text(row, _("While the list of another button is open, the list follows the pointer at once."));
++			gtk_label_set_mnemonic_widget(GTK_LABEL(label), spin);
++			gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), Settings::menuShowDelay);
++			g_signal_connect(spin, "value-changed",
++				G_CALLBACK(+[](GtkSpinButton* _spin) {
++					Settings::menuShowDelay.set(gtk_spin_button_get_value_as_int(_spin));
++				}),
++				nullptr);
++			gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
++			gtk_box_pack_start(GTK_BOX(row), spin, FALSE, FALSE, 0);
++			gtk_widget_show_all(row);
++			if (GTK_IS_GRID(grid))
++			{
++				gtk_grid_insert_next_to(GTK_GRID(grid), GTK_WIDGET(showPreviews), GTK_POS_BOTTOM);
++				gtk_grid_attach_next_to(GTK_GRID(grid), row, GTK_WIDGET(showPreviews), GTK_POS_BOTTOM, 1, 1);
++			}
++		}
++
+ 		GObject* showWindowCount = gtk_builder_get_object(builder, "c_showWindowCount");
+ 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(showWindowCount), Settings::showWindowCount);
+ 		g_signal_connect(showWindowCount, "toggled",

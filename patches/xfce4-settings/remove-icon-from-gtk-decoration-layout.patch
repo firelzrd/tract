@@ -1,0 +1,62 @@
+Author: Zorin Group (from Zorin OS); Masahito Suzuki <firelzrd@gmail.com> (the changes to it)
+License: GPL-2+, that of xfce4-settings
+diff -u a/xfsettingsd/gtk-decorations.c b/xfsettingsd/gtk-decorations.c
+--- a/xfsettingsd/gtk-decorations.c
++++ b/xfsettingsd/gtk-decorations.c
+@@ -29,6 +29,45 @@
+ 
+ #define DEFAULT_LAYOUT "O|HMC"
+ 
++
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
+ static void
+ xfce_decorations_helper_finalize (GObject *object);
+ static void
+@@ -116,7 +155,9 @@
+ 
+             if (value[i] == 'O')
+             {
+-                if (left_side)
++                if (!antibody_disabled ("settings-no-icon-in-gtk-decoration-layout"))
++                    join = g_string_append (join, "menu");
++                else if (left_side)
+                     join = g_string_append (join, "icon,menu");
+                 else
+                     join = g_string_append (join, "menu,icon");

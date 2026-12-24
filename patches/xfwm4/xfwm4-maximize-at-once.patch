@@ -1,0 +1,197 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-maximize-at-once: maximizing, restoring and tiling show the old picture, then the new one.
+
+The window was moved and sized before the program had drawn it at the new size, so for a moment it stuck to the
+top left with its old content. The screen is now held until the program says it has drawn (the counter of
+_NET_WM_SYNC_REQUEST), at most 250 ms. A program without that counter behaves as before.
+
+--- a/src/client.c
++++ b/src/client.c
+@@ -3862,6 +3862,25 @@
+             (wc->width >= c->size->min_width) && (wc->width <= c->size->max_width));
+ }
+ 
++/* Antibody xfwm4-maximize-at-once: before giving a window its new size (maximized, snapped, or back), have the screen
++ * stay as it is until the application says that it has drawn at that size (a quarter of a second at most). Not when
++ * only the place changes: there is nothing to draw then, and no answer would come */
++static void
++clientHoldUntilDrawn (Client *c)
++{
++#ifdef HAVE_XSYNC
++    if (c->screen_info->display_info->have_xsync && c->xsync_counter && FLAG_TEST (c->flags, CLIENT_FLAG_XSYNC_ENABLED)
++        && !FLAG_TEST (c->flags, CLIENT_FLAG_XSYNC_WAITING)
++        && (c->width != c->applied_geometry.width || c->height != c->applied_geometry.height)
++        && !antibody_disabled ("xfwm4-maximize-at-once"))
++    {
++        compositorHold (c->screen_info, c->frame, 250);
++        clientXSyncRequest (c);
++        c->held_xsync_value = c->next_xsync_value;
++    }
++#endif /* HAVE_XSYNC */
++}
++
+ gboolean
+ clientToggleMaximized (Client *c, int mode, gboolean restore_position)
+ {
+@@ -3921,6 +3940,13 @@
+     /* 1) Compute the new state */
+     clientNewMaxState (c, &wc, mode);
+ 
++    /* Antibody xfwm4-maximize-at-once: a window with its own shadows drops them when maximized; sized with no margins
++     * at once, instead of too large first and again when it says that they are gone */
++    if (FLAG_TEST_ALL (c->flags, CLIENT_FLAG_MAXIMIZED) && !antibody_disabled ("xfwm4-maximize-at-once"))
++    {
++        FLAG_UNSET (c->flags, CLIENT_FLAG_HAS_FRAME_EXTENTS);
++    }
++
+     /* 2) Compute the new size, based on the state */
+     if (!clientNewMaxSize (c, &wc, rect))
+     {
+@@ -3951,6 +3977,7 @@
+             /* It's a shame, we are configuring the same client twice in a row */
+             clientUnshade (c);
+         }
++        clientHoldUntilDrawn (c);
+         clientReconfigure (c, CFG_FORCE_REDRAW);
+     }
+     /* Do not update the state while moving/resizing, CSD windows may resize */
+@@ -4253,6 +4280,7 @@
+                             frameBottom (c));
+ 
+         clientSetNetActions (c);
++        clientHoldUntilDrawn (c);
+         clientReconfigure (c, CFG_FORCE_REDRAW);
+     }
+     /* Do not update the state while moving/resizing, CSD windows may resize */
+--- a/src/client.h
++++ b/src/client.h
+@@ -380,6 +380,8 @@
+     XSyncCounter xsync_counter;
+     XSyncValue xsync_value;
+     XSyncValue next_xsync_value;
++    /* Antibody xfwm4-maximize-at-once: the value that answers the request the screen is waiting for */
++    XSyncValue held_xsync_value;
+     guint xsync_timeout_id;
+ #endif /* HAVE_XSYNC */
+ };
+--- a/src/compositor.c
++++ b/src/compositor.c
+@@ -2736,6 +2736,13 @@
+ #warning GL_SIGNALED not supported by libepoxy, please update your version of libepoxy
+ #endif
+ #endif /* HAVE_EPOXY */
++    /* Antibody xfwm4-maximize-at-once: the screen stays as it was until the window has been drawn at its new size;
++     * compositorRelease() asks for the repaint */
++    if (screen_info->compositor_hold_id != 0)
++    {
++        return FALSE;
++    }
++
+     display_info = screen_info->display_info;
+     damage = screen_info->allDamage;
+     if (damage)
+@@ -2827,6 +2834,17 @@
+     }
+ }
+ 
++static gboolean
++compositor_hold_over (gpointer data)
++{
++    ScreenInfo *screen_info = data;
++
++    screen_info->compositor_hold_id = 0;
++    add_repair (screen_info);
++
++    return FALSE;
++}
++
+ static void
+ add_damage (ScreenInfo *screen_info, XserverRegion damage)
+ {
+@@ -4537,6 +4555,35 @@
+     return None;
+ }
+ 
++/* Antibody xfwm4-maximize-at-once: stop painting for at most ms milliseconds */
++void
++compositorHold (ScreenInfo *screen_info, Window window, guint ms)
++{
++#ifdef HAVE_COMPOSITOR
++    g_return_if_fail (screen_info != NULL);
++
++    if (screen_info->compositor_active && screen_info->compositor_hold_id == 0)
++    {
++        screen_info->compositor_hold_window = window;
++        screen_info->compositor_hold_id = g_timeout_add (ms, compositor_hold_over, screen_info);
++    }
++#endif /* HAVE_COMPOSITOR */
++}
++
++void
++compositorRelease (ScreenInfo *screen_info, Window window)
++{
++#ifdef HAVE_COMPOSITOR
++    g_return_if_fail (screen_info != NULL);
++
++    if (screen_info->compositor_hold_id != 0 && screen_info->compositor_hold_window == window)
++    {
++        g_source_remove (screen_info->compositor_hold_id);
++        compositor_hold_over (screen_info);
++    }
++#endif /* HAVE_COMPOSITOR */
++}
++
+ void
+ compositorHandleEvent (DisplayInfo *display_info, XEvent *ev)
+ {
+--- a/src/compositor.h
++++ b/src/compositor.h
+@@ -78,4 +78,10 @@
+                                                                  vblankMode);
+ 
+ 
++void                     compositorHold                         (ScreenInfo *,
++                                                                 Window,
++                                                                 guint);
++void                     compositorRelease                      (ScreenInfo *,
++                                                                 Window);
++
+ #endif /* INC_COMPOSITOR_H */
+--- a/src/screen.h
++++ b/src/screen.h
+@@ -217,6 +217,9 @@
+     gboolean damages_pending;
+ 
+     guint compositor_timeout_id;
++    /* Antibody xfwm4-maximize-at-once: nothing is painted while this timer runs */
++    guint compositor_hold_id;
++    Window compositor_hold_window;
+ 
+     XTransform transform;
+     gboolean zoomed;
+--- a/src/xsync.c
++++ b/src/xsync.c
+@@ -25,6 +25,7 @@
+ #endif
+ 
+ #include "xsync.h"
++#include "compositor.h"
+ 
+ #ifdef HAVE_XSYNC
+ 
+@@ -316,6 +317,14 @@
+     g_return_if_fail (c != NULL);
+     TRACE ("client \"%s\" (0x%lx)", c->name, c->window);
+ 
++    /* Antibody xfwm4-maximize-at-once: this is called each time the counter moves. The application has drawn at the new
++     * size once it reaches the value asked for, and, with the extended counter, is even (a finished frame) */
++    if (!XSyncValueLessThan (value, c->held_xsync_value)
++        && (!FLAG_TEST (c->flags, CLIENT_FLAG_XSYNC_EXT_COUNTER) || XSyncValueLow32 (value) % 2 == 0))
++    {
++        compositorRelease (c->screen_info, c->frame);
++    }
++
+     c->xsync_value = value;
+     if (FLAG_TEST (c->flags, CLIENT_FLAG_XSYNC_EXT_COUNTER))
+     {

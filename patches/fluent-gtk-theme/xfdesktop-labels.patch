@@ -1,0 +1,40 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3, that of fluent-gtk-theme
+Description: Readable labels of the Xfce desktop on every wallpaper
+ White labels had a faint shadow, unreadable on white, and turned dark when the
+ pointer was on them, invisible on black.
+Forwarded: no
+
+diff --git a/src/_sass/gtk/apps/_xfce.scss b/src/_sass/gtk/apps/_xfce.scss
+index 7942874..7c985e9 100644
+--- a/src/_sass/gtk/apps/_xfce.scss
++++ b/src/_sass/gtk/apps/_xfce.scss
+@@ -51,9 +51,26 @@ XfdesktopIconView.view {
+   border-radius: $corner-radius;
+   background-color: transparent;
+   color: on(dark);
+-  text-shadow: $text-shadow;
++  // The wallpaper may have any color, so white labels need a dark edge all around
++  text-shadow:
++    0 0 2px black,
++    0 0 2px black,
++    0 1px 2px black;
++
++  // The general .view:hover has the text color of windows
++  &:hover {
++    color: on(dark);
++    background-color: rgba(black, 0.45);
++  }
++
++  // Labels use :selected, the tint of the icon uses :active
++  &:selected,
++  &:selected:hover {
++    color: on($primary);
++    background-color: $primary;
++    text-shadow: none;
++  }
+ 
+-  // XfdesktopIconView uses :active instead of :selected for selection
+   &:active {
+     @extend %selected_items;
+ 

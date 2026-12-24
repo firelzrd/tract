@@ -1,0 +1,139 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of gtk+3.0
+diff -ru a/gdk/x11/gdkdevice-xi2.c b/gdk/x11/gdkdevice-xi2.c
+--- a/gdk/x11/gdkdevice-xi2.c	2026-12-17 14:22:43.289973412 +0900
++++ b/gdk/x11/gdkdevice-xi2.c	2026-12-17 15:07:39.605658868 +0900
+@@ -918,18 +918,94 @@
+   return FALSE;
+ }
+ 
++/* Antibody: a fix can be turned off at run time, to compare with the old behaviour, by naming it in
++ * ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const char *name)
++{
++  const char *files[] = { "/etc/antibody/disabled", NULL };
++  char *user_file = g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL);
++  const char *env = g_getenv ("ANTIBODY_DISABLE");
++  gboolean found = FALSE;
++  int i;
++
++  files[1] = user_file;
++  if (env)
++    {
++      char **names = g_strsplit (env, ",", -1);
++      for (i = 0; names[i] && !found; i++)
++        found = g_str_equal (g_strstrip (names[i]), name);
++      g_strfreev (names);
++    }
++  for (i = 0; i < 2 && !found; i++)
++    {
++      char *text, **lines;
++      int j;
++
++      if (!g_file_get_contents (files[i], &text, NULL, NULL))
++        continue;
++      lines = g_strsplit (text, "\n", -1);
++      for (j = 0; lines[j] && !found; j++)
++        found = g_str_equal (g_strstrip (lines[j]), name);
++      g_strfreev (lines);
++      g_free (text);
++    }
++  g_free (user_file);
++  return found;
++}
++
++gboolean
++_gdk_x11_antibody_wheel_disabled (void)
++{
++  static int disabled = -1;
++
++  if (disabled < 0)
++    disabled = antibody_disabled ("gtk-wheel-first-step");
++  return disabled;
++}
++
+ void
+ _gdk_device_xi2_reset_scroll_valuators (GdkX11DeviceXI2 *device)
+ {
++  GdkDisplay *display;
++  XIDeviceInfo *info = NULL;
++  int ndevices, j;
+   guint i;
+ 
++  /* The scroll valuators carry a running total, and a step is the difference to the
++   * last value. Without a last value, the next step of the wheel was used only to learn
++   * it, and was lost: after the pointer entered a window or another device was used.
++   * Take the current values from the server instead. */
++  if (device->scroll_valuators->len > 0 && !_gdk_x11_antibody_wheel_disabled ())
++    {
++      display = gdk_device_get_display (GDK_DEVICE (device));
++      gdk_x11_display_error_trap_push (display);
++      info = XIQueryDevice (GDK_DISPLAY_XDISPLAY (display), device->device_id, &ndevices);
++      gdk_x11_display_error_trap_pop_ignored (display);
++    }
++
+   for (i = 0; i < device->scroll_valuators->len; i++)
+     {
+       ScrollValuator *scroll;
+ 
+       scroll = &g_array_index (device->scroll_valuators, ScrollValuator, i);
+       scroll->last_value_valid = FALSE;
++
++      for (j = 0; info != NULL && j < info->num_classes; j++)
++        {
++          XIValuatorClassInfo *valuator = (XIValuatorClassInfo *) info->classes[j];
++
++          if (valuator->type == XIValuatorClass && valuator->number == (int) scroll->n_valuator)
++            {
++              scroll->last_value = valuator->value;
++              scroll->last_value_valid = TRUE;
++            }
++        }
+     }
++
++  if (info != NULL)
++    XIFreeDeviceInfo (info);
+ }
+ 
+ void
+diff -ru a/gdk/x11/gdkdevicemanager-xi2.c b/gdk/x11/gdkdevicemanager-xi2.c
+--- a/gdk/x11/gdkdevicemanager-xi2.c	2026-12-17 14:22:43.291340438 +0900
++++ b/gdk/x11/gdkdevicemanager-xi2.c	2026-12-17 15:07:39.605840871 +0900
+@@ -524,6 +524,7 @@
+                          NULL);
+ 
+   translate_device_classes (display, device, dev->classes, dev->num_classes);
++  _gdk_device_xi2_reset_scroll_valuators (GDK_X11_DEVICE_XI2 (device));
+   g_free (vendor_id);
+   g_free (product_id);
+ 
+@@ -990,11 +991,15 @@
+       _gdk_device_xi2_unset_scroll_valuators ((GdkX11DeviceXI2 *) device);
+       gdk_x11_device_xi2_store_axes (GDK_X11_DEVICE_XI2 (device), NULL, 0);
+       translate_device_classes (display, device, ev->classes, ev->num_classes);
++      _gdk_device_xi2_reset_scroll_valuators (GDK_X11_DEVICE_XI2 (device));
+ 
+       g_signal_emit_by_name (G_OBJECT (device), "changed");
+     }
+ 
+-  if (source_device)
++  /* The deltas are taken on the source device, whose running total goes on when the master
++   * switches to it. The server sends the switch after it has counted the step that caused it,
++   * so taking the value again here would lose that step. */
++  if (source_device && (ev->reason != XISlaveSwitch || _gdk_x11_antibody_wheel_disabled ()))
+     _gdk_device_xi2_reset_scroll_valuators (GDK_X11_DEVICE_XI2 (source_device));
+ }
+ 
+diff -ru a/gdk/x11/gdkprivate-x11.h b/gdk/x11/gdkprivate-x11.h
+--- a/gdk/x11/gdkprivate-x11.h	2026-12-17 15:07:50.726567231 +0900
++++ b/gdk/x11/gdkprivate-x11.h	2026-12-17 15:07:50.765059727 +0900
+@@ -251,6 +251,7 @@
+                                                    GdkScrollDirection *direction_ret,
+                                                    gdouble            *delta_ret);
+ void     _gdk_device_xi2_reset_scroll_valuators   (GdkX11DeviceXI2    *device);
++gboolean _gdk_x11_antibody_wheel_disabled (void);
+ 
+ gdouble  gdk_x11_device_xi2_get_last_axis_value (GdkX11DeviceXI2 *device,
+                                                  gint             n_axis);

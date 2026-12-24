@@ -1,0 +1,605 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ (LGPL-2.1+ under libxfce4panel/), that of xfce4-panel
+diff -ruN pa/common/resources/panel-preferences-dialog.glade pb/common/resources/panel-preferences-dialog.glade
+--- pa/common/resources/panel-preferences-dialog.glade	2026-12-18 03:30:05.708988307 +0900
++++ pb/common/resources/panel-preferences-dialog.glade	2026-12-18 03:30:56.669425781 +0900
+@@ -28,6 +28,11 @@
+     <property name="step-increment">1</property>
+     <property name="page-increment">10</property>
+   </object>
++  <object class="GtkAdjustment" id="status-item-width">
++    <property name="upper">256</property>
++    <property name="step-increment">1</property>
++    <property name="page-increment">4</property>
++  </object>
+   <object class="GtkAdjustment" id="icon-size">
+     <property name="upper">100</property>
+     <property name="step-increment">1</property>
+@@ -893,7 +898,7 @@
+                       </packing>
+                     </child>
+                     <child>
+-                      <!-- n-columns=3 n-rows=3 -->
++                      <!-- n-columns=3 n-rows=4 -->
+                       <object class="GtkGrid" id="icons-grid">
+                         <property name="name">icons-grid</property>
+                         <property name="visible">True</property>
+@@ -988,6 +993,49 @@
+                             <property name="width">2</property>
+                           </packing>
+                         </child>
++                        <child>
++                          <object class="GtkBox" id="status-item-width-box">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="hexpand">True</property>
++                            <property name="spacing">6</property>
++                            <property name="tooltip-text" translatable="yes">The width of each item of the notification area (system tray, indicators, notifications, volume, power) on a horizontal panel. With 0 the items are square, as wide as the panel is high.</property>
++                            <child>
++                              <object class="GtkLabel">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="margin-left">12</property>
++                                <property name="label" translatable="yes">Tray item _width (pixels):</property>
++                                <property name="use-underline">True</property>
++                                <property name="mnemonic-widget">status-item-width-spinbutton</property>
++                                <property name="xalign">0</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="fill">True</property>
++                                <property name="position">0</property>
++                              </packing>
++                            </child>
++                            <child>
++                              <object class="GtkSpinButton" id="status-item-width-spinbutton">
++                                <property name="visible">True</property>
++                                <property name="can-focus">True</property>
++                                <property name="adjustment">status-item-width</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="fill">True</property>
++                                <property name="pack-type">end</property>
++                                <property name="position">1</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">3</property>
++                            <property name="width">2</property>
++                          </packing>
++                        </child>
+                       </object>
+                       <packing>
+                         <property name="expand">False</property>
+diff -ruN pa/panel/panel-application.c pb/panel/panel-application.c
+--- pa/panel/panel-application.c	2026-12-18 03:30:05.706858122 +0900
++++ pb/panel/panel-application.c	2026-12-18 03:30:56.668819364 +0900
+@@ -300,6 +300,7 @@
+     { "background-image", G_TYPE_STRING },
+     { "border-width", G_TYPE_UINT },
+     { "icon-size", G_TYPE_UINT },
++    { "status-item-width", G_TYPE_UINT },
+     { "output-name", G_TYPE_STRING },
+     { "position", G_TYPE_STRING },
+     { "enable-struts", G_TYPE_BOOLEAN },
+diff -ruN pa/panel/panel-preferences-dialog.c pb/panel/panel-preferences-dialog.c
+--- pa/panel/panel-preferences-dialog.c	2026-12-18 03:30:05.706636895 +0900
++++ pb/panel/panel-preferences-dialog.c	2026-12-18 03:30:56.669078231 +0900
+@@ -38,6 +38,8 @@
+ 
+ #ifdef HAVE_MATH_H
+ #include <math.h>
++
++#include "plugins/antibody-status-width.h"
+ #endif
+ 
+ static void
+@@ -534,6 +536,10 @@
+   panel_preferences_dialog_bindings_add (dialog, "background-style", "active", 0);
+   panel_preferences_dialog_bindings_add (dialog, "background-rgba", "rgba", 0);
+   panel_preferences_dialog_bindings_add (dialog, "icon-size", "value", 0);
++  if (!antibody_status_width_disabled ())
++    panel_preferences_dialog_bindings_add (dialog, "status-item-width", "value", 0);
++  gtk_widget_set_visible (GTK_WIDGET (gtk_builder_get_object (GTK_BUILDER (dialog), "status-item-width-box")),
++                          !antibody_status_width_disabled ());
+   panel_preferences_dialog_bindings_add (dialog, "dark-mode", "active", 0);
+   panel_preferences_dialog_bindings_add (dialog, "border-width", "value", 0);
+ 
+diff -ruN pa/panel/panel-window.c pb/panel/panel-window.c
+--- pa/panel/panel-window.c	2026-12-18 03:30:05.722699861 +0900
++++ pb/panel/panel-window.c	2026-12-18 05:57:59.993064009 +0900
+@@ -300,6 +300,7 @@
+   PROP_MODE,
+   PROP_SIZE,
+   PROP_ICON_SIZE,
++  PROP_STATUS_ITEM_WIDTH,
+   PROP_NROWS,
+   PROP_LENGTH,
+   PROP_LENGTH_MAX,
+@@ -426,6 +427,7 @@
+   /* window positioning */
+   guint size;
+   guint icon_size;
++  guint status_item_width; /* Antibody status-item-width: read by the plugins of the notification area */
+   gdouble length;
+   guint length_max;
+   guint length_adjust : 1;
+@@ -560,6 +562,12 @@
+                                                       G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+ 
+   g_object_class_install_property (gobject_class,
++                                   PROP_STATUS_ITEM_WIDTH,
++                                   g_param_spec_uint ("status-item-width", NULL, NULL,
++                                                      0, 256, 32, /* ANTIBODY_STATUS_WIDTH_DEFAULT of plugins/antibody-status-width.h */
++                                                      G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
++
++  g_object_class_install_property (gobject_class,
+                                    PROP_DARK_MODE,
+                                    g_param_spec_boolean ("dark-mode", NULL, NULL,
+                                                          DEFAULT_DARK_MODE,
+@@ -707,6 +715,7 @@
+   window->struts_enabled = TRUE;
+   window->mode = XFCE_PANEL_PLUGIN_MODE_HORIZONTAL;
+   window->size = 48;
++  window->status_item_width = 32; /* ANTIBODY_STATUS_WIDTH_DEFAULT of plugins/antibody-status-width.h */
+   window->icon_size = 0;
+   window->dark_mode = FALSE;
+   window->nrows = 1;
+@@ -795,6 +804,10 @@
+       g_value_set_uint (value, window->icon_size);
+       break;
+ 
++    case PROP_STATUS_ITEM_WIDTH:
++      g_value_set_uint (value, window->status_item_width);
++      break;
++
+     case PROP_DARK_MODE:
+       g_value_set_boolean (value, window->dark_mode);
+       break;
+@@ -912,6 +925,11 @@
+       panel_window_plugins_update (window, PLUGIN_PROP_ICON_SIZE);
+       break;
+ 
++    case PROP_STATUS_ITEM_WIDTH:
++      /* kept in xfconf, where the plugins read it */
++      window->status_item_width = g_value_get_uint (value);
++      break;
++
+     case PROP_DARK_MODE:
+       val_bool = g_value_get_boolean (value);
+       if (window->dark_mode != val_bool)
+diff -ruN pa/plugins/antibody-status-width.h pb/plugins/antibody-status-width.h
+--- pa/plugins/antibody-status-width.h	1970-01-01 09:00:00.000000000 +0900
++++ pb/plugins/antibody-status-width.h	2026-12-18 05:57:52.187996267 +0900
+@@ -0,0 +1,214 @@
++/*
++ * Antibody status-item-width: the width of each item of the notification area (system tray, indicators,
++ * notifications, volume, power) on a horizontal panel, as set in the panel preferences
++ * (/panels/panel-N/status-item-width of the xfce4-panel channel, in pixels; 32 when it is not set, as in
++ * Windows). 0 keeps the items square (the width is the height of the row), as without this antibody. Vertical panels and deskbars keep
++ * square items.
++ *
++ * A plugin calls antibody_status_width_watch once, with a function that sizes it again, and
++ * antibody_status_width when it sizes itself. Turned off by naming status-item-width in ANTIBODY_DISABLE,
++ * /etc/antibody/disabled or ~/.config/antibody/disabled.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef ANTIBODY_STATUS_WIDTH_H
++#define ANTIBODY_STATUS_WIDTH_H
++
++#include <string.h>
++#include <glib.h>
++#include <gtk/gtk.h>
++#include <libxfce4panel/libxfce4panel.h>
++#include <xfconf/xfconf.h>
++
++#define ANTIBODY_STATUS_WIDTH_KEY "antibody-status-width"
++#define ANTIBODY_STATUS_WIDTH_DEFAULT 32
++
++typedef struct
++{
++  XfcePanelPlugin *plugin;
++  XfconfChannel   *channel;
++  gint             width;
++  void           (*changed) (XfcePanelPlugin *plugin, gpointer data);
++  gpointer         data;
++} AntibodyStatusWidth;
++
++static G_GNUC_UNUSED gboolean
++antibody_status_width_disabled (void)
++{
++  static gint disabled = -1;
++
++  if (disabled < 0)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                            g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++      gchar  **names;
++      gint     i;
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      names = g_strsplit (all->str, ",", -1);
++      disabled = 0;
++      for (i = 0; names[i] != NULL; i++)
++        if (g_strcmp0 (g_strstrip (names[i]), "status-item-width") == 0)
++          disabled = 1;
++      g_strfreev (names);
++      g_string_free (all, TRUE);
++    }
++  return disabled == 1;
++}
++
++/* The setting of the panel that holds the plugin; 32 when not set, 0 when the panel is not found. /panels is read as the panel
++ * reads it: a list of panel ids, or (older configurations) the number of panels, numbered from 0 */
++static G_GNUC_UNUSED gint
++antibody_status_width_read (AntibodyStatusWidth *w)
++{
++  gint       id = xfce_panel_plugin_get_unique_id (w->plugin);
++  GValue     panels = G_VALUE_INIT;
++  GPtrArray *list = NULL;
++  guint      n_panels, i, j;
++  gint       width = 0;
++  gboolean   found = FALSE;
++
++  if (!xfconf_channel_get_property (w->channel, "/panels", &panels))
++    return 0;
++  if (G_VALUE_HOLDS_UINT (&panels))
++    n_panels = g_value_get_uint (&panels);
++  else if (G_VALUE_HOLDS (&panels, G_TYPE_PTR_ARRAY))
++    {
++      list = g_value_get_boxed (&panels);
++      n_panels = list->len;
++    }
++  else
++    n_panels = 0;
++
++  for (i = 0; i < n_panels && !found; i++)
++    {
++      gint       panel = list != NULL ? g_value_get_int (g_ptr_array_index (list, i)) : (gint) i;
++      gchar     *property = g_strdup_printf ("/panels/panel-%d/plugin-ids", panel);
++      GPtrArray *ids = xfconf_channel_get_arrayv (w->channel, property);
++
++      g_free (property);
++      if (ids == NULL)
++        continue;
++      for (j = 0; j < ids->len; j++)
++        if (g_value_get_int (g_ptr_array_index (ids, j)) == id)
++          {
++            property = g_strdup_printf ("/panels/panel-%d/status-item-width", panel);
++            width = (gint) xfconf_channel_get_uint (w->channel, property, ANTIBODY_STATUS_WIDTH_DEFAULT);
++            g_free (property);
++            found = TRUE;
++            break;
++          }
++      xfconf_array_free (ids);
++    }
++  g_value_unset (&panels);
++  return CLAMP (width, 0, 256);
++}
++
++static G_GNUC_UNUSED void
++antibody_status_width_property_changed (XfconfChannel       *channel,
++                                        const gchar         *property,
++                                        const GValue        *value,
++                                        AntibodyStatusWidth *w)
++{
++  gint width;
++
++  if (!g_str_equal (property, "/panels")
++      && !g_str_has_suffix (property, "/status-item-width")
++      && !g_str_has_suffix (property, "/plugin-ids"))
++    return;
++  width = antibody_status_width_read (w);
++  if (width != w->width)
++    {
++      w->width = width;
++      if (w->changed != NULL)
++        w->changed (w->plugin, w->data);
++    }
++}
++
++static G_GNUC_UNUSED void
++antibody_status_width_free (gpointer data)
++{
++  AntibodyStatusWidth *w = data;
++
++  g_signal_handlers_disconnect_by_data (w->channel, w);
++  g_object_unref (w->channel);
++  g_free (w);
++}
++
++/* Starts following the setting; `changed` is called after it changes */
++static G_GNUC_UNUSED void
++antibody_status_width_watch (XfcePanelPlugin *plugin,
++                             void           (*changed) (XfcePanelPlugin *plugin, gpointer data),
++                             gpointer         data)
++{
++  AntibodyStatusWidth *w;
++  GError              *error = NULL;
++
++  if (antibody_status_width_disabled ()
++      || g_object_get_data (G_OBJECT (plugin), ANTIBODY_STATUS_WIDTH_KEY) != NULL)
++    return;
++  if (!xfconf_init (&error))
++    {
++      g_warning ("status-item-width: %s", error->message);
++      g_error_free (error);
++      return;
++    }
++  w = g_new0 (AntibodyStatusWidth, 1);
++  w->plugin = plugin;
++  w->channel = g_object_ref (xfconf_channel_get ("xfce4-panel"));
++  w->changed = changed;
++  w->data = data;
++  w->width = antibody_status_width_read (w);
++  g_signal_connect (w->channel, "property-changed",
++                    G_CALLBACK (antibody_status_width_property_changed), w);
++  g_object_set_data_full (G_OBJECT (plugin), ANTIBODY_STATUS_WIDTH_KEY, w, antibody_status_width_free);
++}
++
++/* The width of one item on this plugin's panel, or 0 to keep the items square */
++static G_GNUC_UNUSED gint
++antibody_status_width (XfcePanelPlugin *plugin)
++{
++  AntibodyStatusWidth *w = g_object_get_data (G_OBJECT (plugin), ANTIBODY_STATUS_WIDTH_KEY);
++
++  if (w == NULL || xfce_panel_plugin_get_mode (plugin) != XFCE_PANEL_PLUGIN_MODE_HORIZONTAL)
++    return 0;
++  return w->width;
++}
++
++/* With an item width, a button of the item has no padding at its sides, so that its icon is exactly in the
++ * middle: the padding of the panel buttons of a theme is not always the same on both sides */
++static G_GNUC_UNUSED void
++antibody_status_width_center (GtkWidget *button,
++                              gboolean   on)
++{
++  GtkCssProvider *provider = g_object_get_data (G_OBJECT (button), "antibody-status-width-css");
++  gboolean        added = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "antibody-status-width-on"));
++
++  if (on == added)
++    return;
++  if (provider == NULL)
++    {
++      provider = gtk_css_provider_new ();
++      gtk_css_provider_load_from_data (provider, "* { padding-left: 0; padding-right: 0; }", -1, NULL);
++      g_object_set_data_full (G_OBJECT (button), "antibody-status-width-css", provider, g_object_unref);
++    }
++  if (on)
++    gtk_style_context_add_provider (gtk_widget_get_style_context (button), GTK_STYLE_PROVIDER (provider),
++                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
++  else
++    gtk_style_context_remove_provider (gtk_widget_get_style_context (button), GTK_STYLE_PROVIDER (provider));
++  g_object_set_data (G_OBJECT (button), "antibody-status-width-on", GINT_TO_POINTER (on));
++}
++
++#endif /* ANTIBODY_STATUS_WIDTH_H */
+diff -ruN pa/plugins/systray/sn-box.c pb/plugins/systray/sn-box.c
+--- pa/plugins/systray/sn-box.c	2026-12-18 03:30:05.708431060 +0900
++++ pb/plugins/systray/sn-box.c	2026-12-18 04:01:06.528291334 +0900
+@@ -24,6 +24,7 @@
+ #endif
+ 
+ #include "sn-box.h"
++#include "../antibody-status-width.h"
+ #include "sn-button.h"
+ #include "sn-util.h"
+ 
+@@ -99,6 +100,9 @@
+   gint n_hidden_children;
+   gint n_visible_children;
+   gboolean show_hidden;
++
++  /* Antibody status-item-width: the length of a square item on a horizontal panel, 0 for the row size */
++  gint item_width;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (SnBox, sn_box, GTK_TYPE_CONTAINER)
+@@ -414,13 +418,14 @@
+           gtk_widget_show (GTK_WIDGET (button));
+           n_visible_children++;
+ 
++          antibody_status_width_center (GTK_WIDGET (button), box->item_width > 0);
+           gtk_widget_get_preferred_size (GTK_WIDGET (button), NULL, &child_req);
+ 
+           rect_child = child_req.width > child_req.height;
+           if (horizontal)
+             {
+               if (square_icons && (!rect_child || (config_nrows >= 2 && !single_row)))
+-                item_length = hx_size;
++                item_length = box->item_width > 0 ? box->item_width : hx_size;
+               else
+                 item_length = MAX (hx_size, child_req.width);
+ 
+@@ -591,6 +596,19 @@
+ }
+ 
+ void
++sn_box_set_item_width (SnBox *box,
++                       gint item_width)
++{
++  g_return_if_fail (SN_IS_BOX (box));
++
++  if (box->item_width != item_width)
++    {
++      box->item_width = item_width;
++      gtk_widget_queue_resize (GTK_WIDGET (box));
++    }
++}
++
++void
+ sn_box_set_show_hidden (SnBox *box,
+                         gboolean show_hidden)
+ {
+diff -ruN pa/plugins/systray/sn-box.h pb/plugins/systray/sn-box.h
+--- pa/plugins/systray/sn-box.h	2026-12-18 03:30:05.708552654 +0900
++++ pb/plugins/systray/sn-box.h	2026-12-18 03:31:35.589176051 +0900
+@@ -39,6 +39,9 @@
+ gboolean
+ sn_box_has_hidden_items (SnBox *box);
+ void
++sn_box_set_item_width (SnBox *box,
++                       gint item_width);
++void
+ sn_box_set_show_hidden (SnBox *box,
+                         gboolean show_hidden);
+ 
+diff -ruN pa/plugins/systray/sn-plugin.c pb/plugins/systray/sn-plugin.c
+--- pa/plugins/systray/sn-plugin.c	2026-12-18 03:30:05.708442581 +0900
++++ pb/plugins/systray/sn-plugin.c	2026-12-18 03:56:18.250307884 +0900
+@@ -27,6 +27,7 @@
+ #include "sn-dialog.h"
+ #include "sn-item.h"
+ #include "sn-plugin.h"
++#include "../antibody-status-width.h"
+ 
+ #ifdef ENABLE_X11
+ #include "systray-box.h"
+@@ -156,8 +157,14 @@
+                       size,
+                       xfce_panel_plugin_get_nrows (panel_plugin),
+                       xfce_panel_plugin_get_icon_size (panel_plugin));
++  if (plugin->sn_box != NULL)
++    sn_box_set_item_width (SN_BOX (plugin->sn_box), antibody_status_width (panel_plugin));
++  /* with an item width, the legacy and the new items follow each other without a gap, like the items of one box */
++  gtk_box_set_spacing (GTK_BOX (plugin->box), antibody_status_width (panel_plugin) > 0 ? 0 : 1);
+ #ifdef ENABLE_X11
+   if (plugin->systray_box != NULL)
++    systray_box_set_item_width (SYSTRAY_BOX (plugin->systray_box), antibody_status_width (panel_plugin));
++  if (plugin->systray_box != NULL)
+     systray_plugin_size_changed (panel_plugin,
+                                  xfce_panel_plugin_get_size (panel_plugin));
+ #endif
+@@ -318,6 +325,14 @@
+ 
+ 
+ 
++/* Antibody status-item-width: the width was changed in the panel preferences */
++static void
++sn_plugin_status_width_changed (XfcePanelPlugin *panel_plugin,
++                                gpointer data)
++{
++  sn_plugin_size_changed (panel_plugin, xfce_panel_plugin_get_size (panel_plugin));
++}
++
+ static void
+ sn_plugin_construct (XfcePanelPlugin *panel_plugin)
+ {
+@@ -333,6 +348,7 @@
+   xfce_panel_plugin_menu_show_configure (panel_plugin);
+ 
+   plugin->config = sn_config_new (panel_plugin);
++  antibody_status_width_watch (panel_plugin, sn_plugin_status_width_changed, NULL);
+ 
+   /* Container for both plugins */
+   plugin->box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 1);
+diff -ruN pa/plugins/systray/systray-box.c pb/plugins/systray/systray-box.c
+--- pa/plugins/systray/systray-box.c	2026-12-18 03:30:05.708697822 +0900
++++ pb/plugins/systray/systray-box.c	2026-12-18 03:31:35.589581744 +0900
+@@ -90,6 +90,9 @@
+ {
+   GtkContainer __parent__;
+ 
++  /* Antibody status-item-width: the length of a square icon's cell on a horizontal panel, 0 for the row size */
++  gint item_width;
++
+   /* all the icons packed in this box */
+   GSList *children;
+ 
+@@ -384,7 +387,7 @@
+         cols = MAX (min_seq_cells, cols);
+ 
+       if (box->square_icons)
+-        length = icon_size * cols;
++        length = (box->horizontal && box->item_width > 0 ? box->item_width : icon_size) * cols;
+       else
+         length = icon_size * cols + (cols - 1) * SPACING;
+     }
+@@ -536,7 +539,10 @@
+                 {
+                   child_alloc.width = MIN (icon_size, box->size_max);
+                   child_alloc.height = MIN (icon_size, box->size_max);
+-                  child_alloc.x = (icon_size - child_alloc.width) / 2;
++                  if (box->horizontal && box->item_width > 0)
++                    child_alloc.width = MIN (child_alloc.width, box->item_width);
++                  child_alloc.x = ((box->horizontal && box->item_width > 0 ? box->item_width : icon_size)
++                                   - child_alloc.width) / 2;
+                   child_alloc.y = (icon_size - child_alloc.height) / 2;
+                 }
+               else
+@@ -607,7 +613,9 @@
+           child_alloc.x += x;
+           child_alloc.y += y;
+ 
+-          if (box->horizontal)
++          if (box->horizontal && box->square_icons && box->item_width > 0)
++            x += box->item_width * ratio + spacing;
++          else if (box->horizontal)
+             x += icon_size * ratio + spacing;
+           else
+             y += icon_size * ratio + spacing;
+@@ -841,6 +849,21 @@
+ 
+ 
+ void
++systray_box_set_item_width (SystrayBox *box,
++                            gint item_width)
++{
++  panel_return_if_fail (SYSTRAY_IS_BOX (box));
++
++  if (box->item_width != item_width)
++    {
++      box->item_width = item_width;
++
++      if (box->children != NULL)
++        gtk_widget_queue_resize (GTK_WIDGET (box));
++    }
++}
++
++void
+ systray_box_set_squared (SystrayBox *box,
+                          gboolean square_icons)
+ {
+diff -ruN pa/plugins/systray/systray-box.h pb/plugins/systray/systray-box.h
+--- pa/plugins/systray/systray-box.h	2026-12-18 03:30:05.708653821 +0900
++++ pb/plugins/systray/systray-box.h	2026-12-18 03:31:35.589633468 +0900
+@@ -57,6 +57,10 @@
+ systray_box_get_show_hidden (SystrayBox *box);
+ 
+ void
++systray_box_set_item_width (SystrayBox *box,
++                            gint item_width);
++
++void
+ systray_box_set_squared (SystrayBox *box,
+                          gboolean square_icons);
+ 
+diff -ruN pa/po/ja.po pb/po/ja.po
+--- pa/po/ja.po	2026-12-18 03:30:05.717761732 +0900
++++ pb/po/ja.po	2026-12-18 03:31:45.987364708 +0900
+@@ -2304,3 +2304,10 @@
+ #: plugins/windowmenu/windowmenu.desktop.in.in:5
+ msgid "Switch between open windows using a menu"
+ msgstr "開いているウィンドウをメニューを使って切り替えます。"
++
++#. Antibody status-item-width
++msgid "Tray item _width (pixels):"
++msgstr "トレイの項目の幅 (ピクセル)(_W):"
++
++msgid "The width of each item of the notification area (system tray, indicators, notifications, volume, power) on a horizontal panel. With 0 the items are square, as wide as the panel is high."
++msgstr "横置きのパネルで、通知領域の項目 (システムトレイ、インジケーター、通知、音量、電源) 1 つ分の幅です。0 にすると、パネルの高さと同じ幅の正方形になります。"

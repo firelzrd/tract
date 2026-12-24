@@ -1,0 +1,13 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=Task buttons that get lighter under the pointer and when active
+Title[ja]=タスクボタンが、ポインターを乗せたときとアクティブなときに明るくなる
+Antibodies=task-buttons-lighter
+
+[task-buttons-lighter]
+Description=One step lighter under the pointer and one for the active window, in the light and in the dark theme; they got darker, and blue for the active window under the pointer. In the Fluent theme
+Description[ja]=ポインターを乗せたときとアクティブなウィンドウのボタンを、ライトでもダークでも 1 段ずつ明るくする。以前は暗くなり、アクティブに乗せると青くなった。Fluent テーマの中の修正
+Kind=patch
+Fix=patches/fluent-gtk-theme/task-buttons.patch
+Switch=none

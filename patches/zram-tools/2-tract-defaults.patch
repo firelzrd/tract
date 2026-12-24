@@ -1,0 +1,33 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: ISC, that of zram-tools
+TRACT's own defaults (not an antibody): compress with zstd at level 2, up to the size of the memory.
+diff -ruN a/conf/zramswap b/conf/zramswap
+--- a/conf/zramswap	2026-12-22 17:47:36.662395168 +0900
++++ b/conf/zramswap	2026-12-22 17:47:36.652656474 +0900
+@@ -6,12 +6,12 @@
+ # what is currently set and available for your kernel[1]
+ # [1]  https://www.kernel.org/doc/html/latest/admin-guide/blockdev/zram.html#select-compression-algorithm
+ # A list: the first one compresses, the next ones recompress what it left large; ":N" sets the level.
+-ALGO=lz4
++ALGO=zstd:2
+ 
+ # Specifies the amount of RAM that should be used for zram
+ # based on a percentage the total amount of available memory
+ # This takes precedence and overrides SIZE below
+-PERCENT=50
++PERCENT=100
+ 
+ # Specifies a static amount of RAM that should be used for
+ # the ZRAM devices, this is in MiB
+diff -ruN a/zramswap b/zramswap
+--- a/zramswap	2026-12-22 17:47:36.661271621 +0900
++++ b/zramswap	2026-12-22 17:47:36.654713788 +0900
+@@ -39,7 +39,7 @@
+     source "${CONFIG}" 2>/dev/null
+ 
+     # Set defaults if not specified
+-    : "${ALGO:=lz4}" "${SIZE:=512}" "${PRIORITY:=100}"
++    : "${ALGO:=zstd:2}" "${SIZE:=512}" "${PRIORITY:=100}"
+ 
+     SIZE=$((SIZE * 1024 * 1024)) # convert amount from MiB to bytes
+ 

@@ -1,0 +1,496 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2, that of xfce4-notifyd
+Notifications stay off the panel and keep quiet over a full screen window.
+
+They are placed outside of the areas the panels say in _XFCE_PANEL_AREAS (antibody notify-panel-area). While a full
+screen window covers the monitor a notification would come up on, it is treated as in Do not disturb: not shown, but
+logged; urgent ones and, as set, percent-value ones are shown. A switch in the settings, on when never set (antibody
+notify-fullscreen-dnd).
+
+--- a/xfce4-notifyd/xfce-notify-daemon.c
++++ b/xfce4-notifyd/xfce-notify-daemon.c
+@@ -33,6 +33,8 @@
+ #ifdef ENABLE_X11
+ #include <X11/Xlib.h>
+ #include <gdk/gdkx.h>
++#include <X11/Xatom.h>
++#include <X11/Xutil.h>
+ #endif
+ 
+ #ifdef ENABLE_WAYLAND
+@@ -86,6 +88,7 @@
+     XfceNotifyDisplayFields display_fields;
+     gboolean do_not_disturb;
+     gboolean gauge_ignores_dnd;
++    gboolean dnd_fullscreen; /* Antibody notify-fullscreen-dnd */
+     gboolean notification_log;
+     gboolean show_text_with_gauge;
+     XfceNotifyShowOn show_notifications_on;
+@@ -228,6 +231,12 @@
+         .default_value.b = FALSE,
+     },
+     {
++        .name = "/dnd-fullscreen",
++        .type = G_TYPE_BOOLEAN,
++        .offset = G_STRUCT_OFFSET(XfceNotifyDaemon, dnd_fullscreen),
++        .default_value.b = TRUE,
++    },
++    {
+         .name = GAUGE_IGNORES_DND_PROP,
+         .type = G_TYPE_BOOLEAN,
+         .offset = G_STRUCT_OFFSET(XfceNotifyDaemon, gauge_ignores_dnd),
+@@ -393,6 +402,229 @@
+     return 0;
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* Antibody notify-fullscreen-dnd: whether a full screen window covers the monitor, that is, whether the window in
++ * front of the others on it is full screen (or a dialog of one) */
++static gboolean
++xfce_notify_window_has(Display *dpy, Window w, const char *property, Atom value)
++{
++    Atom type = None, *atoms = NULL;
++    int format;
++    unsigned long n = 0, left, i;
++    gboolean found = FALSE;
++
++    if (XGetWindowProperty(dpy, w, XInternAtom(dpy, property, False), 0, 64, False, XA_ATOM, &type, &format, &n,
++                           &left, (unsigned char **)&atoms) == Success && type == XA_ATOM)
++    {
++        for (i = 0; i < n; i++) {
++            found = found || atoms[i] == value;
++        }
++    }
++    if (atoms != NULL) {
++        XFree(atoms);
++    }
++    return found;
++}
++
++static gboolean
++rectangle_has_center_of(const GdkRectangle *r, const GdkRectangle *of) {
++    int x = of->x + of->width / 2, y = of->y + of->height / 2;
++
++    return x >= r->x && x < r->x + r->width && y >= r->y && y < r->y + r->height;
++}
++
++static gboolean
++xfce_notify_monitor_covered(GdkMonitor *monitor) {
++    GdkDisplay *display = gdk_monitor_get_display(monitor);
++    Display *dpy;
++    GdkRectangle area;
++    Atom type = None;
++    int format, i, scale;
++    unsigned long n = 0, left;
++    Window *stack = NULL;
++    gboolean covered = FALSE;
++
++    if (!GDK_IS_X11_DISPLAY(display)) {
++        return FALSE;
++    }
++    dpy = gdk_x11_display_get_xdisplay(display);
++    gdk_monitor_get_geometry(monitor, &area);
++    scale = gdk_monitor_get_scale_factor(monitor);
++
++    gdk_x11_display_error_trap_push(display); /* a window may be gone meanwhile */
++    if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_NET_CLIENT_LIST_STACKING", False), 0, 4096,
++                           False, XA_WINDOW, &type, &format, &n, &left, (unsigned char **)&stack) != Success
++        || type != XA_WINDOW)
++    {
++        n = 0;
++    }
++    for (i = (int)n - 1; i >= 0; i--) {
++        XWindowAttributes attr;
++        Window child, parent = None;
++        GdkRectangle win, mon;
++        gboolean full;
++        int x, y;
++        unsigned long popup_n = 0;
++        unsigned char *popup = NULL;
++
++        /* minimized windows and those of other workspaces are not mapped */
++        if (!XGetWindowAttributes(dpy, stack[i], &attr) || attr.map_state != IsViewable
++            || !XTranslateCoordinates(dpy, stack[i], attr.root, 0, 0, &x, &y, &child))
++        {
++            continue;
++        }
++        /* a window is on the monitor its center is on; a full screen one may span several */
++        full = xfce_notify_window_has(dpy, stack[i], "_NET_WM_STATE",
++                                      XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False));
++        win = (GdkRectangle){ x, y, attr.width, attr.height };
++        mon = (GdkRectangle){ area.x * scale, area.y * scale, area.width * scale, area.height * scale };
++        if (full ? !rectangle_has_center_of(&win, &mon) : !rectangle_has_center_of(&mon, &win)) {
++            continue;
++        }
++        if (xfce_notify_window_has(dpy, stack[i], "_NET_WM_WINDOW_TYPE",
++                                   XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False))
++            || xfce_notify_window_has(dpy, stack[i], "_NET_WM_WINDOW_TYPE",
++                                      XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False))
++            || xfce_notify_window_has(dpy, stack[i], "_NET_WM_WINDOW_TYPE",
++                                      XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_NOTIFICATION", False)))
++        {
++            continue;
++        }
++        if (XGetWindowProperty(dpy, stack[i], XInternAtom(dpy, "_XFCE_PANEL_POPUP", False), 0, 1, False, XA_CARDINAL,
++                               &type, &format, &popup_n, &left, &popup) == Success && popup != NULL)
++        {
++            XFree(popup);
++            if (popup_n == 1) {
++                continue;
++            }
++        }
++
++        /* the window in front of this monitor */
++        covered = full;
++        if (!covered && XGetTransientForHint(dpy, stack[i], &parent) && parent != None) {
++            covered = xfce_notify_window_has(dpy, parent, "_NET_WM_STATE",
++                                             XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False));
++        }
++        break;
++    }
++    if (stack != NULL) {
++        XFree(stack);
++    }
++    gdk_x11_display_error_trap_pop_ignored(display);
++
++    return covered;
++}
++
++/* whether every monitor the notification would come up on is covered */
++static gboolean
++xfce_notify_targets_covered(XfceNotifyDaemon *daemon) {
++    GdkDisplay *display = gdk_display_get_default();
++    GdkMonitor *monitor = NULL;
++
++    if (!daemon->dnd_fullscreen || antibody_disabled("notify-fullscreen-dnd") || !GDK_IS_X11_DISPLAY(display)) {
++        return FALSE;
++    }
++    if (daemon->show_notifications_on == XFCE_NOTIFY_SHOW_ON_ALL_MONITORS) {
++        for (gint i = 0; i < gdk_display_get_n_monitors(display); ++i) {
++            if (!xfce_notify_monitor_covered(gdk_display_get_monitor(display, i))) {
++                return FALSE;
++            }
++        }
++        return TRUE;
++    }
++    if (daemon->show_notifications_on == XFCE_NOTIFY_SHOW_ON_ACTIVE_MONITOR) {
++        gint x, y;
++
++        gdk_device_get_position(gdk_seat_get_pointer(gdk_display_get_default_seat(display)), NULL, &x, &y);
++        monitor = gdk_display_get_monitor_at_point(display, x, y);
++    } else {
++        monitor = gdk_display_get_primary_monitor(display);
++    }
++    return xfce_notify_monitor_covered(monitor != NULL ? monitor : gdk_display_get_monitor(display, 0));
++}
++
++/* Antibody notify-panel-area: the work area without the places of the panels, which they say in _XFCE_PANEL_AREAS
++ * (GTK gives the whole monitor when no monitor is named primary, and a hidden panel reserves nothing) */
++static void
++xfce_notify_get_workarea(GdkMonitor *monitor, GdkRectangle *area) {
++    GdkRectangle geom;
++    GdkAtom type;
++    gint format, length = 0;
++    guchar *data = NULL;
++
++    gdk_monitor_get_workarea(monitor, area);
++    if (antibody_disabled("notify-panel-area"))
++        return;
++    gdk_monitor_get_geometry(monitor, &geom);
++
++    if (!gdk_property_get(gdk_screen_get_root_window(gdk_screen_get_default()),
++                          gdk_atom_intern_static_string("_XFCE_PANEL_AREAS"), gdk_atom_intern_static_string("CARDINAL"),
++                          0, 1024, FALSE, &type, &format, &length, &data))
++        return;
++
++    for (gulong *v = (gulong *)data; (guchar *)(v + 4) <= data + length; v += 4) {
++        GdkRectangle panel = { (gint)v[0], (gint)v[1], (gint)v[2], (gint)v[3] };
++
++        if (!gdk_rectangle_intersect(&panel, &geom, NULL))
++            continue;
++        if (panel.width >= panel.height) {
++            if (panel.y + panel.height >= geom.y + geom.height)         /* at the bottom */
++                area->height = MIN(area->y + area->height, panel.y) - area->y;
++            else if (panel.y <= geom.y) {                               /* at the top */
++                gint top = MAX(area->y, panel.y + panel.height);
++                area->height -= top - area->y;
++                area->y = top;
++            }
++        } else {
++            if (panel.x + panel.width >= geom.x + geom.width)           /* at the right */
++                area->width = MIN(area->x + area->width, panel.x) - area->x;
++            else if (panel.x <= geom.x) {                               /* at the left */
++                gint left = MAX(area->x, panel.x + panel.width);
++                area->width -= left - area->x;
++                area->x = left;
++            }
++        }
++    }
++    g_free(data);
++}
++
+ static void
+ xfce_notify_daemon_update_workarea_positions(XfceNotifyDaemon *xndaemon, gint old_nmonitor, gint new_nmonitor) {
+ 
+@@ -414,7 +646,7 @@
+     for (gint j = 0; j < new_nmonitor; j++) {
+         GdkMonitor *monitor = gdk_display_get_monitor(gdk_display_get_default(), j);
+         DBG("Screen changed, updating workarea for monitor %d", j);
+-        gdk_monitor_get_workarea(monitor, &(xndaemon->monitors_workarea[j]));
++        xfce_notify_get_workarea(monitor, &(xndaemon->monitors_workarea[j]));
+     }
+ 
+     /* Traverse the active notifications tree to fill the new reserved rectangles array for screen */
+@@ -433,7 +665,8 @@
+     XPropertyEvent *xevt = (XPropertyEvent *)gxevent;
+ 
+     if(xevt->type == PropertyNotify
+-       && XInternAtom(xevt->display, "_NET_WORKAREA", False) == xevt->atom
++       && (XInternAtom(xevt->display, "_NET_WORKAREA", False) == xevt->atom
++           || XInternAtom(xevt->display, "_XFCE_PANEL_AREAS", False) == xevt->atom)
+        && xndaemon->monitors_workarea)
+     {
+         GdkScreen *screen = gdk_event_get_screen(event);
+@@ -490,7 +723,7 @@
+ 
+     for(j = 0; j < nmonitor; j++) {
+         GdkMonitor *monitor = gdk_display_get_monitor(display, j);
+-        gdk_monitor_get_workarea(monitor, &(xndaemon->monitors_workarea[j]));
++        xfce_notify_get_workarea(monitor, &(xndaemon->monitors_workarea[j]));
+     }
+ }
+ 
+@@ -1381,9 +1614,13 @@
+         actions->actions[i].label = g_strdup(actions_data[i * 2 + 1]);
+     }
+ 
++    /* Antibody notify-fullscreen-dnd: quiet by hand, or since a full screen window covers where it would come up */
++    gboolean covered = xfce_notify_targets_covered(xndaemon);
++    gboolean quiet = xndaemon->do_not_disturb || covered;
++
+     switch (xndaemon->log_level) {
+         case XFCE_LOG_LEVEL_NOT_FULLY_SHOWN:
+-            log_level_ok = xndaemon->do_not_disturb || xndaemon->display_fields != XFCE_NOTIFY_DISPLAY_FULL;
++            log_level_ok = quiet || xndaemon->display_fields != XFCE_NOTIFY_DISPLAY_FULL;
+             break;
+         case XFCE_LOG_LEVEL_ALWAYS:
+             log_level_ok = TRUE;
+@@ -1465,7 +1702,7 @@
+        notifications, or if it's a gauge notification and the user wants to let
+        those through. */
+     if (urgency != XFCE_NOTIFY_URGENCY_CRITICAL &&
+-        ((xndaemon->do_not_disturb && (!value_hint_set || !xndaemon->gauge_ignores_dnd)) || application_is_muted))
++        ((quiet && (!value_hint_set || !xndaemon->gauge_ignores_dnd)) || application_is_muted))
+     {
+         if (notification != NULL) {
+             // We're in DnD and there's an existing notification.  The only way
+@@ -1587,7 +1824,15 @@
+                 gint n_monitors = gdk_display_get_n_monitors(display);
+ 
+                 for (gint i = 0; i < n_monitors; ++i) {
+-                    monitors = g_list_prepend(monitors, gdk_display_get_monitor(display, i));
++                    GdkMonitor *m = gdk_display_get_monitor(display, i);
++
++                    if (urgency != XFCE_NOTIFY_URGENCY_CRITICAL && !covered && xndaemon->dnd_fullscreen
++                        && !antibody_disabled("notify-fullscreen-dnd") && !(value_hint_set && xndaemon->gauge_ignores_dnd)
++                        && xfce_notify_monitor_covered(m))
++                    {
++                        continue;
++                    }
++                    monitors = g_list_prepend(monitors, m);
+                 }
+                 monitors = g_list_reverse(monitors);
+                 break;
+--- a/xfce4-notifyd-config/main.c
++++ b/xfce4-notifyd-config/main.c
+@@ -1011,6 +1011,11 @@
+     g_signal_connect (G_OBJECT (do_not_disturb_switch), "state-set",
+                       G_CALLBACK (xfce4_notifyd_do_not_disturb_activated), do_not_disturb_info);
+ 
++    /* Antibody notify-fullscreen-dnd: on when never set */
++    btn = GTK_WIDGET(gtk_builder_get_object(builder, "dnd_fullscreen"));
++    gtk_switch_set_active(GTK_SWITCH(btn), TRUE);
++    xfconf_g_property_bind(panel->channel, "/dnd-fullscreen", G_TYPE_BOOLEAN, G_OBJECT(btn), "active");
++
+     btn = GTK_WIDGET(gtk_builder_get_object(builder, "gauge_ignores_dnd"));
+     xfconf_g_property_bind(panel->channel, GAUGE_IGNORES_DND_PROP, G_TYPE_BOOLEAN,
+                            G_OBJECT(btn), "active");
+--- a/xfce4-notifyd-config/xfce4-notifyd-config.glade
++++ b/xfce4-notifyd-config/xfce4-notifyd-config.glade
+@@ -298,7 +298,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">1</property>
+-                        <property name="top-attach">7</property>
++                        <property name="top-attach">8</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -311,7 +311,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">0</property>
+-                        <property name="top-attach">7</property>
++                        <property name="top-attach">8</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -325,7 +325,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">0</property>
+-                        <property name="top-attach">8</property>
++                        <property name="top-attach">9</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -337,7 +337,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">1</property>
+-                        <property name="top-attach">8</property>
++                        <property name="top-attach">9</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -389,7 +389,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">0</property>
+-                        <property name="top-attach">6</property>
++                        <property name="top-attach">7</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -404,7 +404,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">0</property>
+-                        <property name="top-attach">4</property>
++                        <property name="top-attach">5</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -420,7 +420,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">0</property>
+-                        <property name="top-attach">5</property>
++                        <property name="top-attach">6</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -432,7 +432,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">1</property>
+-                        <property name="top-attach">5</property>
++                        <property name="top-attach">6</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -445,7 +445,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">0</property>
+-                        <property name="top-attach">3</property>
++                        <property name="top-attach">4</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -457,7 +457,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">1</property>
+-                        <property name="top-attach">3</property>
++                        <property name="top-attach">4</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -502,7 +502,7 @@
+                       </object>
+                       <packing>
+                         <property name="left-attach">1</property>
+-                        <property name="top-attach">4</property>
++                        <property name="top-attach">5</property>
+                       </packing>
+                     </child>
+                     <child>
+@@ -511,6 +511,31 @@
+                     <child>
+                       <placeholder/>
+                     </child>
++                    <child>
++                      <object class="GtkLabel" id="dnd_fullscreen_label">
++                        <property name="visible">True</property>
++                        <property name="can-focus">False</property>
++                        <property name="margin-start">12</property>
++                        <property name="label" translatable="yes">Do not disturb while in full screen</property>
++                        <property name="xalign">0</property>
++                      </object>
++                      <packing>
++                        <property name="left-attach">0</property>
++                        <property name="top-attach">3</property>
++                      </packing>
++                    </child>
++                    <child>
++                      <object class="GtkSwitch" id="dnd_fullscreen">
++                        <property name="visible">True</property>
++                        <property name="can-focus">True</property>
++                        <property name="halign">end</property>
++                        <property name="valign">center</property>
++                      </object>
++                      <packing>
++                        <property name="left-attach">1</property>
++                        <property name="top-attach">3</property>
++                      </packing>
++                    </child>
+                   </object>
+                   <packing>
+                     <property name="name">general</property>
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -631,3 +631,6 @@
+ #: xfce4-notifyd-config/xfce4-notifyd-config.desktop.in:5
+ msgid "Customize how notifications appear on your screen"
+ msgstr "画面上にどのように通知するか設定します"
++
++msgid "Do not disturb while in full screen"
++msgstr "全画面表示中は通知しない"

@@ -1,0 +1,297 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of libxfce4ui
+A shortcut on a modifier key alone (the Super key opens the menu) no longer takes the other combinations of that key
+away from the window manager: the key is watched instead of grabbed (antibody super-tap).
+diff -ruN -x '*.orig' base/libxfce4kbd-private/Makefile.am new/libxfce4kbd-private/Makefile.am
+--- a/libxfce4kbd-private/Makefile.am	2025-08-14 15:36:06.000000000 +0900
++++ b/libxfce4kbd-private/Makefile.am	2026-12-23 15:56:28.971716073 +0900
+@@ -67,7 +67,8 @@
+ 	$(LIBX11_CFLAGS)
+ 
+ libxfce4kbd_private_3_la_LIBADD += \
+-	$(LIBX11_LIBS)
++	$(LIBX11_LIBS) \
++	-lXi
+ endif
+ 
+ lib_LTLIBRARIES = libxfce4kbd-private-3.la
+diff -ruN -x '*.orig' base/libxfce4kbd-private/Makefile.in new/libxfce4kbd-private/Makefile.in
+--- a/libxfce4kbd-private/Makefile.in	2025-08-14 16:01:47.000000000 +0900
++++ b/libxfce4kbd-private/Makefile.in	2026-12-23 15:56:37.078170551 +0900
+@@ -106,7 +106,7 @@
+ @ENABLE_KEYBOARD_LIBRARY_TRUE@@ENABLE_X11_TRUE@	$(LIBX11_CFLAGS)
+ 
+ @ENABLE_KEYBOARD_LIBRARY_TRUE@@ENABLE_X11_TRUE@am__append_4 = \
+-@ENABLE_KEYBOARD_LIBRARY_TRUE@@ENABLE_X11_TRUE@	$(LIBX11_LIBS)
++@ENABLE_KEYBOARD_LIBRARY_TRUE@@ENABLE_X11_TRUE@	$(LIBX11_LIBS) -lXi
+ 
+ subdir = libxfce4kbd-private
+ ACLOCAL_M4 = $(top_srcdir)/aclocal.m4
+diff -ruN -x '*.orig' base/libxfce4kbd-private/antibody-tap.h new/libxfce4kbd-private/antibody-tap.h
+--- a/libxfce4kbd-private/antibody-tap.h	1970-01-01 09:00:00.000000000 +0900
++++ b/libxfce4kbd-private/antibody-tap.h	2026-12-23 15:56:28.920558566 +0900
+@@ -0,0 +1,172 @@
++/*
++ * Antibody super-tap: a shortcut on a modifier key alone (Super opens the menu) without grabbing that key.
++ *
++ * Upstream runs such a shortcut on release, but grabs the key: while it is held, the whole keyboard belongs to this
++ * client, so the combinations of others (Super+arrows of the window manager) never reach them. Here the key is only
++ * watched, through the raw events of XInput 2: pressed alone and released with nothing pressed in between, it runs
++ * its shortcut, unless someone else has the keyboard then (a lock screen, a shortcut being captured).
++ *
++ * Turned off by naming super-tap in ANTIBODY_DISABLE or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled (the session has to be restarted).
++ */
++#ifndef ANTIBODY_TAP_H
++#define ANTIBODY_TAP_H
++
++#include <string.h>
++#include <glib-unix.h>
++#include <X11/XKBlib.h>
++#include <X11/extensions/XInput2.h>
++#include <X11/keysym.h>
++
++typedef void (*TapFunc) (gpointer data, guint keycode, Time time);
++
++static struct
++{
++  Display *display;   /* a connection of its own: GDK selects its XInput events itself */
++  int      opcode;
++  int      state;     /* 0 not tried, 1 running, -1 not available */
++  guint    watched[256];
++  guint    armed;
++  TapFunc  func;
++  gpointer data;
++} tap;
++
++static gboolean
++tap_disabled (void)
++{
++  gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                      g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++  GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++  gchar **names;
++  gboolean off = FALSE;
++
++  for (int i = 0; i < 2; i++)
++    {
++      gchar *text;
++      if (g_file_get_contents (files[i], &text, NULL, NULL))
++        {
++          g_string_append_printf (all, ",%s", text);
++          g_free (text);
++        }
++      g_free (files[i]);
++    }
++  g_strdelimit (all->str, "\n", ',');
++  names = g_strsplit (all->str, ",", -1);
++  for (int i = 0; names[i] != NULL; i++)
++    if (g_strcmp0 (g_strstrip (names[i]), "super-tap") == 0)
++      off = TRUE;
++  g_strfreev (names);
++  g_string_free (all, TRUE);
++  return off;
++}
++
++/* no other key and no mouse button is down */
++static gboolean
++tap_alone (guint keycode)
++{
++  char keys[32];
++  Window root, child;
++  int rx, ry, x, y;
++  unsigned int mask = 0;
++
++  XQueryKeymap (tap.display, keys);
++  for (guint k = 0; k < 256; k++)
++    if (k != keycode && (keys[k / 8] & (1 << (k % 8))))
++      return FALSE;
++  XQueryPointer (tap.display, DefaultRootWindow (tap.display), &root, &child, &rx, &ry, &x, &y, &mask);
++  return (mask & (Button1Mask | Button2Mask | Button3Mask)) == 0;
++}
++
++static gboolean
++tap_keyboard_free (void)
++{
++  if (XGrabKeyboard (tap.display, DefaultRootWindow (tap.display), False,
++                     GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess)
++    return FALSE;
++  XUngrabKeyboard (tap.display, CurrentTime);
++  XFlush (tap.display);
++  return TRUE;
++}
++
++static gboolean
++tap_read (gint fd, GIOCondition condition, gpointer unused)
++{
++  if (condition & (G_IO_HUP | G_IO_ERR))
++    return G_SOURCE_REMOVE;
++
++  while (XPending (tap.display))
++    {
++      XEvent event;
++      XGenericEventCookie *cookie = &event.xcookie;
++
++      XNextEvent (tap.display, &event);
++      if (cookie->type != GenericEvent || cookie->extension != tap.opcode || !XGetEventData (tap.display, cookie))
++        continue;
++
++      const XIRawEvent *raw = cookie->data;
++      guint detail = raw->detail;
++
++      if (cookie->evtype == XI_RawKeyPress)
++        tap.armed = detail < 256 && tap.watched[detail] > 0 && tap_alone (detail) ? detail : 0;
++      else if (cookie->evtype == XI_RawButtonPress)
++        tap.armed = 0;
++      else if (cookie->evtype == XI_RawKeyRelease && detail == tap.armed && detail != 0)
++        {
++          tap.armed = 0;
++          if (tap_keyboard_free ())
++            tap.func (tap.data, detail, raw->time);
++        }
++      XFreeEventData (tap.display, cookie);
++    }
++
++  return G_SOURCE_CONTINUE;
++}
++
++static gboolean
++tap_start (Display *like)
++{
++  unsigned char mask[XIMaskLen (XI_LASTEVENT)];
++  XIEventMask events;
++  int event, error, major = 2, minor = 1;
++
++  if (tap.state != 0)
++    return tap.state > 0;
++  tap.state = -1;
++  if (tap_disabled () || (tap.display = XOpenDisplay (DisplayString (like))) == NULL)
++    return FALSE;
++  if (!XQueryExtension (tap.display, "XInputExtension", &tap.opcode, &event, &error)
++      || XIQueryVersion (tap.display, &major, &minor) != Success
++      || major * 100 + minor < 201)   /* 2.1: raw events also while someone grabs */
++    {
++      XCloseDisplay (tap.display);
++      return FALSE;
++    }
++
++  memset (mask, 0, sizeof (mask));
++  XISetMask (mask, XI_RawKeyPress);
++  XISetMask (mask, XI_RawKeyRelease);
++  XISetMask (mask, XI_RawButtonPress);
++  events.deviceid = XIAllMasterDevices;
++  events.mask_len = sizeof (mask);
++  events.mask = mask;
++  XISelectEvents (tap.display, DefaultRootWindow (tap.display), &events, 1);
++  XFlush (tap.display);
++  g_unix_fd_add (ConnectionNumber (tap.display), G_IO_IN | G_IO_HUP | G_IO_ERR, tap_read, NULL);
++  tap.state = 1;
++  return TRUE;
++}
++
++static gboolean
++tap_is_modifier (Display *display, guint keycode)
++{
++  switch (XkbKeycodeToKeysym (display, keycode, 0, 0))
++    {
++    case XK_Control_L: case XK_Control_R:
++    case XK_Alt_L: case XK_Alt_R:
++    case XK_Super_L: case XK_Super_R:
++      return TRUE;
++    }
++  return FALSE;
++}
++
++#endif /* ANTIBODY_TAP_H */
+diff -ruN -x '*.orig' base/libxfce4kbd-private/xfce-shortcuts-grabber.c new/libxfce4kbd-private/xfce-shortcuts-grabber.c
+--- a/libxfce4kbd-private/xfce-shortcuts-grabber.c	2025-08-14 15:36:06.000000000 +0900
++++ b/libxfce4kbd-private/xfce-shortcuts-grabber.c	2026-12-23 15:56:32.037262796 +0900
+@@ -32,6 +32,7 @@
+ 
+ #include "xfce-shortcuts-grabber.h"
+ #include "xfce-shortcuts-marshal.h"
++#include "antibody-tap.h"
+ 
+ 
+ 
+@@ -56,6 +57,14 @@
+ 
+ static void
+ xfce_shortcuts_grabber_finalize (GObject *object);
++struct EventKeyFindContext
++{
++  GdkModifierType modifiers;
++  guint keyval;
++  const gchar *result;
++};
++static gboolean
++find_event_key (const gchar *shortcut, XfceKey *key, struct EventKeyFindContext *context);
+ static void
+ xfce_shortcuts_grabber_keys_changed (GdkKeymap *keymap,
+                                      XfceShortcutsGrabber *grabber);
+@@ -174,6 +183,24 @@
+ 
+ 
+ 
++/* Antibody super-tap: the watched modifier key was tapped: the shortcut on it */
++static void
++xfce_shortcuts_grabber_tapped (gpointer data, guint keycode, Time timestamp)
++{
++  XfceShortcutsGrabber *grabber = data;
++  struct EventKeyFindContext context;
++  Display *xdisplay = gdk_x11_get_default_xdisplay ();
++
++  context.result = NULL;
++  context.modifiers = 0;
++  context.keyval = XkbKeycodeToKeysym (xdisplay, keycode, 0, 0);
++  g_hash_table_find (grabber->priv->keys, (GHRFunc) find_event_key, &context);
++  if (context.result != NULL)
++    g_signal_emit_by_name (grabber, "shortcut-activated", context.result, (gint) timestamp);
++}
++
++
++
+ static void
+ xfce_shortcuts_grabber_init (XfceShortcutsGrabber *grabber)
+ {
+@@ -203,6 +230,9 @@
+   /* Flush events before adding the event filter */
+   XAllowEvents (xdisplay, AsyncBoth, CurrentTime);
+ 
++  tap.func = xfce_shortcuts_grabber_tapped;
++  tap.data = grabber;
++
+   /* Add event filter */
+   gdk_window_add_filter (NULL, xfce_shortcuts_grabber_event_filter, grabber);
+ }
+@@ -267,6 +297,17 @@
+          grab ? "Grabbing" : "Ungrabbing",
+          g.keycode, g.non_virtual_modifiers);
+ 
++  /* Antibody super-tap: a modifier key alone is watched, not grabbed */
++  if (g.non_virtual_modifiers == 0 && g.keycode < 256 && tap_is_modifier (xdisplay, g.keycode)
++      && (grab ? tap_start (xdisplay) : tap.watched[g.keycode] > 0))
++    {
++      if (grab)
++        tap.watched[g.keycode]++;
++      else
++        tap.watched[g.keycode]--;
++      return TRUE;
++    }
++
+   gdk_x11_display_error_trap_push (display);
+ 
+   for (guint k = 0; k < G_N_ELEMENTS (mod_masks); k++)
+@@ -638,12 +679,6 @@
+ 
+ 
+ 
+-struct EventKeyFindContext
+-{
+-  GdkModifierType modifiers;
+-  guint keyval;
+-  const gchar *result;
+-};
+ 
+ 
+ 

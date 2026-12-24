@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=New windows go around the center, else into free space, else are cascaded
+Title[ja]=新しいウィンドウを中央の周り、空いている所、ずらして重ねる所の順に置く
+Antibodies=xfwm4-intelligent-placement
+Restart=xfwm4 --replace
+
+[xfwm4-intelligent-placement]
+Description=The default, and a fourth choice ("Intelligent") in the Placement tab of Window Manager Tweaks, for windows that leave their position to the system: 1. the first free slot around the center: on each axis up to 3 slots side by side, as many as the window fits into the whole screen, centered and taken from the middle out (2 1 3, or 1 2), nearest the center first, then the left column before the right; with a panel that is not always shown, a window too large for the screen less the panel but not for the whole screen gets one slot in the middle of the whole screen on that axis and the slots as above on the other; 2. else the middle of the largest free space, one step (the height of a title bar) away from the screen edges; 3. else where it overlaps the other windows least, when less than the share set under the choice (0 to 50 % in steps of 5, 20 % by default) of the new window lies over them and it covers less than that share of each of them; 4. else cascaded. The panels are kept off, here and in the cascade, though a self-hiding panel reserves no room. A rough grid makes it take a few microseconds, with 4 windows or 1000
+Description[ja]=既定の置き方で、「ウィンドウマネージャー (詳細)」の「配置」タブでも「インテリジェント配置」として選べる。位置を任されたウィンドウを、1. 中央の周りの空いているマス (縦横それぞれ、画面いっぱいに収まる数だけ最大 3 マスを中央に並べ、真ん中から 2 1 3 や 1 2 の順。中央に近いマスから、同じなら左の列から)、パネルが常時表示でないときは、パネルを除くと収まらないが画面全体なら収まるウィンドウを、その向きでは画面全体の中央に 1 マス、もう片方の向きでは上と同じマスに置く、2. なければ一番大きな空きの真ん中 (画面端からタイトルバー 1 本分離す)、3. なければほかのウィンドウとの重なりが最も少ない所 (新しいウィンドウのうち重なる割合も、ほかの各ウィンドウが覆われる割合も、選択肢の下で決めた値 (0〜50 % を 5 % 刻み、既定 20 %) 未満のとき)、4. それもなければずらして重ねる、の順に置く。ここでもカスケードでも、パネルの帯は避ける (自動で隠れるパネルは場所を予約しないため)。粗いマス目で計算するので、ウィンドウが 4 枚でも 1000 枚でも数マイクロ秒で済む
+Kind=patch
+Fix=patches/xfwm4/window-intelligent-placement.patch

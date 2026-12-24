@@ -1,0 +1,20 @@
+From 27ffc6f908ebf4d9c143af14eb4c9c51fadbe3b6 Mon Sep 17 00:00:00 2001
+From: Masahito Suzuki <firelzrd@gmail.com>
+Date: Thu, 10 Dec 2026 05:12:43 +0900
+Subject: [PATCH 13/14] localversion=-custom
+
+---
+ localversion | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 localversion
+
+diff --git a/localversion b/localversion
+new file mode 100644
+index 000000000000..be600b0f3e4e
+--- /dev/null
++++ b/localversion
+@@ -0,0 +1 @@
++-custom
+-- 
+2.34.1
+

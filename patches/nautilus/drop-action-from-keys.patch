@@ -1,0 +1,124 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of nautilus
+diff -u a/src/nautilus-list-base.c b/src/nautilus-list-base.c
+--- a/src/nautilus-list-base.c
++++ b/src/nautilus-list-base.c
+@@ -599,6 +599,96 @@
+     return action;
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* A drop from another application: GTK 4 on X11 does not tell the action that the user
++ * chose with the keys. Before, such drops were always copied. Shift moves, Ctrl copies,
++ * Ctrl+Shift links, and without keys the action is the one Nautilus prefers, as for
++ * its own drags. */
++static GdkDragAction
++drop_action_from_keys (GtkDropTarget *target,
++                       const GValue  *value,
++                       NautilusFile  *target_file)
++{
++    GdkDevice *keyboard = gdk_seat_get_keyboard (gdk_display_get_default_seat (gdk_display_get_default ()));
++    GdkModifierType state = keyboard != NULL ? gdk_device_get_modifier_state (keyboard) : 0;
++    GdkDragAction action;
++
++    if ((state & GDK_SHIFT_MASK) && (state & GDK_CONTROL_MASK))
++    {
++        return GDK_ACTION_LINK;
++    }
++    if (state & GDK_SHIFT_MASK)
++    {
++        return GDK_ACTION_MOVE;
++    }
++    if (state & GDK_CONTROL_MASK)
++    {
++        return GDK_ACTION_COPY;
++    }
++
++    /* Like the drags of Nautilus: move on the same file system when the source can be
++     * deleted, else copy. The file information of the source is often not loaded yet
++     * here, so it is read now. */
++    if (G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST) && g_value_get_boxed (value) != NULL
++        && nautilus_file_is_directory (target_file) && !nautilus_file_is_in_trash (target_file))
++    {
++        GFile *source = ((GSList *) g_value_get_boxed (value))->data;
++        g_autoptr (GFile) target_location = nautilus_file_get_location (target_file);
++        g_autoptr (GFileInfo) source_info = g_file_query_info (source, G_FILE_ATTRIBUTE_ID_FILESYSTEM "," G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE,
++                                                               G_FILE_QUERY_INFO_NONE, NULL, NULL);
++        g_autoptr (GFileInfo) target_info = g_file_query_info (target_location, G_FILE_ATTRIBUTE_ID_FILESYSTEM,
++                                                               G_FILE_QUERY_INFO_NONE, NULL, NULL);
++
++        if (source_info != NULL && target_info != NULL)
++        {
++            return (g_strcmp0 (g_file_info_get_attribute_string (source_info, G_FILE_ATTRIBUTE_ID_FILESYSTEM),
++                               g_file_info_get_attribute_string (target_info, G_FILE_ATTRIBUTE_ID_FILESYSTEM)) == 0
++                    && g_file_info_get_attribute_boolean (source_info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE))
++                   ? GDK_ACTION_MOVE : GDK_ACTION_COPY;
++        }
++    }
++
++    action = get_preferred_action (target_file, value);
++    return action != 0 ? action : GDK_ACTION_COPY;
++}
++
+ static GdkDragAction
+ on_item_drag_enter (GtkDropTarget *target,
+                     double         x,
+@@ -747,7 +837,9 @@
+          * is merged.  Without this fix, the preferred action isn't set correctly.
+          * https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/4982 */
+         GdkDrag *drag = gdk_drop_get_drag (gtk_drop_target_get_current_drop (target));
+-        actions = drag != NULL ? gdk_drag_get_selected_action (drag) : GDK_ACTION_COPY;
++        actions = drag != NULL ? gdk_drag_get_selected_action (drag) :
++                  antibody_disabled ("nautilus-drop-action-from-keys") ? GDK_ACTION_COPY :
++                  drop_action_from_keys (target, value, nautilus_view_item_get_file (item));
+     }
+     #endif
+ 
+@@ -851,7 +943,9 @@
+          * is merged.  Without this fix, the preferred action isn't set correctly.
+          * https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/4982 */
+         GdkDrag *drag = gdk_drop_get_drag (gtk_drop_target_get_current_drop (target));
+-        actions = drag != NULL ? gdk_drag_get_selected_action (drag) : GDK_ACTION_COPY;
++        actions = drag != NULL ? gdk_drag_get_selected_action (drag) :
++                  antibody_disabled ("nautilus-drop-action-from-keys") ? GDK_ACTION_COPY :
++                  drop_action_from_keys (target, value, priv->directory_as_file);
+     }
+     #endif
+ 

@@ -1,0 +1,779 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+diff -ruN a/defaults/defaults b/defaults/defaults
+--- a/defaults/defaults	2026-12-21 03:05:55.229352502 +0900
++++ b/defaults/defaults	2026-12-21 08:00:08.210511545 +0900
+@@ -53,6 +53,10 @@
+ show_dock_shadow=true
+ show_frame_shadow=true
+ show_popup_shadow=true
++thixo_snap=true
++thixo_snap_full=3000
++thixo_snap_reset=80
++thixo_snap_start=750
+ snap_resist=false
+ snap_to_border=true
+ snap_to_windows=false
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-21 03:05:55.229539416 +0900
++++ b/po/ja.po	2026-12-21 03:12:55.467930786 +0900
+@@ -851,3 +851,30 @@
+ 
+ msgid "The settings of this tab go back to the defaults of the system."
+ msgstr "このタブの設定がシステムの既定値に戻ります。"
++
++msgid "Smart s_napping"
++msgstr "スマートスナップ(_N)"
++
++msgid "Windows snap to the screen borders and to other windows only while they are moved or resized slowly. Hold Shift to snap at once."
++msgstr "ウィンドウをゆっくり動かすかサイズ変更している間だけ、画面の端とほかのウィンドウにスナップします。Shift を押している間は、すぐにスナップします。"
++
++msgid "Snapp_ing starts after:"
++msgstr "スナップ開始時間(_I):"
++
++msgid "F_ull distance after:"
++msgstr "最大距離になる時間(_U):"
++
++msgid "Start a_gain above the speed of:"
++msgstr "リセットする速さ(_G):"
++
++#, c-format
++msgid "%d ms"
++msgstr "%d ミリ秒"
++
++#, c-format
++msgid "%d %%/s"
++msgstr "%d %%/秒"
++
++#, no-c-format
++msgid "In percent of the diagonal of the screen per second. A faster motion lets go of the window and starts the time again."
++msgstr "1 秒間に画面の対角線の何 % 動くか。これより速く動かすとスナップが外れ、時間を数え直します。"
+diff -ruN a/settings-dialogs/xfwm4-dialog.glade b/settings-dialogs/xfwm4-dialog.glade
+--- a/settings-dialogs/xfwm4-dialog.glade	2026-12-21 03:05:55.096660106 +0900
++++ b/settings-dialogs/xfwm4-dialog.glade	2026-12-21 08:00:08.208489855 +0900
+@@ -24,6 +24,27 @@
+     <property name="step_increment">1</property>
+     <property name="page_increment">10</property>
+   </object>
++  <object class="GtkAdjustment" id="thixo_snap_start_adjustment">
++    <property name="lower">0</property>
++    <property name="upper">5000</property>
++    <property name="value">750</property>
++    <property name="step_increment">50</property>
++    <property name="page_increment">250</property>
++  </object>
++  <object class="GtkAdjustment" id="thixo_snap_full_adjustment">
++    <property name="lower">0</property>
++    <property name="upper">5000</property>
++    <property name="value">3000</property>
++    <property name="step_increment">50</property>
++    <property name="page_increment">250</property>
++  </object>
++  <object class="GtkAdjustment" id="thixo_snap_reset_adjustment">
++    <property name="lower">5</property>
++    <property name="upper">200</property>
++    <property name="value">80</property>
++    <property name="step_increment">1</property>
++    <property name="page_increment">10</property>
++  </object>
+   <object class="GtkAdjustment" id="adjustment4">
+     <property name="lower">5</property>
+     <property name="upper">100</property>
+@@ -1120,6 +1141,22 @@
+                             <property name="orientation">vertical</property>
+                             <property name="spacing">6</property>
+                             <child>
++                              <object class="GtkCheckButton" id="thixo_snap_check">
++                                <property name="label" translatable="yes">Smart s_napping</property>
++                                <property name="visible">True</property>
++                                <property name="can_focus">True</property>
++                                <property name="receives_default">False</property>
++                                <property name="use_underline">True</property>
++                                <property name="draw_indicator">True</property>
++                                <property name="tooltip_text" translatable="yes">Windows snap to the screen borders and to other windows only while they are moved or resized slowly. Hold Shift to snap at once.</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="fill">True</property>
++                                <property name="position">0</property>
++                              </packing>
++                            </child>
++                            <child>
+                               <object class="GtkBox" id="hbox8">
+                                 <property name="visible">True</property>
+                                 <property name="can_focus">False</property>
+@@ -1160,7 +1197,7 @@
+                               <packing>
+                                 <property name="expand">True</property>
+                                 <property name="fill">True</property>
+-                                <property name="position">0</property>
++                                <property name="position">1</property>
+                               </packing>
+                             </child>
+                             <child>
+@@ -1249,7 +1286,104 @@
+                               <packing>
+                                 <property name="expand">True</property>
+                                 <property name="fill">True</property>
+-                                <property name="position">1</property>
++                                <property name="position">2</property>
++                              </packing>
++                            </child>
++                            <child>
++                              <object class="GtkGrid" id="thixo_snap_grid">
++                                <property name="visible">True</property>
++                                <property name="can_focus">False</property>
++                                <property name="margin_start">12</property>
++                                <property name="column_spacing">12</property>
++                                <child>
++                                  <object class="GtkLabel" id="thixo_snap_start_label">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">False</property>
++                                    <property name="xalign">0</property>
++                                    <property name="label" translatable="yes">Snapp_ing starts after:</property>
++                                    <property name="use_underline">True</property>
++                                    <property name="mnemonic_widget">thixo_snap_start_scale</property>
++                                  </object>
++                                  <packing>
++                                    <property name="left_attach">0</property>
++                                    <property name="top_attach">0</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkScale" id="thixo_snap_start_scale">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">True</property>
++                                    <property name="hexpand">True</property>
++                                    <property name="adjustment">thixo_snap_start_adjustment</property>
++                                    <property name="digits">0</property>
++                                    <property name="value_pos">right</property>
++                                  </object>
++                                  <packing>
++                                    <property name="left_attach">1</property>
++                                    <property name="top_attach">0</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkLabel" id="thixo_snap_full_label">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">False</property>
++                                    <property name="xalign">0</property>
++                                    <property name="label" translatable="yes">F_ull distance after:</property>
++                                    <property name="use_underline">True</property>
++                                    <property name="mnemonic_widget">thixo_snap_full_scale</property>
++                                  </object>
++                                  <packing>
++                                    <property name="left_attach">0</property>
++                                    <property name="top_attach">1</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkScale" id="thixo_snap_full_scale">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">True</property>
++                                    <property name="hexpand">True</property>
++                                    <property name="adjustment">thixo_snap_full_adjustment</property>
++                                    <property name="digits">0</property>
++                                    <property name="value_pos">right</property>
++                                  </object>
++                                  <packing>
++                                    <property name="left_attach">1</property>
++                                    <property name="top_attach">1</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkLabel" id="thixo_snap_reset_label">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">False</property>
++                                    <property name="xalign">0</property>
++                                    <property name="label" translatable="yes">Start a_gain above the speed of:</property>
++                                    <property name="use_underline">True</property>
++                                    <property name="mnemonic_widget">thixo_snap_reset_scale</property>
++                                  </object>
++                                  <packing>
++                                    <property name="left_attach">0</property>
++                                    <property name="top_attach">2</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkScale" id="thixo_snap_reset_scale">
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">True</property>
++                                    <property name="hexpand">True</property>
++                                    <property name="adjustment">thixo_snap_reset_adjustment</property>
++                                    <property name="digits">0</property>
++                                    <property name="value_pos">right</property>
++                                  </object>
++                                  <packing>
++                                    <property name="left_attach">1</property>
++                                    <property name="top_attach">2</property>
++                                  </packing>
++                                </child>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="fill">True</property>
++                                <property name="position">3</property>
+                               </packing>
+                             </child>
+                           </object>
+diff -ruN a/settings-dialogs/xfwm4-settings.c b/settings-dialogs/xfwm4-settings.c
+--- a/settings-dialogs/xfwm4-settings.c	2026-12-21 03:05:55.224046655 +0900
++++ b/settings-dialogs/xfwm4-settings.c	2026-12-21 08:00:08.206362380 +0900
+@@ -295,6 +295,48 @@
+     xfwm_settings_shortcut_reset_clicked (NULL, settings);
+ }
+ 
++/* Antibody xfwm4-thixo-snap: the plain checks have no effect with Thixo-Snap, nor its times without it */
++static void
++xfwm_settings_thixo_snap_toggled (GtkToggleButton *check,
++                                  XfwmSettings    *settings)
++{
++  static const gchar *plain[] = { "snap_to_border_check", "snap_to_window_check" };
++  gboolean smart = gtk_toggle_button_get_active (check);
++  guint    i;
++
++  for (i = 0; i < G_N_ELEMENTS (plain); i++)
++    gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (settings->priv->builder, plain[i])), !smart);
++  gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (settings->priv->builder, "thixo_snap_grid")), smart);
++}
++
++static gchar *
++xfwm_settings_thixo_snap_format (GtkScale *scale,
++                                 gdouble   value,
++                                 gpointer  format)
++{
++  return g_strdup_printf (gettext (format), (gint) value);
++}
++
++/* Times in steps of 50 ms. The start cannot come after the full distance: the one that is moved takes the other
++ * along. Only for moves by the user, so that reading or resetting the settings changes none of them. */
++static gboolean
++xfwm_settings_thixo_snap_change (GtkRange      *range,
++                                 GtkScrollType  scroll,
++                                 gdouble        value,
++                                 XfwmSettings  *settings)
++{
++  GtkRange *start = GTK_RANGE (gtk_builder_get_object (settings->priv->builder, "thixo_snap_start_scale"));
++  GtkRange *full = GTK_RANGE (gtk_builder_get_object (settings->priv->builder, "thixo_snap_full_scale"));
++
++  gtk_range_set_value (range, ((gint) (value + 25) / 50) * 50);
++  value = gtk_range_get_value (range);
++  if (range == start && gtk_range_get_value (full) < value)
++    gtk_range_set_value (full, value);
++  else if (range == full && gtk_range_get_value (start) > value)
++    gtk_range_set_value (start, value);
++  return TRUE;
++}
++
+ /* Antibody settings-reset: show again what is not bound to the settings */
+ static void
+ xfwm_settings_antibody_refresh (gpointer data)
+@@ -668,6 +710,33 @@
+                           snap_to_border_check, "active");
+   xfconf_g_property_bind (settings->priv->wm_channel, "/general/snap_to_windows", G_TYPE_BOOLEAN,
+                           snap_to_window_check, "active");
++  {
++    static const gchar *scales[][3] = {
++      { "thixo_snap_start_scale", "/general/thixo_snap_start", N_("%d ms") },
++      { "thixo_snap_full_scale", "/general/thixo_snap_full", N_("%d ms") },
++      { "thixo_snap_reset_scale", "/general/thixo_snap_reset", N_("%d %%/s") },
++    };
++    GtkWidget *thixo_snap_check, *scale;
++    guint      i;
++
++    for (i = 0; i < G_N_ELEMENTS (scales); i++)
++      {
++        scale = GTK_WIDGET (gtk_builder_get_object (settings->priv->builder, scales[i][0]));
++        g_signal_connect (scale, "format-value", G_CALLBACK (xfwm_settings_thixo_snap_format),
++                          (gpointer) scales[i][2]);
++        xfconf_g_property_bind (settings->priv->wm_channel, scales[i][1], G_TYPE_INT,
++                                range_debouncer_bind (GTK_RANGE (scale)), "value");
++        if (i < 2)
++          g_signal_connect (scale, "change-value", G_CALLBACK (xfwm_settings_thixo_snap_change), settings);
++      }
++    gtk_widget_set_tooltip_text (scale, _("In percent of the diagonal of the screen per second. "
++                                          "A faster motion lets go of the window and starts the time again."));
++    thixo_snap_check = GTK_WIDGET (gtk_builder_get_object (settings->priv->builder, "thixo_snap_check"));
++    g_signal_connect (thixo_snap_check, "toggled", G_CALLBACK (xfwm_settings_thixo_snap_toggled), settings);
++    xfconf_g_property_bind (settings->priv->wm_channel, "/general/thixo_snap", G_TYPE_BOOLEAN,
++                            thixo_snap_check, "active");
++    xfwm_settings_thixo_snap_toggled (GTK_TOGGLE_BUTTON (thixo_snap_check), settings);
++  }
+   g_signal_connect (G_OBJECT (wrap_windows_check), "toggled",
+                     G_CALLBACK (cb_wrap_windows_toggled),
+                     settings->priv->wm_channel);
+diff -ruN a/src/moveresize.c b/src/moveresize.c
+--- a/src/moveresize.c	2026-12-21 03:05:55.224581912 +0900
++++ b/src/moveresize.c	2026-12-21 08:00:08.201063779 +0900
+@@ -25,6 +25,7 @@
+ #include "config.h"
+ #endif
+ 
++#include <math.h>
+ #include <X11/X.h>
+ #include <X11/Xlib.h>
+ #include <X11/Xutil.h>
+@@ -67,6 +68,27 @@
+ #define use_xor_move(screen_info) (screen_info->params->box_move && !compositorIsActive (screen_info))
+ #define use_xor_resize(screen_info) (screen_info->params->box_resize && !compositorIsActive (screen_info))
+ 
++/* Antibody xfwm4-thixo-snap: where the pointer was lately, and since when it has not been fast */
++#define SNAP_SAMPLES 64
++#define SNAP_SPEED_MS 50
++
++typedef struct
++{
++    guint n;                        /* samples so far; the last SNAP_SAMPLES of them are kept */
++    guint32 time[SNAP_SAMPLES];
++    gint x[SNAP_SAMPLES], y[SNAP_SAMPLES];
++    guint32 slow_since;
++} SnapClock;
++
++/* the snapping in effect at one step of a move or a resize */
++typedef struct
++{
++    gboolean to_border;
++    gboolean to_windows;
++    gboolean inner;
++    int width;
++} SnapNow;
++
+ typedef struct _MoveResizeData MoveResizeData;
+ struct _MoveResizeData
+ {
+@@ -91,6 +113,7 @@
+     gint oldw, oldh;
+     gint handle;
+     Poswin *poswin;
++    SnapClock snap_clock;
+ };
+ 
+ static int
+@@ -383,7 +406,7 @@
+ }
+ 
+ static int
+-clientFindClosestEdgeX (Client *c, int edge_pos, gboolean snap_to_border, gboolean snap_to_windows)
++clientFindClosestEdgeX (Client *c, int edge_pos, const SnapNow *snap)
+ {
+     /* Find the closest edge of anything that we can snap to, taking
+        frames into account, or just return the original value if nothing
+@@ -395,10 +418,10 @@
+     int snap_width, closest;
+ 
+     screen_info = c->screen_info;
+-    snap_width = screen_info->params->snap_width;
++    snap_width = snap->width;
+     closest = edge_pos + snap_width + 2; /* This only needs to be out of the snap range to work. -Cliff */
+ 
+-    if (snap_to_border && !antibody_disabled ("xfwm4-shift-snap"))
++    if (snap->to_border && !antibody_disabled ("xfwm4-shift-snap"))
+     {
+         GdkRectangle rect;
+ 
+@@ -416,8 +439,8 @@
+     for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
+     {
+         if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)  && (c2 != c) &&
+-            (((snap_to_windows) && (c2->win_layer == c->win_layer))
+-             || ((snap_to_border)
++            (((snap->to_windows) && (c2->win_layer == c->win_layer))
++             || ((snap->to_border)
+                   && FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT)
+                   && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))))
+         {
+@@ -445,7 +468,7 @@
+ }
+ 
+ static int
+-clientFindClosestEdgeY (Client *c, int edge_pos, gboolean snap_to_border, gboolean snap_to_windows)
++clientFindClosestEdgeY (Client *c, int edge_pos, const SnapNow *snap)
+ {
+     /* This function is mostly identical to the one above, but swaps the
+        axes. If there's a better way to do it than this, I'd like to
+@@ -457,10 +480,10 @@
+     int snap_width, closest;
+ 
+     screen_info = c->screen_info;
+-    snap_width = screen_info->params->snap_width;
++    snap_width = snap->width;
+     closest = edge_pos + snap_width + 1; /* This only needs to be out of the snap range to work. -Cliff */
+ 
+-    if (snap_to_border && !antibody_disabled ("xfwm4-shift-snap"))
++    if (snap->to_border && !antibody_disabled ("xfwm4-shift-snap"))
+     {
+         GdkRectangle rect;
+ 
+@@ -478,8 +501,8 @@
+     for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
+     {
+         if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)  && (c2 != c) &&
+-            (((snap_to_windows) && (c2->win_layer == c->win_layer))
+-             || ((snap_to_border)
++            (((snap->to_windows) && (c2->win_layer == c->win_layer))
++             || ((snap->to_border)
+                   && FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT)
+                   && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))))
+         {
+@@ -572,10 +595,105 @@
+     return (mask & ShiftMask) != 0;
+ }
+ 
++/* Antibody xfwm4-thixo-snap: how long the pointer has been moved slowly in this move or resize, in ms. The time
++ * starts with the first motion, and again whenever the pointer is fast: the mean speed of the last SNAP_SPEED_MS,
++ * in percent of the diagonal of its monitor per second, so that it does not depend on the resolution. The time
++ * goes on while the pointer rests, but nothing snaps before it moves again: a window never moves by itself. */
++static guint32
++snapClockRead (SnapClock *clock, ScreenInfo *screen_info, XfwmEventMotion *event)
++{
++    GdkRectangle rect;
++    guint32 now = event->time, dt;
++    guint i, last, oldest;
++    double dx, dy, speed;
++
++    if (clock->n == 0)
++    {
++        clock->slow_since = now;
++    }
++    last = clock->n - 1;
++    if ((clock->n == 0) || (clock->time[last % SNAP_SAMPLES] != now))
++    {
++        last = clock->n++;
++    }
++    clock->time[last % SNAP_SAMPLES] = now;
++    clock->x[last % SNAP_SAMPLES] = event->x_root;
++    clock->y[last % SNAP_SAMPLES] = event->y_root;
++
++    /* the newest sample which is old enough, else the oldest there is (it rested before) */
++    oldest = (clock->n > SNAP_SAMPLES) ? clock->n - SNAP_SAMPLES : 0;
++    for (i = last; (i > oldest) && (now - clock->time[i % SNAP_SAMPLES] < SNAP_SPEED_MS); i--)
++        ;
++    dt = MAX (now - clock->time[i % SNAP_SAMPLES], SNAP_SPEED_MS);
++    dx = event->x_root - clock->x[i % SNAP_SAMPLES];
++    dy = event->y_root - clock->y[i % SNAP_SAMPLES];
++    myScreenFindMonitorAtPoint (screen_info, event->x_root, event->y_root, &rect);
++    speed = sqrt (dx * dx + dy * dy) / MAX (sqrt ((double) rect.width * rect.width + (double) rect.height * rect.height), 1.0)
++            * 100.0 * 1000.0 / dt;
++
++    if (speed >= screen_info->params->thixo_snap_reset)
++    {
++        clock->slow_since = now;
++    }
++    return now - clock->slow_since;
++}
++
++static gboolean
++thixoSnapOn (ScreenInfo *screen_info)
++{
++    return screen_info->params->thixo_snap && !antibody_disabled ("xfwm4-thixo-snap");
++}
++
++/* The snapping in effect now. With Thixo-Snap (like a thixotropic fluid, which sets at rest and flows when shaken), to everything, from a distance which grows from nothing to the
++ * one of the settings between two times of slow motion, so that a window which is put down quickly goes where it
++ * is put, and one which is fitted slowly snaps; with Shift, from the whole distance at once. */
++static void
++snapNow (MoveResizeData *passdata, ScreenInfo *screen_info, XfwmEventMotion *event, SnapNow *snap)
++{
++    gboolean shift = shiftHeld (screen_info);
++
++    snap->to_border = screen_info->params->snap_to_border;
++    snap->to_windows = screen_info->params->snap_to_windows;
++    snap->inner = FALSE;
++    snap->width = screen_info->params->snap_width;
++
++    if (thixoSnapOn (screen_info))
++    {
++        guint32 slow = snapClockRead (&passdata->snap_clock, screen_info, event);
++
++        if (!shift)
++        {
++            gint64 start = screen_info->params->thixo_snap_start;
++            gint64 full = MAX (screen_info->params->thixo_snap_full, start);
++
++            if (passdata->use_keys || (slow < start))
++            {
++                /* the keys move by steps, not by speed */
++                snap->width = 0;
++            }
++            else if (slow < full)
++            {
++                snap->width = snap->width * (slow - start) / (full - start);
++            }
++        }
++        snap->to_border = snap->to_windows = (snap->width > 0);
++        snap->inner = snap->to_windows && !antibody_disabled ("xfwm4-snap-inner");
++    }
++    else if (shift)
++    {
++        /* Shift turns snapping on as a whole when it is off, and off when any of it is on */
++        snap->to_border = snap->to_windows = !(snap->to_border || snap->to_windows);
++        /* Antibody xfwm4-snap-inner: snapping turned on by Shift lines the window up with the same
++         * edge of another one too (left to left, top to top...), not only with the opposite one, as
++         * a resize always did; snapping on in the settings stays as it was. Only other windows:
++         * not panels, nor the edges of the screen, which the window already snaps inside of */
++        snap->inner = snap->to_windows && !antibody_disabled ("xfwm4-snap-inner");
++    }
++}
++
+ static void
+-clientSnapPosition (Client * c, int prev_x, int prev_y)
++clientSnapPosition (Client * c, int prev_x, int prev_y, const SnapNow *snap)
+ {
+-    gboolean snap_to_border, snap_to_windows, snap_inner;
+     ScreenInfo *screen_info;
+     Client *c2;
+     guint i;
+@@ -593,21 +711,8 @@
+     TRACE ("client \"%s\" (0x%lx)", c->name, c->window);
+ 
+     screen_info = c->screen_info;
+-    snap_to_border = screen_info->params->snap_to_border;
+-    snap_to_windows = screen_info->params->snap_to_windows;
+-    snap_inner = FALSE;
+-    if (shiftHeld (screen_info))
+-    {
+-        /* Shift turns snapping on as a whole when it is off, and off when any of it is on */
+-        snap_to_border = snap_to_windows = !(snap_to_border || snap_to_windows);
+-        /* Antibody xfwm4-snap-inner: snapping turned on by Shift lines the window up with the same
+-         * edge of another one too (left to left, top to top...), not only with the opposite one, as
+-         * a resize always did; snapping on in the settings stays as it was. Only other windows:
+-         * not panels, nor the edges of the screen, which the window already snaps inside of */
+-        snap_inner = snap_to_windows && !antibody_disabled ("xfwm4-snap-inner");
+-    }
+-    best_delta_x = screen_info->params->snap_width + 1;
+-    best_delta_y = screen_info->params->snap_width + 1;
++    best_delta_x = snap->width + 1;
++    best_delta_y = snap->width + 1;
+ 
+     frame_x = frameExtentX (c);
+     frame_y = frameExtentY (c);
+@@ -631,7 +736,7 @@
+     disp_max_x = rect.x + rect.width;
+     disp_max_y = rect.y + rect.height;
+ 
+-    if (snap_to_border)
++    if (snap->to_border)
+     {
+         if (abs (disp_x - frame_x) < abs (disp_max_x - frame_x2))
+         {
+@@ -671,8 +776,8 @@
+     for (c2 = screen_info->clients, i = 0; i < screen_info->client_count; c2 = c2->next, i++)
+     {
+         if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)  && (c2 != c) &&
+-            (((snap_to_windows) && (c2->win_layer == c->win_layer))
+-             || ((snap_to_border)
++            (((snap->to_windows) && (c2->win_layer == c->win_layer))
++             || ((snap->to_border)
+                   && FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT)
+                   && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE))))
+         {
+@@ -731,9 +836,9 @@
+ 
+     /* Antibody xfwm4-snap-inner: the same edges of a window near enough on the other axis (within the
+      * snapping width, so that a window coming below another lines up with it before it touches) */
+-    for (c2 = screen_info->clients, i = 0; snap_inner && (i < screen_info->client_count); c2 = c2->next, i++)
++    for (c2 = screen_info->clients, i = 0; snap->inner && (i < screen_info->client_count); c2 = c2->next, i++)
+     {
+-        int near = screen_info->params->snap_width;
++        int near = snap->width;
+ 
+         if (!FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE) || (c2 == c) || (c2->win_layer != c->win_layer)
+             || FLAG_TEST (c2->flags, CLIENT_FLAG_HAS_STRUT) || (c2->type & WINDOW_DOCK))
+@@ -784,11 +889,11 @@
+         }
+     }
+ 
+-    if (best_delta_x <= screen_info->params->snap_width)
++    if (best_delta_x <= snap->width)
+     {
+         c->x = best_frame_x + frame_left;
+     }
+-    if (best_delta_y <= screen_info->params->snap_width)
++    if (best_delta_y <= snap->width)
+     {
+         c->y = best_frame_y + frame_top;
+     }
+@@ -1055,6 +1160,7 @@
+     gboolean moving;
+     XWindowChanges wc;
+     int prev_x, prev_y;
++    SnapNow snap;
+     unsigned long cancel_maximize_flags;
+     unsigned long cancel_restore_size_flags;
+ 
+@@ -1087,7 +1193,7 @@
+         }
+ 
+         key_move = 16;
+-        if ((screen_info->params->snap_to_border) || (screen_info->params->snap_to_windows))
++        if ((screen_info->params->snap_to_border) || (screen_info->params->snap_to_windows) || thixoSnapOn (screen_info))
+         {
+             key_move = MAX (key_move, screen_info->params->snap_width + 1);
+         }
+@@ -1237,7 +1343,8 @@
+         c->x = passdata->ox + (event->motion.x_root - passdata->mx);
+         c->y = passdata->oy + (event->motion.y_root - passdata->my);
+ 
+-        clientSnapPosition (c, prev_x, prev_y);
++        snapNow (passdata, screen_info, &event->motion, &snap);
++        clientSnapPosition (c, prev_x, prev_y, &snap);
+         if (clientMoveTile (c, &event->motion))
+         {
+             passdata->configure_flags = CFG_FORCE_REDRAW;
+@@ -1354,6 +1461,7 @@
+     passdata.configure_flags = NO_CFG_FLAG;
+     passdata.cancel_workspace = c->win_workspace;
+     passdata.use_keys = FALSE;
++    passdata.snap_clock.n = 0;
+     passdata.grab = FALSE;
+     passdata.released = FALSE;
+     passdata.client_gone = FALSE;
+@@ -1562,7 +1670,7 @@
+     gboolean resizing;
+     int right_edge; /* -Cliff */
+     int bottom_edge; /* -Cliff */
+-    gboolean snap_to_border, snap_to_windows;
++    SnapNow snap;
+ 
+     TRACE ("entering");
+ 
+@@ -1739,13 +1847,7 @@
+         passdata->oldh = c->height;
+         right_edge = c->x + c->width;
+         bottom_edge = c->y + c->height;
+-        snap_to_border = screen_info->params->snap_to_border;
+-        snap_to_windows = screen_info->params->snap_to_windows;
+-        if (shiftHeld (screen_info))
+-        {
+-            /* as in a move: Shift turns snapping on as a whole when it is off, and off when any of it is on */
+-            snap_to_border = snap_to_windows = !(snap_to_border || snap_to_windows);
+-        }
++        snapNow (passdata, screen_info, &event->motion, &snap);
+ 
+         if (move_left)
+         {
+@@ -1753,7 +1855,7 @@
+             c->x = c->x - (c->width - passdata->oldw);
+ 
+             /* Snap the left edge to something. -Cliff */
+-            c->x = clientFindClosestEdgeX (c, c->x - frameExtentLeft (c), snap_to_border, snap_to_windows) + frameExtentLeft (c);
++            c->x = clientFindClosestEdgeX (c, c->x - frameExtentLeft (c), &snap) + frameExtentLeft (c);
+             c->width = right_edge - c->x;
+         }
+         else if (move_right)
+@@ -1761,7 +1863,7 @@
+             c->width = passdata->ow + (event->motion.x_root - passdata->mx);
+ 
+             /* Attempt to snap the right edge to something. -Cliff */
+-            c->width = clientFindClosestEdgeX (c, c->x + c->width + frameExtentRight (c), snap_to_border, snap_to_windows) - c->x - frameExtentRight (c);
++            c->width = clientFindClosestEdgeX (c, c->x + c->width + frameExtentRight (c), &snap) - c->x - frameExtentRight (c);
+ 
+         }
+         if (!FLAG_TEST (c->flags, CLIENT_FLAG_SHADED))
+@@ -1772,7 +1874,7 @@
+                 c->y = c->y - (c->height - passdata->oldh);
+ 
+                 /* Snap the top edge to something. -Cliff */
+-                c->y = clientFindClosestEdgeY (c, c->y - frameExtentTop (c), snap_to_border, snap_to_windows) + frameExtentTop (c);
++                c->y = clientFindClosestEdgeY (c, c->y - frameExtentTop (c), &snap) + frameExtentTop (c);
+                 c->height = bottom_edge - c->y;
+             }
+             else if (move_bottom)
+@@ -1780,7 +1882,7 @@
+                 c->height = passdata->oh + (event->motion.y_root - passdata->my);
+ 
+                 /* Attempt to snap the bottom edge to something. -Cliff */
+-                c->height = clientFindClosestEdgeY (c, c->y + c->height + frameExtentBottom (c), snap_to_border, snap_to_windows) - c->y - frameExtentBottom (c);
++                c->height = clientFindClosestEdgeY (c, c->y + c->height + frameExtentBottom (c), &snap) - c->y - frameExtentBottom (c);
+             }
+         }
+ 
+@@ -1910,6 +2012,7 @@
+     passdata.cancel_h = passdata.oh = c->height;
+     passdata.configure_flags = NO_CFG_FLAG;
+     passdata.use_keys = FALSE;
++    passdata.snap_clock.n = 0;
+     passdata.grab = FALSE;
+     passdata.released = FALSE;
+     passdata.client_gone = FALSE;
+diff -ruN a/src/settings.c b/src/settings.c
+--- a/src/settings.c	2026-12-21 03:05:55.230624115 +0900
++++ b/src/settings.c	2026-12-21 08:00:08.204079088 +0900
+@@ -809,6 +809,10 @@
+         {"show_dock_shadow", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"show_frame_shadow", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"show_popup_shadow", NULL, G_TYPE_BOOLEAN, TRUE},
++        {"thixo_snap", NULL, G_TYPE_BOOLEAN, TRUE},
++        {"thixo_snap_full", NULL, G_TYPE_INT, TRUE},
++        {"thixo_snap_reset", NULL, G_TYPE_INT, TRUE},
++        {"thixo_snap_start", NULL, G_TYPE_INT, TRUE},
+         {"snap_resist", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"snap_to_border", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"snap_to_windows", NULL, G_TYPE_BOOLEAN, TRUE},
+@@ -925,6 +929,14 @@
+     screen_info->params->show_popup_shadow =
+         getBoolValue ("show_popup_shadow", rc);
+     setPopupShadowHint (screen_info);
++    screen_info->params->thixo_snap =
++        getBoolValue ("thixo_snap", rc);
++    screen_info->params->thixo_snap_full =
++        CLAMP (getIntValue ("thixo_snap_full", rc), 0, 10000);
++    screen_info->params->thixo_snap_reset =
++        CLAMP (getIntValue ("thixo_snap_reset", rc), 1, 1000);
++    screen_info->params->thixo_snap_start =
++        CLAMP (getIntValue ("thixo_snap_start", rc), 0, 10000);
+     screen_info->params->snap_to_border =
+         getBoolValue ("snap_to_border", rc);
+     screen_info->params->snap_to_windows =
+@@ -1309,6 +1321,18 @@
+                     screen_info->params->resize_margin = CLAMP (g_value_get_int (value), 0, 64);
+                     clientUpdateAllExternalResizeHandles (screen_info);
+                 }
++                else if (!strcmp (name, "thixo_snap_full"))
++                {
++                    screen_info->params->thixo_snap_full = CLAMP (g_value_get_int (value), 0, 10000);
++                }
++                else if (!strcmp (name, "thixo_snap_reset"))
++                {
++                    screen_info->params->thixo_snap_reset = CLAMP (g_value_get_int (value), 1, 1000);
++                }
++                else if (!strcmp (name, "thixo_snap_start"))
++                {
++                    screen_info->params->thixo_snap_start = CLAMP (g_value_get_int (value), 0, 10000);
++                }
+                 else if (!strcmp (name, "snap_width"))
+                 {
+                     screen_info->params->snap_width = CLAMP (g_value_get_int (value), 5, 100);
+@@ -1430,6 +1454,10 @@
+                 {
+                     screen_info->params->urgent_blink = g_value_get_boolean (value);
+                 }
++                else if (!strcmp (name, "thixo_snap"))
++                {
++                    screen_info->params->thixo_snap = g_value_get_boolean (value);
++                }
+                 else if (!strcmp (name, "snap_to_border"))
+                 {
+                     screen_info->params->snap_to_border = g_value_get_boolean (value);
+diff -ruN a/src/settings.h b/src/settings.h
+--- a/src/settings.h	2026-12-21 03:05:55.230751580 +0900
++++ b/src/settings.h	2026-12-21 08:00:08.202797089 +0900
+@@ -210,6 +210,9 @@
+     int shadow_delta_y;
+     int shadow_opacity;
+     int resize_margin;
++    int thixo_snap_full;
++    int thixo_snap_reset;
++    int thixo_snap_start;
+     int snap_width;
+     int title_alignment;
+     int title_horizontal_offset;
+@@ -243,6 +246,7 @@
+     gboolean show_dock_shadow;
+     gboolean show_frame_shadow;
+     gboolean show_popup_shadow;
++    gboolean thixo_snap;
+     gboolean snap_resist;
+     gboolean snap_to_border;
+     gboolean snap_to_windows;

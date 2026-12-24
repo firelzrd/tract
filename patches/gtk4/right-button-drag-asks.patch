@@ -1,0 +1,45 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of gtk4
+diff -ru a/gdk/x11/gdkdrag-x11.c b/gdk/x11/gdkdrag-x11.c
+--- a/gdk/x11/gdkdrag-x11.c	2026-12-20 13:38:11.942512886 +0900
++++ b/gdk/x11/gdkdrag-x11.c	2026-12-20 13:39:11.256160926 +0900
+@@ -2063,7 +2063,11 @@
+   GdkDragProtocol protocol;
+   Window proxy;
+ 
+-  gdk_drag_get_current_actions (mods, GDK_BUTTON_PRIMARY, x11_drag->actions,
++  /* A drag with the right button asks at the drop what to do, as in GTK 3 */
++  gdk_drag_get_current_actions (mods,
++                                (mods & GDK_BUTTON3_MASK) && !(mods & GDK_BUTTON1_MASK)
++                                  ? GDK_BUTTON_SECONDARY : GDK_BUTTON_PRIMARY,
++                                x11_drag->actions,
+                                 &suggested_action, &possible_actions);
+ 
+   proxy = gdk_x11_drag_find_surface (drag,
+diff -ru a/gdk/x11/gdkdrop-x11.c b/gdk/x11/gdkdrop-x11.c
+--- a/gdk/x11/gdkdrop-x11.c	2026-12-20 13:38:11.942611918 +0900
++++ b/gdk/x11/gdkdrop-x11.c	2026-12-20 13:39:11.256327052 +0900
+@@ -363,10 +363,8 @@
+   GdkDragAction actions;
+ 
+   if (!drop_x11->xdnd_have_actions)
+-    actions = drop_x11->suggested_action;
+-  else if (drop_x11->suggested_action & GDK_ACTION_ASK)
+-    actions = drop_x11->xdnd_actions | GDK_ACTION_ASK;
+-  else
++    actions = drop_x11->suggested_action & GDK_ACTION_ALL;
++  else  /* never with ASK: gdk_drop_set_actions() refuses it */
+     actions = drop_x11->xdnd_actions & GDK_ACTION_ALL;
+ 
+   gdk_drop_set_actions (GDK_DROP (drop_x11), actions);
+@@ -655,6 +653,10 @@
+       impl = GDK_X11_SURFACE (surface);
+ 
+       drop_x11->suggested_action = xdnd_action_from_atom (display, action);
++      /* Nothing in the API tells the target that the source wants the user to be asked.
++       * Files (Nautilus) reads this at the drop. */
++      g_object_set_data (G_OBJECT (display), "antibody-drop-ask",
++                         GINT_TO_POINTER ((drop_x11->suggested_action & GDK_ACTION_ASK) != 0));
+       gdk_x11_drop_update_actions (drop_x11);
+ 
+       drop_x11->last_x = x_root / impl->surface_scale;

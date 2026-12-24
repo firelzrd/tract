@@ -1,0 +1,9 @@
+# Never installed by the build: only recommended by something, and not wanted here.
+# The GNOME desktop and its login screen (gdm3 took the place of lightdm and started GNOME)
+gnome-shell gdm3 gnome-session-bin ubuntu-session gnome-control-center
+# the other choice of xdg-desktop-portal-gnome when GNOME Shell is refused, and other desktops' parts
+budgie-desktop budgie-control-center budgie-core budgie-session labwc nemo nemo-fileroller
+# extra weights of the Noto fonts, 550 MB
+fonts-noto-extra fonts-noto-cjk-extra
+# mail servers: recommended by smartmontools and others
+postfix exim4 exim4-base bsd-mailx mailutils s-nail

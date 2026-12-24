@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install @NAME@
+Name[ja]=@NAME@ をインストール
+Comment=Install this system on the computer
+Comment[ja]=このシステムをパソコンにインストールします
+Exec=/usr/bin/@ID@-installer
+Icon=system-software-install
+Terminal=false
+StartupNotify=true
+Categories=System;

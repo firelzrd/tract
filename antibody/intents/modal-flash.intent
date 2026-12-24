@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=A window which waits for a dialog shows that dialog when it is pressed
+Title[ja]=ダイアログを閉じるまで操作できないウィンドウを押すと、そのダイアログを示す
+Antibodies=xfwm4-modal-flash
+Restart=xfwm4 --replace
+
+[xfwm4-modal-flash]
+Description=A press on a window which waits for its modal dialog raises the dialog and makes its title bar blink three times, as on Windows; before, nothing happened and the user was left to find out why the window did not answer
+Description[ja]=ダイアログを閉じるまで操作できないウィンドウを押すと、そのダイアログを手前に出し、タイトルバーを 3 回点滅させる (Windows と同じ)。これまでは何も起きず、ウィンドウが反応しない理由をユーザーが自分で探すしかなかった
+Kind=patch
+Fix=patches/xfwm4/window-wait-for-modal.patch

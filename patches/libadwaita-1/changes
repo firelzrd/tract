@@ -1,0 +1,1 @@
+Apply the GTK theme of the desktop; dialogs such as the preferences of an application are windows of their own, not sheets inside the window. Can be turned off at run time (antibodies adwaita-desktop-gtk-theme, adwaita-popup-shadow, adw-dialog-window). The patches name their author and license on top.

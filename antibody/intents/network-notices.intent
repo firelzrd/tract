@@ -1,0 +1,14 @@
+[Intent]
+Program=Network
+Program[ja]=ネットワーク
+Title=Notices in the order of what happened
+Title[ja]=起きた順の通知
+Antibodies=network-notice-order
+Restart=Log out and in
+Restart[ja]=ログインし直す
+
+[network-notice-order]
+Description="Disconnected" comes before "Connection Established" after a quick reconnection, not after it
+Description[ja]=すぐつなぎ直したときも、「切断」は「接続を確立しました」より先に出る。元は接続の後に切断が出ていた
+Kind=patch
+Fix=patches/network-manager-applet/z-network-notice-order.patch

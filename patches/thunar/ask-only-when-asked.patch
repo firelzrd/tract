@@ -1,0 +1,70 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ (LGPL-2+ under thunarx/ and tdb/), that of thunar
+diff -u a/thunar/thunar-file.c b/thunar/thunar-file.c
+--- a/thunar/thunar-file.c
++++ b/thunar/thunar-file.c
+@@ -2014,6 +2014,45 @@
+ 
+ 
+ 
++
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
+ /**
+  * thunar_file_accepts_drop:
+  * @file                    : a #ThunarFile instance.
+@@ -2057,9 +2096,15 @@
+   /* get the possible actions */
+   actions = gdk_drag_context_get_actions (context);
+ 
+-  /* when the option to ask the user is set, make it the preferred action */
+-  if (G_UNLIKELY ((actions & GDK_ACTION_ASK) != 0))
+-    suggested_action = GDK_ACTION_ASK;
++  /* Ask only when the user asked for it, by dragging with Alt or the middle button: the
++   * sources of GTK 4 offer to ask on every drag. Shift moves and Ctrl copies. */
++  if (antibody_disabled ("thunar-drop-ask-only-when-asked"))
++    {
++      if (G_UNLIKELY ((actions & GDK_ACTION_ASK) != 0))
++        suggested_action = GDK_ACTION_ASK;
++    }
++  else if (suggested_action != GDK_ACTION_ASK)
++    actions &= ~GDK_ACTION_ASK;
+ 
+   /* check if we have a writable directory here or an executable file */
+   if (thunar_file_is_directory (file) && thunar_file_is_writable (file))

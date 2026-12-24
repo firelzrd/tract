@@ -1,0 +1,70 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-zorinmenulite-plugin
+diff -ruN a/panel-plugin/window.cpp b/panel-plugin/window.cpp
+--- a/panel-plugin/window.cpp	2026-12-18 07:18:17.956874524 +0900
++++ b/panel-plugin/window.cpp	2026-12-18 07:46:57.062808480 +0900
+@@ -132,10 +132,10 @@
+ 	// Create quicklink commands
+ 	m_quicklinks[0] = new Command("gnome-software-symbolic",_("Software"), "gnome-software", _("Failed to open Software."), true, this);
+ 	m_quicklinks[1] = new Command("preferences-system-symbolic",_("Settings"), "xfce4-settings-manager", _("Failed to open settings manager."), true, this);
+-	m_quicklinks[2] = new Command("zorin-appearance-symbolic",_("Zorin Appearance"), "zorin-appearance", _("Failed to open Zorin Appearance."), true, this);
++	/* No link to Zorin Appearance (Desktop Appearance here): it is in Settings */
+ 
+ 	// Create quicklink buttons
+-	for (int i = 0; i < 3; ++i)
++	for (int i = 0; i < 2; ++i)
+ 	{
+ 		m_quicklinks_button[i] = m_quicklinks[i]->get_button();
+ 		m_quicklink_slots[i] = g_signal_connect_slot<GtkButton*>(m_quicklinks_button[i], "clicked", &Window::hide, this);
+@@ -232,7 +232,7 @@
+ 
+ 	// Create box for sidebar quicklinks
+ 	m_quicklinks_box = GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL, 0));
+-	for (int i = 0; i < 3; ++i)
++	for (int i = 0; i < 2; ++i)
+ 	{
+ 		gtk_box_pack_start(m_quicklinks_box, m_quicklinks_button[i], true, true, 0);
+ 	}
+@@ -298,7 +298,7 @@
+ 		}
+ 	}
+ 
+-	for (int i = 0; i < 3; ++i)
++	for (int i = 0; i < 2; ++i)
+ 	{
+ 		g_signal_handler_disconnect(m_quicklinks_button[i], m_quicklink_slots[i]);
+ 		gtk_container_remove(GTK_CONTAINER(m_quicklinks_box), m_quicklinks_button[i]);
+@@ -339,7 +339,7 @@
+ 	}
+ 
+ 	// Hide quicklink buttons to remove active border
+-	for (int i = 0; i < 3; ++i)
++	for (int i = 0; i < 2; ++i)
+ 	{
+ 		gtk_widget_set_visible(m_quicklinks_button[i], false);
+ 	}
+@@ -369,7 +369,7 @@
+ 	}
+ 
+ 	// Make sure quicklinks are valid and visible
+-	for (int i = 0; i < 3; ++i)
++	for (int i = 0; i < 2; ++i)
+ 	{
+ 		m_quicklinks[i]->check();
+ 	}
+diff -ruN a/panel-plugin/window.h b/panel-plugin/window.h
+--- a/panel-plugin/window.h	2026-12-18 07:18:17.957415168 +0900
++++ b/panel-plugin/window.h	2026-12-18 07:46:57.062978193 +0900
+@@ -125,9 +125,9 @@
+ 	GtkWidget* m_places_button[6];
+ 	PlaceButton* m_places[6];
+ 
+-	GtkWidget* m_quicklinks_button[3];
+-	gulong m_quicklink_slots[3];
+-	Command* m_quicklinks[3];
++	GtkWidget* m_quicklinks_button[2];
++	gulong m_quicklink_slots[2];
++	Command* m_quicklinks[2];
+ 
+ 	GtkEntry* m_search_entry;
+ 

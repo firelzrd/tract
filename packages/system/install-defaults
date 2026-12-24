@@ -1,0 +1,36 @@
+#!/bin/sh
+# Antibody install-defaults: system defaults which depend on what is installed, made once, when the system is
+# installed by the installer of a future Antibody distribution, at its end. Installing the packages on an Ubuntu
+# system does not run it: there the defaults stay those of Zorin OS Lite. Each default is written only if what it needs is there and it is not written
+# yet; the files are the administrator's afterwards: they are never written again, and can be edited or removed.
+#
+# The defaults go to /etc/xdg/xdg-antibody, which /etc/X11/Xsession.d/61antibody-xdg-path puts before the defaults
+# of Zorin OS Lite. xfconf reads both and takes each property from the first which has it, so a file there holds
+# only the properties it changes.
+set -e
+DIR=/etc/xdg/xdg-antibody/xfce4/xfconf/xfce-perchannel-xml
+
+# The wallpaper: the Antibody wallpaper (package tract-wallpapers, part of the distribution, not of the
+# packages installed on Ubuntu), else Flying Boxes Dark of Ubuntu, calm and easy to read on, if one is installed
+image=/usr/share/backgrounds/antibody/tract-pillow.jpg
+[ -f "$image" ] || image=/usr/share/backgrounds/endycal-Flying_Boxes_Dark.png
+if [ -f "$image" ] && [ ! -e "$DIR/xfce4-desktop.xml" ]; then
+    mkdir -p "$DIR"
+    {
+        echo '<?xml version="1.0" encoding="UTF-8"?>'
+        echo '<!-- Written once by /usr/libexec/antibody/install-defaults when the system was installed. -->'
+        echo '<channel name="xfce4-desktop" version="1.0">'
+        echo '  <property name="backdrop" type="empty">'
+        echo '    <property name="screen0" type="empty">'
+        for m in 0 1 2 3; do
+            echo "      <property name=\"monitor$m\" type=\"empty\">"
+            echo "        <property name=\"image-path\" type=\"string\" value=\"$image\"/>"
+            echo '      </property>'
+        done
+        echo '    </property>'
+        echo '  </property>'
+        echo '</channel>'
+    } > "$DIR/xfce4-desktop.xml.new"
+    mv "$DIR/xfce4-desktop.xml.new" "$DIR/xfce4-desktop.xml"
+fi
+exit 0

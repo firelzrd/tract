@@ -1,0 +1,13 @@
+[Intent]
+Program=GTK 3
+Title=A click does not move what is under the pointer
+Title[ja]=クリックした瞬間に画面がずれない
+Antibodies=gtk-click-stays
+Restart=Restart the application
+Restart[ja]=アプリを起動し直す
+
+[gtk-click-stays]
+Description=A click on a partly visible button, check box or entry does not scroll the page under the pointer
+Description[ja]=一部だけ見えているボタンやチェックボックス、入力欄を押しても、画面がスクロールしない
+Kind=patch
+Fix=patches/gtk+3.0/click-does-not-scroll.patch

@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+include /usr/share/dpkg/architecture.mk
+%:
+	dh $@
+override_dh_auto_install:
+	install -D -m644 libxfce-lite-tweaks.so debian/xfce-lite-tweaks/usr/lib/$(DEB_HOST_MULTIARCH)/gtk-3.0/modules/libxfce-lite-tweaks.so
+	install -D -m644 55xfce-lite-tweaks debian/xfce-lite-tweaks/etc/X11/Xsession.d/55xfce-lite-tweaks

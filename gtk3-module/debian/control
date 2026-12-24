@@ -1,0 +1,14 @@
+Source: xfce-lite-tweaks
+Section: x11
+Priority: optional
+Maintainer: local <local@localhost>
+Build-Depends: debhelper-compat (= 13), libgtk-3-dev, libx11-dev, libxi-dev
+Standards-Version: 4.7.0
+
+Package: xfce-lite-tweaks
+Architecture: any
+Multi-Arch: same
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: GTK 3 module with small fixes for a lightweight Xfce desktop
+ Clips the content of windows to the rounded corners of the theme, and lets the
+ press which closes a menu reach the window below it, for clicks and for drags.

@@ -1,0 +1,320 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of libadwaita-1
+Description: Apply the GTK theme of the desktop on top of the built-in style
+ Themes which support libadwaita are followed, as in Zorin OS, but the built-in
+ style stays below them. Menus are solid when there is no compositor, and follow
+ the shadow setting of xfwm4.
+Forwarded: not-needed
+
+diff -u a/src/adw-style-manager.c b/src/adw-style-manager.c
+--- a/src/adw-style-manager.c
++++ b/src/adw-style-manager.c
+@@ -14,6 +14,10 @@
+ #include "adw-main-private.h"
+ #include "adw-settings-private.h"
+ #include <gtk/gtk.h>
++#ifdef GDK_WINDOWING_X11
++#include <gdk/x11/gdkx.h>
++#include <X11/Xatom.h>
++#endif
+ 
+ #define SWITCH_DURATION 250
+ 
+@@ -68,6 +72,8 @@
+   GtkCssProvider *provider;
+   GtkCssProvider *accent_provider;
+   GtkCssProvider *fonts_provider;
++  GtkCssProvider *theme_provider;
++  GtkCssProvider *solid_provider;
+ 
+   AdwColorScheme color_scheme;
+   gboolean dark;
+@@ -242,6 +248,226 @@
+   return g_string_free (str, FALSE);
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* A theme made for libadwaita says so with a .libadwaita file, or sets its colors */
++static gboolean
++theme_supports_libadwaita (const char *dir,
++                           const char *css)
++{
++  g_autofree char *marker = g_build_filename (dir, ".libadwaita", NULL);
++  g_autofree char *contents = NULL;
++
++  if (g_file_test (marker, G_FILE_TEST_EXISTS))
++    return TRUE;
++
++  return g_file_get_contents (css, &contents, NULL, NULL) &&
++         strstr (contents, "@define-color window_bg_color") != NULL;
++}
++
++static char *
++find_theme (const char *themes_dir,
++            const char *name,
++            gboolean    dark)
++{
++  g_autofree char *dir = g_build_filename (themes_dir, name, "gtk-4.0", NULL);
++  g_autofree char *css = g_build_filename (dir, "gtk.css", NULL);
++  g_autofree char *dark_css = g_build_filename (dir, "gtk-dark.css", NULL);
++
++  if (!g_file_test (css, G_FILE_TEST_IS_REGULAR) || !theme_supports_libadwaita (dir, css))
++    return NULL;
++
++  if (dark && g_file_test (dark_css, G_FILE_TEST_IS_REGULAR))
++    return g_steal_pointer (&dark_css);
++
++  return g_steal_pointer (&css);
++}
++
++static char *
++get_theme_css_path (AdwStyleManager *self)
++{
++  g_auto (GValue) value = G_VALUE_INIT;
++  g_autofree char *user_themes = g_build_filename (g_get_user_data_dir (), "themes", NULL);
++  g_autofree char *home_themes = g_build_filename (g_get_home_dir (), ".themes", NULL);
++  const char * const *data_dirs = g_get_system_data_dirs ();
++  const char *name;
++  char *path;
++
++  /* Not GtkSettings, where the name is replaced with Adwaita-empty */
++  g_value_init (&value, G_TYPE_STRING);
++  if (adw_settings_get_high_contrast (self->settings) ||
++      !gdk_display_get_setting (self->display, "gtk-theme-name", &value))
++    return NULL;
++
++  name = g_value_get_string (&value);
++  if (!name || !*name || strchr (name, '/'))
++    return NULL;
++
++  if ((path = find_theme (user_themes, name, self->dark)) ||
++      (path = find_theme (home_themes, name, self->dark)))
++    return path;
++
++  for (; *data_dirs; data_dirs++) {
++    g_autofree char *themes = g_build_filename (*data_dirs, "themes", NULL);
++
++    if ((path = find_theme (themes, name, self->dark)))
++      return path;
++  }
++
++  return NULL;
++}
++
++/* The theme goes on top of the built-in style, so that widgets it does not know work */
++static void
++update_theme (AdwStyleManager *self)
++{
++  g_autofree char *path = NULL;
++
++  if (!self->theme_provider)
++    return;
++
++  if (!antibody_disabled ("adwaita-desktop-gtk-theme"))
++    path = get_theme_css_path (self);
++  g_debug ("Using theme %s", path ? path : "(none)");
++
++  if (path)
++    gtk_css_provider_load_from_path (self->theme_provider, path);
++  else
++    gtk_css_provider_load_from_string (self->theme_provider, "");
++}
++
++#define POPUP_SHADOW "_XFWM4_POPUP_SHADOW"
++
++G_GNUC_BEGIN_IGNORE_DEPRECATIONS
++
++/* The setting of xfwm4 for the shadow of menus, which it cannot leave out itself */
++static gboolean
++wants_popup_shadow (AdwStyleManager *self)
++{
++  gboolean shadow = TRUE;
++
++#ifdef GDK_WINDOWING_X11
++  if (GDK_IS_X11_DISPLAY (self->display)) {
++    Display *dpy = gdk_x11_display_get_xdisplay (self->display);
++    Atom type = None;
++    int format = 0;
++    unsigned long n = 0, after;
++    unsigned char *data = NULL;
++
++    if (XGetWindowProperty (dpy, DefaultRootWindow (dpy),
++                            gdk_x11_get_xatom_by_name_for_display (self->display, POPUP_SHADOW),
++                            0, 1, False, XA_CARDINAL, &type, &format, &n, &after, &data) == Success && data) {
++      if (type == XA_CARDINAL && format == 32 && n == 1)
++        shadow = *(long *) data != 0;
++      XFree (data);
++    }
++  }
++#endif
++
++  return shadow;
++}
++
++/* Without a compositor, everything transparent around a menu is black */
++static void
++update_solid (AdwStyleManager *self)
++{
++  if (antibody_disabled ("adwaita-popup-shadow")) {
++    gtk_css_provider_load_from_string (self->solid_provider, "");
++    return;
++  }
++
++  if (gdk_display_is_composited (self->display)) {
++    /* A thin line stays, so that a menu still has an edge */
++    gtk_css_provider_load_from_string (self->solid_provider,
++                                       wants_popup_shadow (self) ? "" :
++                                       "popover > contents { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); }"
++                                       "popover > arrow, tooltip, tooltip.background { box-shadow: none; }");
++    return;
++  }
++
++  gtk_css_provider_load_from_string (self->solid_provider,
++                                     "popover { padding: 0; background-color: @popover_bg_color; border: 1px solid alpha(currentColor, 0.2); }"
++                                     "popover > arrow { min-width: 0; min-height: 0; background: none; border: none; box-shadow: none; }"
++                                     "popover > contents { border: none; border-radius: 0; box-shadow: none; margin: 0; }"
++                                     "tooltip, tooltip.background { border-radius: 0; box-shadow: none; }");
++}
++
++#ifdef GDK_WINDOWING_X11
++static gboolean
++xevent_cb (AdwStyleManager *self,
++           gpointer         xevent)
++{
++  XEvent *e = xevent;
++
++  if (e->type == PropertyNotify &&
++      e->xproperty.atom == gdk_x11_get_xatom_by_name_for_display (self->display, POPUP_SHADOW))
++    update_solid (self);
++
++  return FALSE;
++}
++
++static void
++watch_popup_shadow (AdwStyleManager *self)
++{
++  Display *dpy;
++  XWindowAttributes attributes;
++
++  if (!GDK_IS_X11_DISPLAY (self->display))
++    return;
++
++  dpy = gdk_x11_display_get_xdisplay (self->display);
++  if (XGetWindowAttributes (dpy, DefaultRootWindow (dpy), &attributes))
++    XSelectInput (dpy, DefaultRootWindow (dpy), attributes.your_event_mask | PropertyChangeMask);
++  g_signal_connect_object (self->display, "xevent", G_CALLBACK (xevent_cb), self, G_CONNECT_SWAPPED);
++}
++#endif
++
++G_GNUC_END_IGNORE_DEPRECATIONS
++
++static void
++display_setting_changed_cb (AdwStyleManager *self,
++                            const char      *setting)
++{
++  if (!g_strcmp0 (setting, "gtk-theme-name"))
++    update_theme (self);
++}
++
+ static void
+ update_stylesheet (AdwStyleManager       *self,
+                    StylesheetUpdateFlags  flags)
+@@ -292,6 +518,9 @@
+     gtk_css_provider_load_from_resource (self->provider, style);
+   }
+ 
++  if (flags & (UPDATE_COLOR_SCHEME|UPDATE_CONTRAST))
++    update_theme (self);
++
+   if (flags & UPDATE_ACCENT_COLOR && self->accent_provider) {
+     char *accent_css = generate_accent_css (self);
+     gtk_css_provider_load_from_string (self->accent_provider, accent_css);
+@@ -562,6 +791,31 @@
+       gtk_style_context_add_provider_for_display (self->display,
+                                                   GTK_STYLE_PROVIDER (self->fonts_provider),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_THEME);
++
++      self->theme_provider = gtk_css_provider_new ();
++      gtk_style_context_add_provider_for_display (self->display,
++                                                  GTK_STYLE_PROVIDER (self->theme_provider),
++                                                  GTK_STYLE_PROVIDER_PRIORITY_THEME + 1);
++
++      self->solid_provider = gtk_css_provider_new ();
++      gtk_style_context_add_provider_for_display (self->display,
++                                                  GTK_STYLE_PROVIDER (self->solid_provider),
++                                                  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
++      g_signal_connect_object (self->display,
++                               "notify::composited",
++                               G_CALLBACK (update_solid),
++                               self,
++                               G_CONNECT_SWAPPED);
++#ifdef GDK_WINDOWING_X11
++      watch_popup_shadow (self);
++#endif
++      update_solid (self);
++
++      g_signal_connect_object (self->display,
++                               "setting-changed",
++                               G_CALLBACK (display_setting_changed_cb),
++                               self,
++                               G_CONNECT_SWAPPED);
+     }
+ 
+     self->animations_provider = gtk_css_provider_new ();
+@@ -637,6 +891,8 @@
+   g_clear_object (&self->provider);
+   g_clear_object (&self->animations_provider);
+   g_clear_object (&self->accent_provider);
++  g_clear_object (&self->theme_provider);
++  g_clear_object (&self->solid_provider);
+   g_clear_object (&self->fonts_provider);
+   g_clear_pointer (&self->document_font_name, g_free);
+   g_clear_pointer (&self->monospace_font_name, g_free);
+diff -u a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -328,6 +328,7 @@
+ install_headers(src_headers, subdir: libadwaita_header_subdir)
+ 
+ libadwaita_deps = [
++  dependency('x11'),
+   glib_dep,
+   fribidi_dep,
+   gio_dep,

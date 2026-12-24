@@ -1,0 +1,366 @@
+#!/usr/bin/python3
+# Antibodies: turn the fixes of the system on and off, by intent or one by one.
+# Unchecked antibodies are written to ~/.config/antibody/disabled, which the patched programs read
+# when they start. /etc/antibody/disabled is for the whole system and is shown, but not changed here.
+import gettext
+import glob
+import os
+import sys
+import urllib.parse
+
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import GLib, Gtk, Pango
+
+INTENTS = os.environ.get('ANTIBODY_INTENTS', '/usr/share/antibody/intents')
+# the texts of the application; the intents carry their own translations (Title[ja]=..., as in .desktop files)
+_ = gettext.translation('antibodies', os.environ.get('ANTIBODY_LOCALEDIR', '/usr/share/locale'), fallback=True).gettext
+USER_FILE = os.path.join(GLib.get_user_config_dir(), 'antibody', 'disabled')
+
+
+def publish_switches(names):
+    """The switches of the user, for the programs which cannot read USER_FILE, such as the menuclick module of the
+    X server: the property _ANTIBODY_DISABLE of the root window, as /etc/X11/Xsession.d/56antibody-disable sets it at
+    login. It takes effect at once."""
+    env = [n.strip() for n in os.environ.get('ANTIBODY_DISABLE', '').split(',') if n.strip()]
+    value = ','.join(sorted(set(env) | set(names)))
+    args = ['xprop', '-root'] + (['-f', '_ANTIBODY_DISABLE', '8s', '-set', '_ANTIBODY_DISABLE', value] if value
+                                 else ['-remove', '_ANTIBODY_DISABLE'])
+    try:
+        GLib.spawn_sync(None, args, None, GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.STDOUT_TO_DEV_NULL
+                        | GLib.SpawnFlags.STDERR_TO_DEV_NULL, None, None)
+    except GLib.Error:
+        pass
+SYSTEM_FILE = '/etc/antibody/disabled'
+# the patches and scripts of the antibodies, under the paths that their Fix= keys give
+FIXES = os.environ.get('ANTIBODY_FIXES', '/usr/share/antibody/fixes')
+
+# columns of the tree
+NAME, TEXT, ACTIVE, INCONSISTENT, SENSITIVE, TOOLTIP, KIND = range(7)
+
+
+def read_names(path):
+    try:
+        with open(path) as f:
+            return [line.strip() for line in f.read().replace(',', '\n').splitlines() if line.strip()]
+    except OSError:
+        return []
+
+
+# what is known about each antibody: how it is made, its files and its proposals upstream
+INFO = {}
+
+
+def kind_text(info):
+    kind = info['kind']
+    if ';' in kind:     # made in more than one way, such as a module for GTK 3 and a patch for GTK 4
+        return '; '.join(kind_text(dict(info, kind=k)) for k in kind.split(';'))
+    if kind == 'patch':
+        packages = []
+        for fix in info['fixes']:
+            parts = fix.split('/')
+            if parts[0] == 'patches' and len(parts) > 2 and parts[1] not in packages:
+                packages.append(parts[1])
+        return _('Patch to the source of %s') % ', '.join(packages) if packages else _('Patch to the source')
+    return {'preload': _('Library loaded into the program (LD_PRELOAD)'),
+            'session': _('Setting and script of the session'),
+            'module': _('GTK module loaded into every GTK 3 program'),
+            'wrapper': _('Script that starts the program')}.get(kind, kind)
+
+
+def short_kind(info):
+    if ';' in info['kind']:
+        return ', '.join(short_kind(dict(info, kind=k)) for k in info['kind'].split(';'))
+    return {'patch': _('patch'), 'preload': _('preload'), 'session': _('session'), 'module': _('module'),
+            'wrapper': _('launcher')}.get(info['kind'], info['kind'])
+
+
+def upstream_name(url):
+    """xfce/xfwm4!206 for a merge request, xfce/xfwm4#12 for an issue"""
+    u = urllib.parse.urlparse(url)
+    path = u.path.strip('/')
+    if u.netloc == 'github.com':
+        parts = path.split('/')
+        if len(parts) == 4:
+            return '%s/%s#%s' % (parts[0], parts[1], parts[3])
+    elif '/-/' in path:
+        project, rest = path.split('/-/', 1)
+        kind, _sep, number = rest.partition('/')
+        return '%s%s%s' % (project, '!' if kind == 'merge_requests' else '#', number)
+    return url
+
+
+def load_intents():
+    intents = []
+    for path in sorted(glob.glob(os.path.join(INTENTS, '*.intent'))):
+        kf = GLib.KeyFile()
+        try:
+            kf.load_from_file(path, GLib.KeyFileFlags.NONE)
+        except GLib.Error as e:
+            print('%s: %s' % (path, e.message), file=sys.stderr)
+            continue
+
+        def get(group, key, default=''):
+            try:
+                return kf.get_locale_string(group, key, None)
+            except GLib.Error:
+                return default
+
+        def get_list(group, key):
+            return [v for v in get(group, key).split(';') if v]
+
+        antibodies = []
+        for name in kf.get_string_list('Intent', 'Antibodies'):
+            antibodies.append((name, get(name, 'Description', name)))
+            INFO[name] = {'kind': get(name, 'Kind'), 'fixes': get_list(name, 'Fix'),
+                          'upstream': get_list(name, 'Upstream'), 'note': get(name, 'UpstreamNote'),
+                          # Switch=none: it cannot be turned off (a theme, a name, a setting of the system): shown, greyed
+                          'fixed': get(name, 'Switch') == 'none'}
+        intents.append({'id': os.path.basename(path)[:-len('.intent')],
+                        'program': get('Intent', 'Program', '?'),
+                        'title': get('Intent', 'Title', path),
+                        'restart': get('Intent', 'Restart'),
+                        'antibodies': antibodies})
+    return intents
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='Antibodies')
+        self.set_default_size(760, 560)
+        self.set_icon_name('org.antibody.Antibodies')
+        self.system_disabled = set(read_names(SYSTEM_FILE))
+        user = read_names(USER_FILE)
+        self.intents = load_intents()
+        known = {a for i in self.intents for a, _ in i['antibodies']}
+        # names in the file that no intent knows stay in it
+        self.foreign = [n for n in user if n not in known]
+        self.user_disabled = set(user) & known
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=12)
+        self.add(box)
+        intro = Gtk.Label(xalign=0, wrap=True)
+        intro.set_text(
+            _('The fixes of the system (antibodies) can be turned off by intent or one by one. When you suspect '
+              'a regression, turn the intent off to compare, then its antibodies one at a time to find the cause. '
+              'A change takes effect the next time the program starts.'))
+        box.pack_start(intro, False, False, 0)
+
+        self.store = Gtk.TreeStore(str, str, bool, bool, bool, str, str)
+        self.fill()
+        view = Gtk.TreeView(model=self.store, headers_visible=False, enable_tree_lines=True)
+        view.set_tooltip_column(TOOLTIP)
+        toggle = Gtk.CellRendererToggle()
+        toggle.connect('toggled', self.on_toggled)
+        text = Gtk.CellRendererText(wrap_mode=Pango.WrapMode.WORD_CHAR, wrap_width=560)
+        column = Gtk.TreeViewColumn()
+        column.pack_start(toggle, False)
+        column.pack_start(text, True)
+        column.set_cell_data_func(toggle, self.toggle_data)
+        column.add_attribute(text, 'markup', TEXT)
+        column.set_cell_data_func(text, self.text_data)
+        view.append_column(column)
+        view.expand_all()
+        scrolled = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)
+        scrolled.add(view)
+        box.pack_start(scrolled, True, True, 0)
+
+        # what the selected antibody is made of, and where it stands upstream
+        self.details = Gtk.Grid(column_spacing=12, row_spacing=6, border_width=8)
+        frame = Gtk.Frame()
+        frame.add(self.details)
+        box.pack_start(frame, False, False, 0)
+        self.selected = None
+        self.view = view
+        view.get_selection().connect('changed', self.on_selection_changed)
+        self.show_details(None)
+
+        row = Gtk.Box(spacing=12)
+        self.status = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        row.pack_start(self.status, True, True, 0)
+        # while comparing with antibodies off, the problem can be reported from here (the report names the ones that are off)
+        report = Gtk.Button(label=_('Report a problem'), valign=Gtk.Align.CENTER)
+        report.set_tooltip_text(_('Take the screen, mark it and describe the problem (Ctrl+Print)'))
+        report.connect('clicked', lambda b: GLib.spawn_async(['report-problem'], flags=GLib.SpawnFlags.SEARCH_PATH))
+        row.pack_end(report, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        self.update_status()
+
+    def fill(self):
+        programs = {}
+        for intent in self.intents:
+            parent = programs.get(intent['program'])
+            if parent is None:
+                parent = self.store.append(None, [intent['program'], '<b>%s</b>' % GLib.markup_escape_text(intent['program']),
+                                                  False, False, True, None, 'program'])
+                programs[intent['program']] = parent
+            restart = ('\n<small>%s: %s</small>' % (GLib.markup_escape_text(_('To apply')), GLib.markup_escape_text(intent['restart']))
+                       if intent['restart'] else '')
+            it = self.store.append(parent, [intent['id'], GLib.markup_escape_text(intent['title']) + restart,
+                                            False, False, True, None, 'intent'])
+            for name, description in intent['antibodies']:
+                fixed = INFO[name]['fixed']
+                locked = name in self.system_disabled and not fixed
+                self.store.append(it, [name, self.antibody_text(name, description, locked),
+                    fixed or (not locked and name not in self.user_disabled), False, not locked and not fixed,
+                    description, 'antibody'])
+            self.update_intent(it)
+            child = self.store.iter_children(it)
+            sensitive = False
+            while child:
+                sensitive = sensitive or self.store[child][SENSITIVE]
+                child = self.store.iter_next(child)
+            self.store[it][SENSITIVE] = sensitive
+
+    def antibody_text(self, name, description, locked):
+        info = INFO.get(name, {'kind': '', 'upstream': []})
+        facts = [short_kind(info)] if info['kind'] else []
+        facts += [upstream_name(url) for url in info['upstream']]
+        return '%s\n<small><tt>%s</tt>%s%s</small>' % (
+            GLib.markup_escape_text(description), name,
+            GLib.markup_escape_text(' · ' + ' · '.join(facts)) if facts else '',
+            GLib.markup_escape_text(' ' + _('(turned off by the administrator in /etc/antibody/disabled)')) if locked else
+            GLib.markup_escape_text(' ' + _('(always on: it cannot be turned off)')) if info.get('fixed') else '')
+
+    def on_selection_changed(self, selection):
+        model, it = selection.get_selected()
+        self.show_details(model[it][NAME] if it is not None and model[it][KIND] == 'antibody' else None)
+
+    def add_detail(self, row, title, widget):
+        label = Gtk.Label(label=title, xalign=1, yalign=0)
+        label.get_style_context().add_class('dim-label')
+        self.details.attach(label, 0, row, 1, 1)
+        widget.set_hexpand(True)
+        self.details.attach(widget, 1, row, 1, 1)
+
+    def show_details(self, name):
+        self.selected = name
+        for child in self.details.get_children():
+            child.destroy()
+        if name is None:
+            hint = Gtk.Label(label=_('Select an antibody to see how it is made, its files and its proposals upstream.'),
+                             xalign=0, wrap=True)
+            hint.get_style_context().add_class('dim-label')
+            self.details.attach(hint, 0, 0, 2, 1)
+            self.details.show_all()
+            return
+        info = INFO.get(name, {'kind': '', 'fixes': [], 'upstream': [], 'note': ''})
+        self.add_detail(0, _('How'), Gtk.Label(label=kind_text(info) if info['kind'] else _('Not recorded'),
+                                               xalign=0, wrap=True, selectable=True))
+        files = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=4, row_spacing=4,
+                            max_children_per_line=3)
+        for fix in info['fixes']:
+            button = Gtk.Button(label=os.path.basename(fix), tooltip_text=fix, relief=Gtk.ReliefStyle.NONE)
+            button.connect('clicked', self.on_open_fix, fix)
+            files.add(button)
+        self.add_detail(1, _('Files'), files if info['fixes'] else Gtk.Label(label=_('Not recorded'), xalign=0))
+        upstream = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for url in info['upstream']:
+            upstream.pack_start(Gtk.LinkButton(uri=url, label=url, halign=Gtk.Align.START), False, False, 0)
+        if not info['upstream']:
+            upstream.pack_start(Gtk.Label(label=_('Not proposed upstream'), xalign=0), False, False, 0)
+        if info['note']:
+            upstream.pack_start(Gtk.Label(label=info['note'], xalign=0, wrap=True, selectable=True), False, False, 0)
+        self.add_detail(2, _('Upstream'), upstream)
+        self.details.show_all()
+
+    def on_open_fix(self, button, fix):
+        path = os.path.join(FIXES, fix)
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+        except OSError as e:
+            self.status.set_text(_('Could not open %s: %s') % (fix, e.strerror))
+            return
+        window = Gtk.Window(title=os.path.basename(fix), transient_for=self, default_width=820, default_height=640)
+        view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, left_margin=6, right_margin=6)
+        view.get_buffer().set_text(text)
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.add(view)
+        window.add(scrolled)
+        window.show_all()
+
+    def update_intent(self, it):
+        child = self.store.iter_children(it)
+        states = []
+        while child:
+            states.append(self.store[child][ACTIVE])
+            child = self.store.iter_next(child)
+        self.store[it][ACTIVE] = all(states)
+        self.store[it][INCONSISTENT] = any(states) and not all(states)
+
+    def toggle_data(self, column, cell, model, it, data):
+        kind = model[it][KIND]
+        cell.set_visible(kind != 'program')
+        cell.set_property('active', model[it][ACTIVE])
+        cell.set_property('inconsistent', model[it][INCONSISTENT])
+        cell.set_property('activatable', model[it][SENSITIVE])
+        cell.set_property('sensitive', model[it][SENSITIVE])        # greyed when it cannot be switched here
+
+    def text_data(self, column, cell, model, it, data):
+        # the words are greyed only when the administrator turned it off: one that is always on reads as usual
+        fixed = model[it][KIND] == 'antibody' and INFO.get(model[it][NAME], {}).get('fixed')
+        cell.set_property('sensitive', model[it][SENSITIVE] or bool(fixed) or model[it][KIND] != 'antibody')
+
+    def on_toggled(self, cell, path):
+        it = self.store.get_iter(path)
+        row = self.store[it]
+        if row[KIND] == 'intent':
+            # an intent turns all its antibodies on, or off when all were on
+            on = not row[ACTIVE] or row[INCONSISTENT]
+            child = self.store.iter_children(it)
+            while child:
+                if self.store[child][SENSITIVE]:
+                    self.set_antibody(child, on)
+                child = self.store.iter_next(child)
+            self.update_intent(it)
+        elif row[KIND] == 'antibody':
+            self.set_antibody(it, not row[ACTIVE])
+            self.update_intent(self.store.iter_parent(it))
+        self.save()
+
+    def set_antibody(self, it, on):
+        self.store[it][ACTIVE] = on
+        name = self.store[it][NAME]
+        if on:
+            self.user_disabled.discard(name)
+        else:
+            self.user_disabled.add(name)
+
+    def save(self):
+        names = self.foreign + sorted(self.user_disabled)
+        try:
+            os.makedirs(os.path.dirname(USER_FILE), exist_ok=True)
+            if names:
+                tmp = USER_FILE + '.new'
+                with open(tmp, 'w') as f:
+                    f.write(''.join(n + '\n' for n in names))
+                os.replace(tmp, USER_FILE)
+            elif os.path.exists(USER_FILE):
+                os.remove(USER_FILE)
+        except OSError as e:
+            self.status.set_text(_('Could not save: %s') % e)
+            return
+        publish_switches(names)
+        self.update_status()
+
+    def update_status(self):
+        off = sorted(self.user_disabled | self.system_disabled)
+        self.status.set_markup('<small>%s</small>' % GLib.markup_escape_text(
+            _('Turned off: %s') % ', '.join(off) if off else _('Nothing is turned off: all antibodies are on')))
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id='org.antibody.Antibodies')
+
+    def do_activate(self):
+        window = self.get_active_window()
+        if window is None:
+            window = Window(self)
+            window.show_all()
+        window.present()
+
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv))

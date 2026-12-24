@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Windows are cascaded as Windows places them
+Title[ja]=Windows と同じく、ウィンドウを左上から重ねて置く
+Antibodies=xfwm4-cascade
+Restart=xfwm4 --replace
+
+[xfwm4-cascade]
+Description=A third choice in the Placement tab of Window Manager Tweaks, and the last step of the intelligent placement, the default: every new window, whatever its size, goes one step (the height of a title bar) right of and below the last one, from the top left of the screen, and when the bottom is reached, goes back to the top, still one step right of the last one; when the right edge is reached, starts again at the left, one step below where the last round started, so that the rounds do not cover each other, until that start no longer fits; a window as high as the screen, with no room for a step down, goes along the top one step right of the last one, one as wide down the left edge one step below it
+Description[ja]=「ウィンドウマネージャー (詳細)」の「配置」タブで選べ、既定のインテリジェント配置の最後の段階でもある。新しいウィンドウを大きさにかかわらず、画面の左上から一つ前のウィンドウの右下へタイトルバー 1 本分ずつずらして置き、下端に届いたら、最後のウィンドウの 1 段右のまま上端に戻る。右端に届いたら、前の周の始点より 1 段下の左端から次の周を始め (周どうしが重ならない)、始点が下に収まらなくなったら 1 段目に戻る。高さが画面いっぱいで下にずらせないウィンドウは上端に沿って 1 段ずつ右に、幅がいっぱいのウィンドウは左端に沿って 1 段ずつ下に置く
+Kind=patch
+Fix=patches/xfwm4/window-cascade.patch

@@ -1,0 +1,8 @@
+# Antibody: the system defaults made when the system was installed (/usr/libexec/antibody/install-defaults) come
+# before those of Zorin OS Lite, after 60x11-common_xdg_path has put those first
+if [ "$DESKTOP_SESSION" = zorin-os-lite ] && [ -d /etc/xdg/xdg-antibody ]; then
+	case ":$XDG_CONFIG_DIRS:" in
+	*:/etc/xdg/xdg-antibody:*) ;;
+	*) XDG_CONFIG_DIRS=/etc/xdg/xdg-antibody${XDG_CONFIG_DIRS:+:$XDG_CONFIG_DIRS}; export XDG_CONFIG_DIRS ;;
+	esac
+fi

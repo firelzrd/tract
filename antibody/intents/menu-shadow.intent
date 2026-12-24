@@ -1,0 +1,13 @@
+[Intent]
+Program=Start menu
+Program[ja]=スタートメニュー
+Title=Shadow and rounded corners on the start menu
+Title[ja]=スタートメニューに影と角丸
+Antibodies=menu-shadow
+Restart=xfce4-panel -r
+
+[menu-shadow]
+Description=The menu has the shadow and corners of the theme's menus
+Description[ja]=テーマのメニューと同じ影と角丸を付ける
+Kind=patch
+Fix=patches/xfce4-zorinmenulite-plugin/shadow.patch

@@ -1,0 +1,19 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Windows and menus stay where they can be reached
+Title[ja]=ウィンドウもメニューも手の届く場所に
+Antibodies=xfwm4-title-back;xfwm4-popup-stays
+Restart=xfwm4 --replace
+
+[xfwm4-title-back]
+Description=A window can be moved past the top of the screen without sticking, and comes back when let go; before, it stuck for a short way and then stayed out of reach
+Description[ja]=ウィンドウは画面の上端で引っかからずに動かせて、離すと画面内に戻る。元は少しの範囲で貼り付き、その先に出すと戻らなかった
+Kind=patch
+Fix=patches/xfwm4/xfwm4-title-back-and-popups.patch
+
+[xfwm4-popup-stays]
+Description=The start menu and other popups are not moved, resized or tiled by Win with the arrows
+Description[ja]=スタートメニューなどのポップアップは Win + 矢印で動いたり大きさが変わったりしない
+Kind=patch
+Fix=patches/xfwm4/xfwm4-title-back-and-popups.patch

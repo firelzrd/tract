@@ -1,0 +1,158 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2, that of zorin-auto-theme
+diff -ruN ta/src/zorin-auto-theme-xfce.c tb/src/zorin-auto-theme-xfce.c
+--- ta/src/zorin-auto-theme-xfce.c	2026-12-18 04:12:32.966269538 +0900
++++ tb/src/zorin-auto-theme-xfce.c	2026-12-18 04:13:00.300095934 +0900
+@@ -54,7 +54,7 @@
+ }
+ 
+ void
+-zorin_auto_theme_set_xfce_theme(gchar *theme)
++zorin_auto_theme_set_xfce_theme(gchar *app_theme, gchar *icon_theme)
+ {
+         GDBusProxy *xfconf_proxy = NULL;
+         xfconf_proxy = g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE,
+@@ -67,18 +67,18 @@
+ 
+         /* Set XFWM Theme */
+         const gchar *current_xfwm_theme = xfconf_get_property_string(xfconf_proxy, "xfwm4", "/general/theme");
+-        if (current_xfwm_theme != NULL && g_strcmp0 (current_xfwm_theme, theme) != 0)
+-                xfconf_set_property_string(xfconf_proxy, "xfwm4", "/general/theme", theme);
++        if (current_xfwm_theme != NULL && g_strcmp0 (current_xfwm_theme, app_theme) != 0)
++                xfconf_set_property_string(xfconf_proxy, "xfwm4", "/general/theme", app_theme);
+ 
+         /* Set XFCE GTK Theme */
+         const gchar *current_gtk_theme = xfconf_get_property_string(xfconf_proxy, "xsettings", "/Net/ThemeName");
+-        if (current_gtk_theme != NULL && g_strcmp0 (current_gtk_theme, theme) != 0)
+-                xfconf_set_property_string(xfconf_proxy, "xsettings", "/Net/ThemeName", theme);
++        if (current_gtk_theme != NULL && g_strcmp0 (current_gtk_theme, app_theme) != 0)
++                xfconf_set_property_string(xfconf_proxy, "xsettings", "/Net/ThemeName", app_theme);
+ 
+         /* Set XFCE Icon Theme */
+         const gchar *current_icon_theme = xfconf_get_property_string(xfconf_proxy, "xsettings", "/Net/IconThemeName");
+-        if (current_icon_theme != NULL && g_strcmp0 (current_icon_theme, theme) != 0)
+-                xfconf_set_property_string(xfconf_proxy, "xsettings", "/Net/IconThemeName", theme);
++        if (current_icon_theme != NULL && g_strcmp0 (current_icon_theme, icon_theme) != 0)
++                xfconf_set_property_string(xfconf_proxy, "xsettings", "/Net/IconThemeName", icon_theme);
+ 
+         if (xfconf_proxy){
+             g_object_unref(xfconf_proxy);
+diff -ruN ta/src/zorin-auto-theme-xfce.h tb/src/zorin-auto-theme-xfce.h
+--- ta/src/zorin-auto-theme-xfce.h	2026-12-18 04:12:32.966276801 +0900
++++ tb/src/zorin-auto-theme-xfce.h	2026-12-18 04:13:00.299903319 +0900
+@@ -20,7 +20,7 @@
+ 
+ G_BEGIN_DECLS
+ 
+-void zorin_auto_theme_set_xfce_theme (gchar *theme);
++void zorin_auto_theme_set_xfce_theme (gchar *app_theme, gchar *icon_theme);
+ 
+ G_END_DECLS
+ 
+diff -ruN ta/src/zorin-auto-theme.c tb/src/zorin-auto-theme.c
+--- ta/src/zorin-auto-theme.c	2026-12-18 04:12:32.966294203 +0900
++++ tb/src/zorin-auto-theme.c	2026-12-18 04:13:07.397877606 +0900
+@@ -26,6 +26,64 @@
+ #include "zorin-auto-theme-common.h"
+ #include "zorin-auto-theme-xfce.h"
+ 
++#include <stdio.h>
++#include <string.h>
++
++/* Antibody appearance-fluent: the applications and the window borders take the Fluent theme of the style
++ * (Light or Dark) of the Zorin theme, which gives only the icons; off if the name is listed in ANTIBODY_DISABLE,
++ * /etc/antibody/disabled or ~/.config/antibody/disabled */
++static gboolean
++antibody_listed (const gchar *list, const gchar *name)
++{
++        gchar **words;
++        gboolean found = FALSE;
++
++        if (list == NULL)
++                return FALSE;
++        words = g_regex_split_simple ("[,\\n\\r]", list, 0, 0);
++        for (gchar **w = words; *w != NULL && !found; w++)
++                found = g_strcmp0 (g_strstrip (*w), name) == 0;
++        g_strfreev (words);
++        return found;
++}
++
++static gboolean
++antibody_file_lists (const gchar *path, const gchar *name)
++{
++        gchar *text = NULL;
++        gboolean found;
++
++        if (!g_file_get_contents (path, &text, NULL, NULL))
++                return FALSE;
++        found = antibody_listed (text, name);
++        g_free (text);
++        return found;
++}
++
++static gboolean
++antibody_disabled (const gchar *name)
++{
++        gchar *path = g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL);
++        gboolean off = antibody_listed (g_getenv ("ANTIBODY_DISABLE"), name)
++                       || antibody_file_lists ("/etc/antibody/disabled", name)
++                       || antibody_file_lists (path, name);
++        g_free (path);
++        return off;
++}
++
++/* the theme of the applications and window borders for the Zorin theme THEME (ZorinColor-Light or -Dark) */
++static gchar *
++app_theme_of (const gchar *theme)
++{
++        if (g_str_has_prefix (theme, "Zorin") && !antibody_disabled ("appearance-fluent")) {
++                if (g_str_has_suffix (theme, "-Light"))
++                        return g_strdup ("Fluent-Light-compact");
++                if (g_str_has_suffix (theme, "-Dark"))
++                        return g_strdup ("Fluent-Dark-compact");
++        }
++        return g_strdup (theme);
++}
++
+ struct _ZorinAutoTheme {
+         GObject            parent;
+         GSettings         *settings;
+@@ -112,6 +170,7 @@
+ set_theme (ZorinAutoTheme *self, gboolean theme_mode)
+ {
+         gchar *theme;
++        gchar *app_theme;
+         gchar *current_gtk_theme;
+         gchar *current_icon_theme;
+ 
+@@ -122,15 +181,16 @@
+                 theme = g_settings_get_string (self->settings,
+                                                "night-theme");
+         }
++        app_theme = app_theme_of (theme);
+         current_gtk_theme = g_settings_get_string (self->interface_settings,
+                                                    "gtk-theme");
+         current_icon_theme = g_settings_get_string (self->interface_settings,
+                                                     "icon-theme");
+ 
+-        if (g_strcmp0 (current_gtk_theme, theme) != 0) {
++        if (g_strcmp0 (current_gtk_theme, app_theme) != 0) {
+                 g_settings_set_string (self->interface_settings,
+                                        "gtk-theme",
+-                                       theme);
++                                       app_theme);
+                                        
+                 if (self->has_color_scheme_key == TRUE) {
+                         guint color_scheme = 0; // default
+@@ -156,9 +216,9 @@
+                                                "name",
+                                                theme);
+         } else if (self->desktop_environment == XFCE_DESKTOP) {
+-               zorin_auto_theme_set_xfce_theme(theme);
++               zorin_auto_theme_set_xfce_theme(app_theme, theme);
+         }
+-
++        g_free (app_theme);
+ }
+ 
+ static void

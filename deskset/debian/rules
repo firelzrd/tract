@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+D = debian/deskset
+%:
+	dh $@
+override_dh_auto_test:
+override_dh_auto_install:
+	install -D -m755 deskset $(D)/usr/bin/deskset
+	install -D -m644 keys.yaml $(D)/usr/share/deskset/keys.yaml
+	install -d $(D)/usr/share/deskset/profiles/defaults
+	install -m644 profiles/defaults/*.yaml $(D)/usr/share/deskset/profiles/defaults/
+	install -D -m644 60deskset $(D)/etc/X11/Xsession.d/60deskset
+	install -D -m644 deskset-defaults.desktop $(D)/etc/xdg/autostart/deskset-defaults.desktop

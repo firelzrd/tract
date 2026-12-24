@@ -1,0 +1,2 @@
+# Only for the live system and its installer; the installer takes them away from the installed system.
+casper calamares squashfs-tools rsync qt6-qpa-plugins

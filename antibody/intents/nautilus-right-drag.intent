@@ -1,0 +1,21 @@
+[Intent]
+Program=Files
+Program[ja]=ファイル
+Title=Drag with the right button, as in Thunar
+Title[ja]=右ボタンでもドラッグできる (Thunarと同じ)
+Antibodies=nautilus-right-button-drag;gtk-right-button-drag-asks
+Restart=Restart Files (nautilus -q)
+Restart[ja]=ファイルを起動し直す (nautilus -q)
+
+[nautilus-right-button-drag]
+Description=The right button opened the menu as soon as it was pressed, so an item could not be dragged with it. Now moving drags the item, and the drop asks: copy, move or link. Releasing the button without moving, or holding it for a moment, opens the menu. A drop from another application that wants to ask, such as a drag with the right button from Thunar, asks too
+Description[ja]=右ボタンを押した瞬間にメニューが開き、右ボタンでは項目をドラッグできなかった。動かせばドラッグになり、ドロップした先でコピー・移動・リンクを訊く。動かさずに離すか、少しの間押し続ければメニューが開く。Thunarからの右ボタンのドラッグなど、訊くことを求める他のアプリからのドロップでも訊く
+Kind=patch
+Fix=patches/nautilus/right-button-drag.patch
+
+[gtk-right-button-drag-asks]
+Description=GTK 3 and GTK 4 on X11: a drag with the right button asks at the drop what to do, when the source allows it (GTK took every drag for one with the left button)
+Description[ja]=X11 の GTK 3 と GTK 4: 右ボタンでのドラッグは、元のアプリが許していれば、ドロップしたときに何をするか訊く (GTK はどのドラッグも左ボタンのものとして扱っていた)
+Kind=patch
+Fix=patches/gtk+3.0/right-button-drag-asks.patch;patches/gtk4/right-button-drag-asks.patch
+Switch=none

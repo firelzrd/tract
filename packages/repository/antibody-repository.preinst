@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# the settings of the local test repository (antibody-repository 0.1, 0.2) go: tract-repository replaces them
+for f in /etc/apt/sources.list.d/antibody.sources /etc/apt/preferences.d/antibody.pref /etc/apt/apt.conf.d/52antibody-unattended-upgrades; do
+	dpkg-maintscript-helper rm_conffile "$f" 0.3~ antibody-repository -- "$@"
+done
+exit 0

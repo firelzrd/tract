@@ -1,0 +1,19 @@
+Section: misc
+Priority: optional
+Standards-Version: 4.6.2
+Package: antibody-chromium-wheel
+Version: 0.5
+Maintainer: local <local@localhost>
+Architecture: amd64
+Depends: libxcb1, libxcb-xinput0
+Preinst: preinst
+Postrm: postrm
+Files: libantibody-chromium-wheel.so /usr/lib/antibody/
+ brave-origin-stable /usr/bin/
+ chromium-wheel.c /usr/share/doc/antibody-chromium-wheel/
+Description: Antibody: Chromium-based browsers keep the first wheel step
+ After the pointer came into the browser from another window, or after the
+ pointer was moved by another device than the wheel (a mouse and a tablet), the
+ first wheel step did nothing (fixed in Chromium 160). Brave Origin starts with
+ a small library that gives the browser the scroll position at those moments.
+ To be retired when Brave is built on Chromium 160 or later.

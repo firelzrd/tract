@@ -1,0 +1,5 @@
+# Load the GTK 3 fixes in every X session
+export GTK3_MODULES="${GTK3_MODULES:+$GTK3_MODULES:}xfce-lite-tweaks"
+# Without a GPU, GTK 4 takes Vulkan on the CPU, which crashes when a window is resized
+# (Mesa 26.2). With a GPU nothing changes: GTK 4 uses OpenGL on X11.
+export GDK_DISABLE="${GDK_DISABLE:+$GDK_DISABLE,}vulkan"

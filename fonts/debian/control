@@ -1,0 +1,12 @@
+Source: fonts-ud-gothic-tight
+Section: fonts
+Priority: optional
+Maintainer: local <local@localhost>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+
+Package: fonts-ud-gothic-tight
+Architecture: all
+Depends: ${misc:Depends}, fonts-morisawa-bizud-gothic
+Description: UDEV Gothic JPDOC with tight lines, and Japanese font defaults
+ A renamed version of UDEV Gothic JPDOC with lines of 1.0 em.

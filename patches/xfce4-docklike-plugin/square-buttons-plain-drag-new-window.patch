@@ -1,0 +1,356 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of xfce4-docklike-plugin
+diff -u a/src/Antibody.hpp b/src/Antibody.hpp
+--- a/src/Antibody.hpp
++++ b/src/Antibody.hpp
+@@ -0,0 +1,42 @@
++// Antibody: a fix of the mod can be turned off at run time, to compare with the old behaviour, by
++// naming it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++// ~/.config/antibody/disabled.
++#ifndef ANTIBODY_HPP
++#define ANTIBODY_HPP
++
++#include <glib.h>
++
++inline bool antibody_disabled(const gchar* name)
++{
++	static gchar** disabled = nullptr;
++
++	if (disabled == nullptr)
++	{
++		GString* all = g_string_new(g_getenv("ANTIBODY_DISABLE"));
++		gchar* files[2] = {g_strdup("/etc/antibody/disabled"),
++			g_build_filename(g_get_user_config_dir(), "antibody", "disabled", nullptr)};
++
++		for (int i = 0; i < 2; i++)
++		{
++			gchar* text;
++			if (g_file_get_contents(files[i], &text, nullptr, nullptr))
++			{
++				g_string_append_printf(all, ",%s", text);
++				g_free(text);
++			}
++			g_free(files[i]);
++		}
++		g_strdelimit(all->str, "\n", ',');
++		disabled = g_strsplit(all->str, ",", -1);
++		for (int i = 0; disabled[i] != nullptr; i++)
++			g_strstrip(disabled[i]);
++		g_string_free(all, TRUE);
++	}
++
++	for (int i = 0; disabled[i] != nullptr; i++)
++		if (g_strcmp0(disabled[i], name) == 0)
++			return true;
++	return false;
++}
++
++#endif
+diff -u a/src/AppInfos.cpp b/src/AppInfos.cpp
+--- a/src/AppInfos.cpp
++++ b/src/AppInfos.cpp
+@@ -16,6 +16,7 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "Antibody.hpp"
+ #include "AppInfos.hpp"
+ #include "Settings.hpp"
+ 
+@@ -39,6 +40,24 @@
+ 	}
+ }
+ 
++// A new window: single-instance applications such as Files only raise their window on launch
++void AppInfo::launchNew()
++{
++	if (!antibody_disabled("dock-middle-click-new-window") && mGAppInfo && g_desktop_app_info_has_key(mGAppInfo.get(), "Actions"))
++	{
++		const gchar* const* actions = getActions();
++
++		for (int i = 0; actions != nullptr && actions[i] != nullptr; i++)
++			if (g_strcmp0(actions[i], "new-window") == 0)
++			{
++				launchAction("new-window");
++				return;
++			}
++	}
++
++	launch();
++}
++
+ void AppInfo::launchAction(const gchar* action)
+ {
+ 	if (mGAppInfo)
+diff -u a/src/AppInfos.hpp b/src/AppInfos.hpp
+--- a/src/AppInfos.hpp
++++ b/src/AppInfos.hpp
+@@ -40,6 +40,7 @@
+ 		: mId(id), mPath(path), mIcon(icon), mName(name), mGAppInfo(gAppInfo, [](gpointer o) { if (o) g_object_unref(o); }) {}
+ 	const gchar* const* getActions() { return mGAppInfo ? g_desktop_app_info_list_actions(mGAppInfo.get()) : nullptr; };
+ 	void launch();
++	void launchNew();
+ 	void launchAction(const gchar* action);
+ 	void edit();
+ };
+diff -u a/src/Dock.cpp b/src/Dock.cpp
+--- a/src/Dock.cpp
++++ b/src/Dock.cpp
+@@ -16,6 +16,7 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "Antibody.hpp"
+ #include "Dock.hpp"
+ #ifdef ENABLE_X11
+ #include "Hotkeys.hpp"
+@@ -64,8 +65,33 @@
+ 			return;
+ 
+ 		gtk_box_reorder_child(GTK_BOX(mBox), moving->mButton, destpos);
++	}
++
++	int getButtonPosition(Group* group)
++	{
++		return Help::Gtk::getChildPosition(GTK_CONTAINER(mBox), group->mButton);
++	}
++
++	// The button under a point of the dock, or nullptr
++	Group* getGroupAt(int x, int y)
++	{
++		Group* found = nullptr;
++		GList* children = gtk_container_get_children(GTK_CONTAINER(mBox));
+ 
+-		savePinned();
++		for (GList* child = children; child != nullptr && found == nullptr; child = child->next)
++		{
++			GtkWidget* widget = (GtkWidget*)child->data;
++			GtkAllocation a;
++
++			if (!gtk_widget_get_visible(widget))
++				continue;
++			gtk_widget_get_allocation(widget, &a);
++			if (x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height)
++				found = (Group*)g_object_get_data(G_OBJECT(widget), "group");
++		}
++
++		g_list_free(children);
++		return found;
+ 	}
+ 
+ 	void savePinned()
+@@ -78,8 +104,15 @@
+ 			GtkWidget* widget = (GtkWidget*)child->data;
+ 			Group* group = (Group*)g_object_get_data(G_OBJECT(widget), "group");
+ 
+-			if (group->mPinned && g_file_test(group->mAppInfo->mPath.c_str(), G_FILE_TEST_IS_REGULAR))
+-				pinnedList.push_back(group->mAppInfo->mId);
++			// a pin stays while its application is missing: "Remove" in its menu takes it away
++			std::string id = group->mAppInfo->mId.empty() ? group->mPinId : group->mAppInfo->mId;
++			if (antibody_disabled("dock-keep-missing-pins"))
++			{
++				if (group->mPinned && g_file_test(group->mAppInfo->mPath.c_str(), G_FILE_TEST_IS_REGULAR))
++					pinnedList.push_back(group->mAppInfo->mId);
++			}
++			else if (group->mPinned && !id.empty())
++				pinnedList.push_back(id);
+ 		}
+ 
+ 		Settings::pinnedAppList.set(pinnedList);
+@@ -100,6 +133,7 @@
+ 		{
+ 			std::shared_ptr<AppInfo> appInfo = AppInfos::search(Help::String::toLowercase(*it));
+ 			std::shared_ptr<Group> group = std::make_shared<Group>(appInfo, true);
++			group->mPinId = *it;
+ 
+ 			mGroups.push(appInfo, group);
+ 			gtk_container_add(GTK_CONTAINER(mBox), group->mButton);
+diff -u a/src/Dock.hpp b/src/Dock.hpp
+--- a/src/Dock.hpp
++++ b/src/Dock.hpp
+@@ -41,6 +41,8 @@
+ 	Group* prepareGroup(std::shared_ptr<AppInfo> appInfo);
+ 
+ 	void moveButton(Group* moving, Group* dest);
++	int getButtonPosition(Group* group);
++	Group* getGroupAt(int x, int y);
+ 	void savePinned();
+ 	void drawGroups();
+ 
+diff -u a/src/Group.cpp b/src/Group.cpp
+--- a/src/Group.cpp
++++ b/src/Group.cpp
+@@ -16,6 +16,7 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "Antibody.hpp"
+ #include "Group.hpp"
+ 
+ static GtkTargetEntry entries[1] = {{(gchar*)"application/docklike_group", 0, 0}};
+@@ -30,6 +31,9 @@
+ 	mTopWindowIndex = 0;
+ 	mActive = false;
+ 	mWindowMenuShown = false;
++	mPressed = false;
++	mMoving = false;
++	mMoveStartPosition = -1;
+ 
+ 	//--------------------------------------------------
+ 
+@@ -87,30 +91,67 @@
+ 	g_object_set_data(G_OBJECT(mButton), "group", this);
+ 	gtk_button_set_relief(GTK_BUTTON(mButton), GTK_RELIEF_NONE);
+ 	gtk_drag_dest_set(mButton, GTK_DEST_DEFAULT_DROP, entries, 1, GDK_ACTION_MOVE);
+-	gtk_widget_add_events(mButton, GDK_SCROLL_MASK);
++	gtk_widget_add_events(mButton, GDK_SCROLL_MASK | GDK_BUTTON1_MOTION_MASK);
+ 
+ 	//--------------------------------------------------
+ 
+ 	g_signal_connect(G_OBJECT(mButton), "button-press-event",
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* event, Group* me) {
+-			if (event->button != GDK_BUTTON_SECONDARY && event->state & GDK_CONTROL_MASK)
+-				gtk_drag_begin_with_coordinates(widget, targetList, GDK_ACTION_MOVE, event->button, (GdkEvent*)event, -1, -1);
++			if (antibody_disabled("dock-plain-drag"))
++			{
++				if (event->button != GDK_BUTTON_SECONDARY && event->state & GDK_CONTROL_MASK)
++					gtk_drag_begin_with_coordinates(widget, targetList, GDK_ACTION_MOVE, event->button, (GdkEvent*)event, -1, -1);
+ 
+-			if (event->state & GDK_CONTROL_MASK)
++				if (event->state & GDK_CONTROL_MASK)
++				{
++					me->mGroupMenu.hide();
++					return false;
++				}
++			}
++			// Ctrl + right click opens the menu of the panel
++			else if (event->button == GDK_BUTTON_SECONDARY && event->state & GDK_CONTROL_MASK)
+ 			{
+ 				me->mGroupMenu.hide();
+ 				return false;
+ 			}
+ 
++			if (event->type == GDK_BUTTON_PRESS && event->button == GDK_BUTTON_PRIMARY && !antibody_disabled("dock-plain-drag"))
++			{
++				me->mPressed = true;
++				me->mMoving = false;
++				me->mPressX = event->x;
++				me->mPressY = event->y;
++			}
+ 			me->onButtonPress(event);
+ 			return true;
+ 		}),
+ 		this);
+ 
++	// A button is moved by dragging it: the plugin runs in its own process, embedded in the panel,
++	// where drag and drop between its buttons does not arrive, so this follows the pointer itself
++	g_signal_connect(G_OBJECT(mButton), "motion-notify-event",
++		G_CALLBACK(+[](GtkWidget* widget, GdkEventMotion* event, Group* me) {
++			me->onPointerMove(event);
++			return me->mMoving;
++		}),
++		this);
++
+ 	g_signal_connect(G_OBJECT(mButton), "button-release-event",
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* event, Group* me) {
+ 			if (event->button != GDK_BUTTON_PRIMARY && event->button != GDK_BUTTON_MIDDLE)
+ 				return false;
++			if (event->button == GDK_BUTTON_PRIMARY)
++			{
++				bool moved = me->mMoving;
++				me->mPressed = me->mMoving = false;
++				if (moved)
++				{
++					gtk_widget_set_opacity(me->mButton, 1);
++					if (Dock::getButtonPosition(me) != me->mMoveStartPosition)
++						Dock::savePinned();
++					return true;
++				}
++			}
+ 			me->onButtonRelease(event);
+ 			return true;
+ 		}),
+@@ -323,6 +364,9 @@
+ 	else
+ 		gtk_image_set_pixel_size(GTK_IMAGE(mImage), Dock::mIconSize);
+ 
++	// Square like the other buttons of the panel, for example the start button
++	if (!antibody_disabled("dock-square-buttons"))
++		gtk_widget_set_size_request(mButton, Dock::mPanelSize, Dock::mPanelSize);
+ 	gtk_widget_set_valign(mImage, GTK_ALIGN_CENTER);
+ 	gtk_widget_queue_draw(mButton);
+ }
+@@ -974,7 +1018,7 @@
+ 		}
+ 		case BEHAVIOR_LAUNCH_NEW:
+ 		{
+-			mAppInfo->launch();
++			mAppInfo->launchNew();
+ 			break;
+ 		}
+ 		case BEHAVIOR_DO_NOTHING:
+@@ -983,8 +1027,12 @@
+ 		}
+ 		}
+ 	}
+-	else if (event->state & GDK_SHIFT_MASK || (mPinned && !mWindowsCount))
++	else if (antibody_disabled("dock-middle-click-new-window") && (event->state & GDK_SHIFT_MASK || (mPinned && !mWindowsCount)))
++		mAppInfo->launch();
++	else if (mPinned && !mWindowsCount)
+ 		mAppInfo->launch();
++	else if (event->state & GDK_SHIFT_MASK)
++		mAppInfo->launchNew();
+ 	else if (mActive)
+ 	{
+ 		mWindows.forEach([](GroupWindow* w) -> void {
+@@ -1047,6 +1095,30 @@
+ void Group::onDragDataReceived(const GdkDragContext* context, int x, int y, const GtkSelectionData* selectionData, guint info, guint time)
+ {
+ 	Dock::moveButton((Group*)(gpointer)gtk_selection_data_get_data(selectionData), this);
++	Dock::savePinned();
++}
++
++void Group::onPointerMove(GdkEventMotion* event)
++{
++	if (!mPressed || !(event->state & GDK_BUTTON1_MASK))
++		return;
++
++	if (!mMoving)
++	{
++		if (!gtk_drag_check_threshold(mButton, mPressX, mPressY, event->x, event->y))
++			return;
++		mMoving = true;
++		mMoveStartPosition = Dock::getButtonPosition(this);
++		mMenuShowTimeout.stop();
++		mGroupMenu.hide();
++		gtk_widget_set_opacity(mButton, 0.6);
++	}
++
++	int x, y;
++	gtk_widget_translate_coordinates(mButton, Dock::mBox, event->x, event->y, &x, &y);
++	Group* dest = Dock::getGroupAt(x, y);
++	if (dest != nullptr && dest != this)
++		Dock::moveButton(this, dest);
+ }
+ 
+ void Group::onDragBegin(GdkDragContext* context)
+diff -u a/src/Group.hpp b/src/Group.hpp
+--- a/src/Group.hpp
++++ b/src/Group.hpp
+@@ -91,10 +91,16 @@
+ 	void onDragDataGet(const GdkDragContext* context, GtkSelectionData* selectionData, guint info, guint time);
+ 	void onDragDataReceived(const GdkDragContext* context, int x, int y, const GtkSelectionData* selectionData, guint info, guint time);
+ 	void onDragBegin(GdkDragContext* context);
++	void onPointerMove(GdkEventMotion* event);
+ 
+ 	bool mPinned;
+ 	bool mActive;
+ 	bool mWindowMenuShown;
++	std::string mPinId;
++	bool mPressed;
++	bool mMoving;
++	double mPressX, mPressY;
++	int mMoveStartPosition;
+ 
+ 	uint mTolerablePointerDistance;
+ 	uint mTopWindowIndex;

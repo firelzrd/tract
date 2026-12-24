@@ -1,0 +1,17 @@
+#!/bin/sh
+# Antibody first-login: settings that depend on what is installed are made once for each user, in the manner
+# of xdg-user-dirs, and never again at a later login: what the user sets afterwards is left as it is.
+# Each step is done once; the names of the steps done are kept in ~/.config/antibody/first-login.
+# A step is skipped if its antibody is turned off, or if what it needs is not installed.
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/antibody; done_file=$conf/first-login
+disabled(){
+	case ",$ANTIBODY_DISABLE," in *",$1,"*) return 0;; esac
+	for f in /etc/antibody/disabled "$conf/disabled"; do
+		[ -f "$f" ] && tr ', ' '\n\n' < "$f" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -qx "$1" && return 0
+	done
+	return 1
+}
+done_already(){ [ -f "$done_file" ] && grep -qx "$1" "$done_file"; }
+mark(){ mkdir -p "$conf" && echo "$1" >> "$done_file"; }
+
+exit 0

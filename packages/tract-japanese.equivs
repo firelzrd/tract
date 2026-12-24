@@ -1,0 +1,11 @@
+Section: misc
+Priority: optional
+Standards-Version: 4.6.2
+Package: tract-japanese
+Version: 0.1
+Maintainer: local <local@localhost>
+Architecture: all
+Depends: fcitx5, fcitx5-mozc-zen (>= 1.5.0), mozc-zen-lm, mozc-zen-voice (>= 2.0.0), fcitx5-frontend-gtk3, fcitx5-frontend-gtk4, fcitx5-frontend-qt6, fcitx5-config-qt, fonts-noto-cjk, language-pack-ja, language-pack-gnome-ja
+Description: Japanese support of TRACT
+ Japanese input (Fcitx 5 with Mozc Zen), Japanese fonts and the Japanese language packs. The installer keeps
+ them only where Japanese was chosen.

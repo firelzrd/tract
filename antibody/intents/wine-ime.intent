@@ -1,0 +1,30 @@
+[Intent]
+Program=Wine
+Title=IME candidates at the place of input
+Title[ja]=IMEの変換候補を入力位置に出す
+Antibodies=wine-ime-default-at-caret;wine-ime-default-window-at-caret;wine-riched20-ime-charpos
+Restart=Restart the Windows application
+Restart[ja]=Windowsのアプリを起動し直す
+
+[wine-ime-default-at-caret]
+Description=The input method is told the composition string or caret position (imm32, winex11)
+Description[ja]=入力メソッドに、変換中の文字列か入力位置を伝える(imm32、winex11)
+Kind=patch
+Fix=patches/wine/1-ime-default-at-caret.patch
+Upstream=https://gitlab.winehq.org/wine/wine/-/merge_requests/12074
+
+[wine-ime-default-window-at-caret]
+Description=Wine's own composition window appears at the caret
+Description[ja]=Wine自身の変換窓を入力位置に出す
+Kind=patch
+Fix=patches/wine/2-ime-default-window-at-caret.patch
+Upstream=https://gitlab.winehq.org/wine/wine/-/merge_requests/12077
+UpstreamNote=Builds on !12074.
+UpstreamNote[ja]=!12074 の上に積んだ MR です。
+
+[wine-riched20-ime-charpos]
+Description=Rich edit controls (WordPad and others) tell where the composition string is
+Description[ja]=リッチエディット(ワードパッドなど)が変換中の文字列の位置を答える
+Kind=patch
+Fix=patches/wine/3-riched20-ime-charpos.patch
+Upstream=https://gitlab.winehq.org/wine/wine/-/merge_requests/12075

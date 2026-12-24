@@ -1,0 +1,13 @@
+[Intent]
+Program=GTK 3
+Title=Menus open at their full height
+Title[ja]=メニューが潰れずに、全体の高さで開く
+Antibodies=gtk-menu-late-items
+Restart=Restart the application (for the notification area: xfce4-panel -r)
+Restart[ja]=アプリを起動し直す (通知領域は xfce4-panel -r)
+
+[gtk-menu-late-items]
+Description=The menus of the notification area, such as that of fcitx5, sometimes opened squashed, with arrows to scroll, although there was room on the screen: the size was fixed while the theme still animated the shadow, which then took the room of the items. Also, a menu did not grow for items that came later
+Description[ja]=fcitx5 など通知領域のメニューが、画面に余裕があるのに、ときどき上下に潰れてスクロール矢印つきで開いた。テーマの影が広がりきる前に大きさが固定され、あとから広がった影が項目の場所を奪っていた。開いたあとに項目が増えても、メニューは広がらなかった
+Kind=patch
+Fix=patches/gtk+3.0/menu-fits-late-items.patch

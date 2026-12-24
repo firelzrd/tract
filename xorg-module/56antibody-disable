@@ -1,0 +1,12 @@
+# Antibody: the switches of the user, for the programs which cannot read ~/.config/antibody/disabled themselves,
+# such as the menuclick module of the X server: the names turned off by ANTIBODY_DISABLE and by the file are put
+# into the property _ANTIBODY_DISABLE of the root window. Antibodies updates it when a switch is changed.
+if command -v xprop >/dev/null 2>&1; then
+	_antibody_list=$( { printf '%s\n' "${ANTIBODY_DISABLE:-}" | tr ',' '\n'; cat "${XDG_CONFIG_HOME:-$HOME/.config}/antibody/disabled" 2>/dev/null | tr ',' '\n'; } | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | sort -u | paste -sd, -)
+	if [ -n "$_antibody_list" ]; then
+		xprop -root -f _ANTIBODY_DISABLE 8s -set _ANTIBODY_DISABLE "$_antibody_list" 2>/dev/null
+	else
+		xprop -root -remove _ANTIBODY_DISABLE 2>/dev/null
+	fi
+	unset _antibody_list
+fi

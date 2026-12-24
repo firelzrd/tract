@@ -1,0 +1,20 @@
+[Intent]
+Program=Menus
+Program[ja]=メニュー
+Title=No click needed only to close a menu
+Title[ja]=メニューを閉じるためだけのクリックを不要に
+Antibodies=menu-click-through;gtk3-popup-shadow
+Restart=Log out and in
+Restart[ja]=ログインし直す
+
+[menu-click-through]
+Description=A press outside an open menu closes it and also reaches the window below, so that the click, double click or drag there works at once; for the menus of every program (GTK 3, GTK 4, Qt, Chromium and others) and for touches
+Description[ja]=開いているメニューの外を押すと、メニューが閉じると同時に、その押下が下のウィンドウにも届き、クリック・ダブルクリック・ドラッグがそのまま効く。GTK 3、GTK 4、Qt、Chromiumなど全プログラムのメニューと、タッチ操作でも
+Kind=module
+Fix=xorg-module/menuclick.c;xorg-module/56antibody-disable;gtk3-module/menuclick.c
+
+[gtk3-popup-shadow]
+Description=Menus of GTK 3 programs follow the setting of the window manager for the shadow of menus (they draw their own shadow)
+Description[ja]=GTK 3プログラムのメニューの影を、ウィンドウマネージャーの「メニューの影」の設定に従わせる(メニューが影を自分で描くため)
+Kind=module
+Fix=gtk3-module/popupshadow.c

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = abort-install ]; then
+    for f in /usr/lib/os-release /etc/issue /etc/issue.net /usr/share/xsessions/zorin-os-lite.desktop; do
+        dpkg-divert --package @ID@-branding --quiet --rename --divert $f.ubuntu --remove $f
+    done
+fi
+exit 0

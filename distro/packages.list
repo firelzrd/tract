@@ -1,0 +1,30 @@
+# What the distribution has besides the desktop metapackage and the kernels. One or more names per line.
+# ubuntu-minimal without vim-tiny (the desktop has jed as its editor and conflicts with vim), so by its parts
+adduser apt bsdutils chrony console-setup debconf debconf-i18n dhcpcd-base e2fsprogs eject init iproute2 iputils-ping kbd kmod
+less locales login lsb-release mawk mount netbase netcat-openbsd netplan.io passwd procps python3 sensible-utils sudo sudo-rs
+tzdata ubuntu-keyring ubuntu-pro-client udev whiptail rsyslog
+ubuntu-standard
+initramfs-tools zstd linux-firmware intel-microcode amd64-microcode
+grub-pc grub-efi-amd64-signed shim-signed efibootmgr os-prober
+plymouth plymouth-theme-spinner plymouth-label
+xorg xserver-xorg-input-all xserver-xorg-video-all mesa-vulkan-drivers mesa-va-drivers va-driver-all
+network-manager wpasupplicant wireless-regdb modemmanager usb-modeswitch iw rfkill
+pipewire pipewire-pulse pipewire-alsa wireplumber alsa-utils libspa-0.2-bluetooth
+bluez bluez-cups cups cups-client cups-filters system-config-printer openprinting-ppds printer-driver-all sane-airscan simple-scan
+gvfs gvfs-backends gvfs-fuse udisks2 ntfs-3g exfatprogs dosfstools btrfs-progs xfsprogs cryptsetup cryptsetup-initramfs lvm2
+power-profiles-daemon upower thermald fwupd fwupd-signed
+mate-polkit libpam-gnome-keyring gnome-keyring xdg-user-dirs-gtk xdg-utils xdg-desktop-portal-gtk
+software-properties-gtk ubuntu-drivers-common update-notifier update-manager unattended-upgrades
+fonts-noto-color-emoji fonts-noto-core fonts-dejavu-core fonts-liberation
+language-pack-en language-pack-gnome-en language-selector-gnome
+file-roller unzip zip p7zip-full evince gnome-disk-utility tract-wallpapers
+htop gparted smartmontools
+# swap on zram, with lz4kdr and zstd:2 (patches/zram-tools); the installer makes no swap file
+zram-tools
+# Windows programs: 32 and 64 bit, with the Japanese fonts and input set right (patches/wine)
+wine wine-binfmt
+# to add what a Windows program needs (fonts, runtimes): a newer release than Ubuntu has (research/build-winetricks.sh)
+winetricks
+numlockx curl anacron systemd-cryptsetup policykit-desktop-privileges xserver-xorg-input-evdev inputattach
+# Japanese support: on the medium for the live system; the installer removes it unless Japanese was chosen
+tract-japanese

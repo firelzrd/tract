@@ -1,0 +1,9 @@
+name: 日本語のフォント
+when: {lang: ja}
+settings:
+  font.ui: BIZ UDPGothic 10
+  font.document: BIZ UDPGothic 10
+  font.title: BIZ UDPGothic Bold 10
+  # BIZ UD has lines of 1.0 em by itself; of UDEV Gothic the tight version is used
+  font.monospace: BIZ UDGothic 11
+  terminal.font: UD Gothic Tight JPDOC 11

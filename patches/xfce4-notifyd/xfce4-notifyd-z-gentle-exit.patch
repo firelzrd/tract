@@ -1,0 +1,618 @@
+Description: Notifications leave gently
+ A notification first gets a little paler, then slides away while it fades; the place of a gone one stays free of others
+ for a moment, then the ones after it slide into it.
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+
+
+diff --git a/xfce4-notifyd/xfce-notify-daemon.c b/xfce4-notifyd/xfce-notify-daemon.c
+index d62555d..eed5b35 100644
+--- a/xfce4-notifyd/xfce-notify-daemon.c
++++ b/xfce4-notifyd/xfce-notify-daemon.c
+@@ -405,7 +405,9 @@ xfce_notify_daemon_get_monitor_index (GdkDisplay *display,
+ /* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
+  * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
+  * ~/.config/antibody/disabled. */
+-static gboolean
++gboolean antibody_disabled (const gchar *name);
++
++gboolean
+ antibody_disabled (const gchar *name)
+ {
+   static gchar **disabled = NULL;
+@@ -959,25 +961,146 @@ xfce_notify_daemon_action_invoked(XfceNotification *notification,
+                                              action);
+ }
+ 
+-static void
+-xfce_notify_daemon_closed(XfceNotification *notification,
+-                          XfceNotifyCloseReason reason,
+-                          XfceNotifyDaemon *xndaemon)
++/* Antibody notify-gentle-exit: the place of a notification which has gone stays taken for a moment, so that a click
++ * meant for it does not land on the next one */
++#define HOLD_PLACE_TIME 600
++
++typedef struct {
++    XfceNotifyDaemon *xndaemon;
++    GdkRectangle rect;
++    gint monitor_num;
++} HeldPlace;
++
++static void xfce_notify_daemon_find_spot(XfceNotifyDaemon *xndaemon, gint monitor_num, GdkRectangle *geom);
++
++static gboolean
++xfce_notify_daemon_collect_windows(gpointer key, gpointer value, gpointer data)
+ {
+-    guint id = xfce_notification_get_id(notification);
++    GList **all = data;
++
++    for (GList *l = xfce_notification_get_windows(XFCE_NOTIFICATION(value)); l != NULL; l = l->next) {
++        *all = g_list_prepend(*all, l->data);
++    }
++    return FALSE;
++}
++
++/* the one nearest to the corner first, so that each moves into what the ones before it left */
++static gint
++xfce_notify_daemon_compare_places(gconstpointer a, gconstpointer b)
++{
++    const GdkRectangle *ra = xfce_notify_window_get_geometry(XFCE_NOTIFY_WINDOW((gpointer)a));
++    const GdkRectangle *rb = xfce_notify_window_get_geometry(XFCE_NOTIFY_WINDOW((gpointer)b));
++
++    return ra->x != rb->x ? ra->x - rb->x : ra->y - rb->y;
++}
++
++/* close the gaps. TRUE if one which could move is under the pointer */
++static gboolean
++xfce_notify_daemon_compact(XfceNotifyDaemon *xndaemon)
++{
++    GList *all = NULL;
++    gboolean waiting = FALSE;
++
++    if (xndaemon->reserved_rectangles == NULL || xndaemon->active_notifications == NULL) {
++        return FALSE;
++    }
++    g_tree_foreach(xndaemon->active_notifications, xfce_notify_daemon_collect_windows, &all);
++    all = g_list_sort(all, xfce_notify_daemon_compare_places);
++
++    for (GList *l = all; l != NULL; l = l->next) {
++        XfceNotifyWindow *window = XFCE_NOTIFY_WINDOW(l->data);
++        gint n = xfce_notify_daemon_get_monitor_index(gdk_display_get_default(),
++                                                      xfce_notify_window_get_monitor(window));
++        GdkRectangle *own = xfce_notify_window_get_geometry(window), spot = *own;
++
++        if (n < 0 || !gtk_widget_get_visible(GTK_WIDGET(window)) ||
++            g_list_find(xndaemon->reserved_rectangles[n], own) == NULL)
++        {
++            continue;
++        }
++
++        xndaemon->reserved_rectangles[n] = g_list_remove(xndaemon->reserved_rectangles[n], own);
++        xfce_notify_daemon_find_spot(xndaemon, n, &spot);
++        if (spot.x < own->x || (spot.x == own->x && spot.y < own->y)) {
++            if (xfce_notify_window_is_held(window)) {
++                waiting = TRUE;
++            } else {
++                xfce_notify_window_glide(window, &spot, &xndaemon->monitors_workarea[n]);
++            }
++        }
++        xndaemon->reserved_rectangles[n] = g_list_append(xndaemon->reserved_rectangles[n], own);
++    }
++    g_list_free(all);
++    return waiting;
++}
+ 
++static gboolean
++xfce_notify_daemon_release_place(gpointer data)
++{
++    HeldPlace *held = data;
++    XfceNotifyDaemon *xndaemon = held->xndaemon;
++
++    if (xndaemon->reserved_rectangles != NULL &&
++        held->monitor_num < gdk_display_get_n_monitors(gdk_display_get_default()))
++    {
++        xndaemon->reserved_rectangles[held->monitor_num] =
++            g_list_remove(xndaemon->reserved_rectangles[held->monitor_num], &held->rect);
++    }
++    held->rect.width = 0;
++    if (xfce_notify_daemon_compact(xndaemon)) {
++        return G_SOURCE_CONTINUE;    /* again when the pointer has gone */
++    }
++    g_free(held);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++xfce_notify_daemon_free_places(XfceNotifyDaemon *xndaemon, XfceNotification *notification)
++{
+     for (GList *l = xfce_notification_get_windows(notification); l != NULL; l = l->next) {
+         XfceNotifyWindow *window = XFCE_NOTIFY_WINDOW(l->data);
+         GdkMonitor *monitor = xfce_notify_window_get_monitor(window);
+         gint monitor_num = xfce_notify_daemon_get_monitor_index(gdk_display_get_default(), monitor);
+ 
+         if (G_LIKELY(monitor_num >= 0)) {
+-            /* Remove the reserved rectangle from the list */
+             GList *list = xndaemon->reserved_rectangles[monitor_num];
+             list = g_list_remove(list, xfce_notify_window_get_geometry(window));
++            if (!antibody_disabled("notify-gentle-exit"))
++            {
++                HeldPlace *held = g_new(HeldPlace, 1);
++                held->xndaemon = xndaemon;
++                held->rect = *xfce_notify_window_get_geometry(window);
++                held->monitor_num = monitor_num;
++                /* a gauge (volume, brightness) comes back where it was */
++                if (!g_object_get_data(G_OBJECT(notification), "antibody-gauge"))
++                    list = g_list_append(list, &held->rect);
++                g_timeout_add(HOLD_PLACE_TIME, xfce_notify_daemon_release_place, held);
++            }
+             xndaemon->reserved_rectangles[monitor_num] = list;
+         }
+     }
++}
++
++/* FALSE if turned off: the caller then goes on as before */
++static gboolean
++xfce_notify_daemon_leave(XfceNotification *notification, XfceNotifyCloseReason reason)
++{
++    gboolean leaving = FALSE;
++
++    for (GList *l = xfce_notification_get_windows(notification); l != NULL; l = l->next) {
++        leaving |= xfce_notify_window_leave(XFCE_NOTIFY_WINDOW(l->data), reason, TRUE);
++    }
++    return leaving;
++}
++
++static void
++xfce_notify_daemon_closed(XfceNotification *notification,
++                          XfceNotifyCloseReason reason,
++                          XfceNotifyDaemon *xndaemon)
++{
++    guint id = xfce_notification_get_id(notification);
++
++    xfce_notify_daemon_free_places(xndaemon, notification);
+ 
+     if (reason == XFCE_NOTIFY_CLOSE_REASON_DISMISSED && xndaemon->log != NULL) {
+         const gchar *log_id = xfce_notification_get_log_id(notification);
+@@ -1012,54 +1135,17 @@ xfce_notify_daemon_is_window_position_free(XfceNotifyDaemon *xndaemon,
+     return TRUE;
+ }
+ 
++/* the first free place for a notification of this size, from the corner where they start */
+ static void
+-xfce_notify_daemon_place_notification_window(XfceNotifyDaemon *xndaemon,
+-                                             XfceNotifyWindow *window,
+-                                             GdkMonitor *monitor)
++xfce_notify_daemon_find_spot(XfceNotifyDaemon *xndaemon, gint monitor_num, GdkRectangle *geom)
+ {
+-    GtkWidget *widget = GTK_WIDGET(window);
+-    GdkScreen *screen;
+-    GtkAllocation allocation;
+-    gint max_width = 0;
+-    gint monitor_num;
+-    gboolean found = FALSE;
+-
+-    if (gtk_widget_has_screen(widget)) {
+-        screen = gtk_widget_get_screen(widget);
+-    } else {
+-        screen = gdk_screen_get_default();
+-        gtk_window_set_screen(GTK_WINDOW(widget), screen);
+-    }
+-
+-    gtk_widget_get_allocation(widget, &allocation);
+-    monitor_num = xfce_notify_daemon_get_monitor_index(gdk_screen_get_display(screen), monitor);
+-    g_return_if_fail(monitor_num >= 0);
+-
+-    xndaemon->reserved_rectangles[monitor_num] = g_list_remove(xndaemon->reserved_rectangles[monitor_num],
+-                                                               xfce_notify_window_get_geometry(window));
+-
+     gint workarea_width = xndaemon->monitors_workarea[monitor_num].width;
+     gint workarea_height = xndaemon->monitors_workarea[monitor_num].height;
+-    DBG("workarea: %dx%d", workarea_width, workarea_height);
+-
+-    DBG("placing window, allocation=%dx%d+%d+%d", allocation.width, allocation.height, allocation.x, allocation.y);
+-
+-    // Set initial position.  We ignore the start position
+-    // (top/bottom-left/right/center) and just pretend it's all top-left.
+-    // Later on we'll adjust the coordinates based on the actual start
+-    // position.  The benefit here is that we don't need two different
+-    // positioning algorithms for X11 and Wayland.  The downside is that if the
+-    // start position is changed while notifications are displayed on the
+-    // screen, future notifications could get placed on top of old ones.
+     gint xinitial = SPACE;
+     gint yinitial = SPACE;
+-
+-    GdkRectangle widget_geom = {
+-        .x = xinitial,
+-        .y = yinitial,
+-        .width = allocation.width,
+-        .height = allocation.height,
+-    };
++    gint max_width = 0;
++    gboolean found = FALSE;
++    GdkRectangle widget_geom = { .x = xinitial, .y = yinitial, .width = geom->width, .height = geom->height };
+ 
+     gboolean is_center = xndaemon->notify_location == XFCE_NOTIFY_POS_TOP_CENTER
+         || xndaemon->notify_location == XFCE_NOTIFY_POS_BOTTOM_CENTER;
+@@ -1106,6 +1192,56 @@ xfce_notify_daemon_place_notification_window(XfceNotifyDaemon *xndaemon,
+         }
+     }
+ 
++    *geom = widget_geom;
++}
++
++static void
++xfce_notify_daemon_place_notification_window(XfceNotifyDaemon *xndaemon,
++                                             XfceNotifyWindow *window,
++                                             GdkMonitor *monitor)
++{
++    GtkWidget *widget = GTK_WIDGET(window);
++    GdkScreen *screen;
++    GtkAllocation allocation;
++    gint monitor_num;
++
++    if (gtk_widget_has_screen(widget)) {
++        screen = gtk_widget_get_screen(widget);
++    } else {
++        screen = gdk_screen_get_default();
++        gtk_window_set_screen(GTK_WINDOW(widget), screen);
++    }
++
++    gtk_widget_get_allocation(widget, &allocation);
++    monitor_num = xfce_notify_daemon_get_monitor_index(gdk_screen_get_display(screen), monitor);
++    g_return_if_fail(monitor_num >= 0);
++
++    xndaemon->reserved_rectangles[monitor_num] = g_list_remove(xndaemon->reserved_rectangles[monitor_num],
++                                                               xfce_notify_window_get_geometry(window));
++
++    DBG("workarea: %dx%d", xndaemon->monitors_workarea[monitor_num].width, xndaemon->monitors_workarea[monitor_num].height);
++
++    DBG("placing window, allocation=%dx%d+%d+%d", allocation.width, allocation.height, allocation.x, allocation.y);
++
++    // Set initial position.  We ignore the start position
++    // (top/bottom-left/right/center) and just pretend it's all top-left.
++    // Later on we'll adjust the coordinates based on the actual start
++    // position.  The benefit here is that we don't need two different
++    // positioning algorithms for X11 and Wayland.  The downside is that if the
++    // start position is changed while notifications are displayed on the
++    // screen, future notifications could get placed on top of old ones.
++    gint xinitial = SPACE;
++    gint yinitial = SPACE;
++
++    GdkRectangle widget_geom = {
++        .x = xinitial,
++        .y = yinitial,
++        .width = allocation.width,
++        .height = allocation.height,
++    };
++
++    xfce_notify_daemon_find_spot(xndaemon, monitor_num, &widget_geom);
++
+     DBG("Initial notification geom: %dx%d+%d+%d", widget_geom.width, widget_geom.height, widget_geom.x, widget_geom.y);
+     xfce_notify_window_set_geometry(XFCE_NOTIFY_WINDOW(widget), &widget_geom, &xndaemon->monitors_workarea[monitor_num]);
+     xndaemon->reserved_rectangles[monitor_num] = g_list_append(xndaemon->reserved_rectangles[monitor_num],
+@@ -1783,6 +1919,9 @@ notify_notify(XfceNotifyFdoGBus *skeleton,
+         g_assert(g_tree_lookup(xndaemon->active_notifications, GUINT_TO_POINTER(OUT_id)) == NULL);
+         g_tree_insert(xndaemon->active_notifications,
+                       GUINT_TO_POINTER(OUT_id), notification);
++        if (value_hint_set) {
++            g_object_set_data(G_OBJECT(notification), "antibody-gauge", GINT_TO_POINTER(1));
++        }
+ 
+         g_signal_connect(notification, "action-invoked",
+                          G_CALLBACK(xfce_notify_daemon_action_invoked), xndaemon);
+@@ -1913,7 +2052,9 @@ notify_close_notification(XfceNotifyFdoGBus *skeleton,
+                                                    GUINT_TO_POINTER(id));
+ 
+     if (G_LIKELY(notification != NULL)) {
+-        xfce_notification_closed(notification, XFCE_NOTIFY_CLOSE_REASON_CLIENT);
++        if (!xfce_notify_daemon_leave(notification, XFCE_NOTIFY_CLOSE_REASON_CLIENT)) {
++            xfce_notification_closed(notification, XFCE_NOTIFY_CLOSE_REASON_CLIENT);
++        }
+     }
+ 
+     xfce_notify_fdo_gbus_complete_close_notification(skeleton, invocation);
+diff --git a/xfce4-notifyd/xfce-notify-window.c b/xfce4-notifyd/xfce-notify-window.c
+index 2b8d280..f5eadc3 100644
+--- a/xfce4-notifyd/xfce-notify-window.c
++++ b/xfce4-notifyd/xfce-notify-window.c
+@@ -53,6 +53,15 @@
+ #define DEFAULT_DO_SLIDEOUT    FALSE
+ #define FADE_TIME              800
+ #define FADE_CHANGE_TIMEOUT    50
++gboolean antibody_disabled (const gchar *name);    /* xfce-notify-daemon.c */
++
++/* Antibody notify-gentle-exit: a little paler first, then away to the side, faster and faster, while it fades */
++#define WARN_TIME              700
++#define HOVER_TIME 2000
++#define GLIDE_TIME 450
++#define WARN_OPACITY           0.6
++#define LEAVE_TIME             350
++#define LEAVE_FRAME            15
+ #define DEFAULT_RADIUS         10
+ #define DEFAULT_PADDING        14.0
+ #define BASE_CSS               ".xfce4-notifyd { font-size: initial; }"
+@@ -99,6 +108,17 @@ struct _XfceNotifyWindow
+     guint fade_id;
+     guint op_change_steps;
+     gdouble op_change_delta;
++
++    /* Antibody notify-gentle-exit */
++    guint expire_duration;           /* what the running expiry timer was started with, ms */
++    guint hover_remaining;           /* left of it when the pointer came, ms; 0: not hovered */
++    guint glide_id;                  /* moving from glide_from to geometry */
++    gint64 glide_start;
++    GdkRectangle glide_from, glide_workarea;
++    gboolean leaving;
++    gint64 leave_start;              /* the start of the slide, after the warning */
++    gdouble leave_opacity;
++    XfceNotifyCloseReason leave_reason;
+     gboolean do_fadeout;
+     gboolean do_slideout;
+     XfceNotifyPosition notify_location;
+@@ -180,7 +200,9 @@ static gboolean xfce_notify_window_configure_event(GtkWidget *widget,
+                                                    GdkEventConfigure *evt);
+ static gboolean xfce_notify_window_expire_timeout(gpointer data);
+ static gboolean xfce_notify_window_fade_timeout(gpointer data);
++static gboolean xfce_notify_window_leave_step(gpointer data);
+ static void xfce_notify_window_reset_fade_and_slide(XfceNotifyWindow *window);
++static void xfce_notify_window_apply_geometry(XfceNotifyWindow *window, GdkRectangle *rectangle, GdkRectangle *monitor_workarea);
+ 
+ static void xfce_notify_window_button_clicked(GtkWidget *widget,
+                                               gpointer user_data);
+@@ -558,6 +580,13 @@ xfce_notify_window_start_expiration(XfceNotifyWindow *window)
+         else
+             timeout = FADE_TIME;
+ 
++        /* Antibody notify-gentle-exit: after hovering, what was left or HOVER_TIME, not the whole time again */
++        if (window->hover_remaining > 0) {
++            timeout = MIN(timeout, MAX(window->hover_remaining, HOVER_TIME));
++            window->hover_remaining = 0;
++        }
++
++        window->expire_duration = timeout;
+         window->expire_start_timestamp = ct / 1000;
+         window->expire_id = g_timeout_add(timeout,
+                                           xfce_notify_window_expire_timeout,
+@@ -580,6 +609,11 @@ xfce_notify_window_dispose(GObject *object) {
+         window->expire_id = 0;
+     }
+ 
++    if (window->glide_id != 0) {
++        g_source_remove(window->glide_id);
++        window->glide_id = 0;
++    }
++
+     G_OBJECT_CLASS(xfce_notify_window_parent_class)->dispose(object);
+ }
+ 
+@@ -961,7 +995,21 @@ xfce_notify_window_motion_notify(GtkWidget *widget,
+ {
+     XfceNotifyWindow *window = XFCE_NOTIFY_WINDOW(widget);
+ 
++    /* Antibody notify-gentle-exit: hovering keeps one which is getting paler, not one the user has clicked away */
++    if (window->leaving && window->leave_reason == XFCE_NOTIFY_CLOSE_REASON_DISMISSED) {
++        return FALSE;
++    }
++
+     if (window->expire_timeout != 0) {
++        if (!antibody_disabled("notify-gentle-exit")) {
++            if (window->leaving) {
++                window->hover_remaining = HOVER_TIME;
++            } else if (window->expire_id != 0) {
++                gint64 left = window->expire_start_timestamp + window->expire_duration - g_get_real_time() / 1000;
++                window->hover_remaining = MAX(left, 1);
++            }
++        }
++
+         if (window->expire_id != 0) {
+             g_source_remove(window->expire_id);
+             window->expire_id = 0;
+@@ -983,8 +1031,15 @@ static gboolean
+ xfce_notify_window_button_release(GtkWidget *widget,
+                                   GdkEventButton *evt)
+ {
+-    g_signal_emit(G_OBJECT(widget), signals[SIG_CLOSED], 0,
+-                  XFCE_NOTIFY_CLOSE_REASON_DISMISSED);
++    XfceNotifyWindow *window = XFCE_NOTIFY_WINDOW(widget);
++
++    if (window->leaving && g_get_monotonic_time() >= window->leave_start) {
++        return FALSE;
++    }
++    if (!xfce_notify_window_leave(window, XFCE_NOTIFY_CLOSE_REASON_DISMISSED, FALSE)) {
++        g_signal_emit(G_OBJECT(widget), signals[SIG_CLOSED], 0,
++                      XFCE_NOTIFY_CLOSE_REASON_DISMISSED);
++    }
+ 
+     return FALSE;
+ }
+@@ -1027,6 +1082,55 @@ wayland_get_y_margin(XfceNotifyWindow *window) {
+ }
+ #endif
+ 
++/* Antibody notify-gentle-exit: every way out goes through here; FALSE if turned off (the window then goes as before) */
++gboolean
++xfce_notify_window_leave(XfceNotifyWindow *window, XfceNotifyCloseReason reason, gboolean warn)
++{
++    if (antibody_disabled("notify-gentle-exit") || !gtk_widget_get_realized(GTK_WIDGET(window))) {
++        return FALSE;
++    }
++    if (window->leaving && warn) {
++        return TRUE;    /* on its way already */
++    }
++    if (window->expire_id != 0) {
++        g_source_remove(window->expire_id);
++        window->expire_id = 0;
++    }
++    if (window->fade_id != 0) {
++        g_source_remove(window->fade_id);
++    }
++    window->leaving = TRUE;
++    window->leave_reason = reason;
++    window->leave_opacity = window->normal_opacity * (warn ? WARN_OPACITY : 1.0);
++    window->leave_start = g_get_monotonic_time() + (warn ? WARN_TIME * 1000 : 0);
++    gtk_widget_set_opacity(GTK_WIDGET(window), window->leave_opacity);
++    window->fade_id = g_timeout_add(LEAVE_FRAME, xfce_notify_window_leave_step, window);
++    return TRUE;
++}
++
++static gboolean
++xfce_notify_window_leave_step(gpointer data)
++{
++    XfceNotifyWindow *window = data;
++    gdouble t = (g_get_monotonic_time() - window->leave_start) / (LEAVE_TIME * 1000.0);
++    gboolean to_left = window->notify_location == XFCE_NOTIFY_POS_TOP_LEFT ||
++        window->notify_location == XFCE_NOTIFY_POS_BOTTOM_LEFT;
++
++    if (t <= 0.0) {
++        return G_SOURCE_CONTINUE;
++    }
++    t = MIN(t, 1.0);
++    window->draw_offset_x = (to_left ? -1 : 1) * (gint)(t * t * window->geometry.width);
++    gtk_widget_set_opacity(GTK_WIDGET(window), window->leave_opacity * (1.0 - t));
++    gtk_widget_queue_draw(GTK_WIDGET(window));
++    if (t < 1.0) {
++        return G_SOURCE_CONTINUE;
++    }
++    window->fade_id = 0;
++    g_signal_emit(G_OBJECT(window), signals[SIG_CLOSED], 0, window->leave_reason);
++    return G_SOURCE_REMOVE;
++}
++
+ static gboolean
+ xfce_notify_window_expire_timeout(gpointer data)
+ {
+@@ -1038,6 +1142,10 @@ xfce_notify_window_expire_timeout(gpointer data)
+ 
+     window->expire_id = 0;
+ 
++    if (xfce_notify_window_leave(window, XFCE_NOTIFY_CLOSE_REASON_EXPIRED, TRUE)) {
++        return FALSE;
++    }
++
+     fade_transparent =
+         gdk_screen_is_composited(gtk_window_get_screen(GTK_WINDOW(window)));
+ 
+@@ -1167,6 +1275,12 @@ xfce_notify_window_reset_fade_and_slide(XfceNotifyWindow *window) {
+         window->fade_id = 0;
+     }
+ 
++    if (window->leaving) {
++        window->leaving = FALSE;
++        window->draw_offset_x = 0;
++        gtk_widget_set_opacity(GTK_WIDGET(window), window->mouse_hover ? 1.0 : window->normal_opacity);
++    }
++
+     if (window->original_x != G_MININT && window->original_y != G_MININT) {
+         window->draw_offset_x = 0;
+         window->draw_offset_y = 0;
+@@ -1194,8 +1308,10 @@ xfce_notify_window_button_clicked(GtkWidget *widget,
+ 
+     g_signal_emit(G_OBJECT(window), signals[SIG_ACTION_INVOKED], 0,
+                   action_id);
+-    g_signal_emit(G_OBJECT(window), signals[SIG_CLOSED], 0,
+-                  XFCE_NOTIFY_CLOSE_REASON_DISMISSED);
++    if (!xfce_notify_window_leave(window, XFCE_NOTIFY_CLOSE_REASON_DISMISSED, FALSE)) {
++        g_signal_emit(G_OBJECT(window), signals[SIG_CLOSED], 0,
++                      XFCE_NOTIFY_CLOSE_REASON_DISMISSED);
++    }
+ }
+ 
+ static void
+@@ -1364,6 +1480,7 @@ xfce_notify_window_set_expire_timeout(XfceNotifyWindow *window,
+         }
+ 
+         xfce_notify_window_reset_fade_and_slide(window);
++        window->hover_remaining = 0;   /* new content: the whole time */
+         xfce_notify_window_start_expiration(window);
+     }
+ }
+@@ -1770,8 +1887,8 @@ xfce_notify_window_update_monitor(XfceNotifyWindow *window, GdkMonitor *monitor)
+     xfce_notify_window_start_expiration(window);
+ }
+ 
+-void
+-xfce_notify_window_set_geometry(XfceNotifyWindow *window, GdkRectangle *rectangle, GdkRectangle *monitor_workarea) {
++static void
++xfce_notify_window_apply_geometry(XfceNotifyWindow *window, GdkRectangle *rectangle, GdkRectangle *monitor_workarea) {
+     g_return_if_fail(XFCE_IS_NOTIFY_WINDOW(window));
+ 
+     gint pos_x, pos_y;
+@@ -1896,6 +2013,57 @@ xfce_notify_window_set_geometry(XfceNotifyWindow *window, GdkRectangle *rectangl
+     xfce_notify_window_move(window, pos_x, pos_y);
+ }
+ 
++void
++xfce_notify_window_set_geometry(XfceNotifyWindow *window, GdkRectangle *rectangle, GdkRectangle *monitor_workarea) {
++    g_return_if_fail(XFCE_IS_NOTIFY_WINDOW(window));
++
++    if (window->glide_id != 0) {
++        g_source_remove(window->glide_id);
++        window->glide_id = 0;
++    }
++    xfce_notify_window_apply_geometry(window, rectangle, monitor_workarea);
++}
++
++static gboolean
++xfce_notify_window_glide_step(gpointer data)
++{
++    XfceNotifyWindow *window = data;
++    /* the place counts as taken from the start: only what is on the screen is in between */
++    GdkRectangle to = window->geometry, now = to;
++    gdouble t = MIN((g_get_monotonic_time() - window->glide_start) / (GLIDE_TIME * 1000.0), 1.0);
++    gdouble s = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);    /* S-shaped: slow, fast, slow */
++
++    now.x = window->glide_from.x + (gint)((to.x - window->glide_from.x) * s);
++    now.y = window->glide_from.y + (gint)((to.y - window->glide_from.y) * s);
++    xfce_notify_window_apply_geometry(window, &now, &window->glide_workarea);
++    window->geometry = to;
++
++    if (t < 1.0) {
++        return G_SOURCE_CONTINUE;
++    }
++    window->glide_id = 0;
++    return G_SOURCE_REMOVE;
++}
++
++void
++xfce_notify_window_glide(XfceNotifyWindow *window, GdkRectangle *rectangle, GdkRectangle *monitor_workarea) {
++    g_return_if_fail(XFCE_IS_NOTIFY_WINDOW(window));
++
++    /* if it is still moving, on from where it is meant to be */
++    window->glide_from = window->geometry;
++    window->glide_workarea = *monitor_workarea;
++    window->glide_start = g_get_monotonic_time();
++    window->geometry = *rectangle;
++    if (window->glide_id == 0) {
++        window->glide_id = g_timeout_add(LEAVE_FRAME, xfce_notify_window_glide_step, window);
++    }
++}
++
++gboolean
++xfce_notify_window_is_held(XfceNotifyWindow *window) {
++    return window->mouse_hover || window->leaving;
++}
++
+ GdkRectangle *
+ xfce_notify_window_get_geometry(XfceNotifyWindow *window) {
+    return &window->geometry;
+diff --git a/xfce4-notifyd/xfce-notify-window.h b/xfce4-notifyd/xfce-notify-window.h
+index 8a94588..70eaa29 100644
+--- a/xfce4-notifyd/xfce-notify-window.h
++++ b/xfce4-notifyd/xfce-notify-window.h
+@@ -53,6 +53,17 @@ void xfce_notify_window_set_geometry(XfceNotifyWindow *window,
+                                      GdkRectangle *monitor_workarea);
+ GdkRectangle *xfce_notify_window_get_geometry(XfceNotifyWindow *window);
+ 
++/* Antibody notify-gentle-exit: move to a place which has become free, easing in and out */
++void xfce_notify_window_glide(XfceNotifyWindow *window,
++                              GdkRectangle *rectangle,
++                              GdkRectangle *monitor_workarea);
++/* not to be moved now: under the pointer, or on its way out */
++gboolean xfce_notify_window_is_held(XfceNotifyWindow *window);
++
++gboolean xfce_notify_window_leave(XfceNotifyWindow *window,
++                                  XfceNotifyCloseReason reason,
++                                  gboolean warn);
++
+ G_END_DECLS
+ 
+ #endif  /* __XFCE_NOTIFY_WINDOW_H__ */

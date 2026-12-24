@@ -1,0 +1,14 @@
+[Intent]
+Program=Power manager
+Program[ja]=電源管理
+Title=Sliders that can be taken anywhere on the knob
+Title[ja]=つまみのどこでも掴めるスライダー
+Antibodies=power-slider-grab
+Restart=Open the settings again
+Restart[ja]=設定を開き直す
+
+[power-slider-grab]
+Description=The lower half of the knob of a slider can be taken too
+Description[ja]=スライダーのつまみの下半分でも掴める
+Kind=patch
+Fix=patches/xfce4-power-manager/slider-grab.patch

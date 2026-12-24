@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=@NAME@
+Description=Tux peeks into the ring, pops up, and is healed
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/@ID@
+ScriptFile=/usr/share/plymouth/themes/@ID@/@ID@.script

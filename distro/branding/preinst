@@ -1,0 +1,9 @@
+#!/bin/sh
+# os-release and the issue files belong to base-files: diverted, so that its updates do not bring Ubuntu's back
+set -e
+if [ "$1" = install ] || [ "$1" = upgrade ]; then
+    for f in /usr/lib/os-release /etc/issue /etc/issue.net /usr/share/xsessions/zorin-os-lite.desktop; do
+        dpkg-divert --package @ID@-branding --quiet --rename --divert $f.ubuntu --add $f
+    done
+fi
+exit 0

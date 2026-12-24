@@ -1,0 +1,26 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Clean window edges with and without a compositor
+Title[ja]=合成の有無にかかわらずウィンドウの縁をきれいに
+Antibodies=xfwm4-cut-client-shadow;xfwm4-expose-on-compositing;xfwm4-last-resize-step
+Restart=xfwm4 --replace
+
+[xfwm4-cut-client-shadow]
+Description=Cut the own shadow of self-decorated windows when it would be black or is not wanted
+Description[ja]=自分で装飾を描くウィンドウの影を、黒くなるときや不要なときに切る
+Kind=patch
+Fix=patches/xfwm4/resize-and-no-compositor.patch
+
+[xfwm4-expose-on-compositing]
+Description=Windows draw themselves again when the compositor is turned on
+Description[ja]=合成を入れたとき、ウィンドウに描き直させる
+Kind=patch
+Fix=patches/xfwm4/resize-and-no-compositor.patch
+
+[xfwm4-last-resize-step]
+Description=The last step of a resize is applied
+Description[ja]=リサイズの最後の一歩を反映する
+Kind=patch
+Fix=patches/xfwm4/resize-and-no-compositor.patch
+Upstream=https://gitlab.xfce.org/xfce/xfwm4/-/merge_requests/206

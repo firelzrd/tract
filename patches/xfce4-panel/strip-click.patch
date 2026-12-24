@@ -1,0 +1,167 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ (LGPL-2.1+ under libxfce4panel/), that of xfce4-panel
+Antibody panel-strip-click: a click on the strip of a hidden panel clicks the panel.
+
+While the panel hides, only a strip of 3 px stays at the edge, and a click there only brought the panel back: the
+pointer thrown into the corner with the start button, and a click, did not open the menu. Now the strip holds the
+panel hidden while a button is pressed on it; at the release the panel comes at once, and as soon as it is out
+the click is made again, with XTest, where the pointer is, if the pointer is on the panel. libXtst is loaded when
+needed; without it, and on Wayland, nothing changes.
+
+Can be turned off at run time (antibody panel-strip-click).
+
+--- a/panel/panel-window.c
++++ b/panel/panel-window.c
+@@ -37,6 +37,7 @@
+ #ifdef ENABLE_X11
+ #include <X11/Xatom.h>
+ #include <X11/Xlib.h>
++#include <dlfcn.h>
+ #include <libxfce4windowing/xfw-x11.h>
+ #endif
+ 
+@@ -459,6 +460,9 @@
+   AutohideState autohide_state;
+   guint autohide_timeout_id;
+   guint autohide_ease_out_id;
++  guint strip_button;     /* the button pressed on the strip of the hidden panel */
++  guint strip_click_id;
++  guint strip_click_tries;
+   guint opacity_timeout_id;
+   gint autohide_block;
+   guint autohide_size;
+@@ -1110,6 +1114,9 @@
+   if (G_UNLIKELY (window->opacity_timeout_id != 0))
+     g_source_remove (window->opacity_timeout_id);
+ 
++  if (G_UNLIKELY (window->strip_click_id != 0))
++    g_source_remove (window->strip_click_id);
++
+ #ifdef HAVE_GTK_LAYER_SHELL
+   if (G_UNLIKELY (window->show_id != 0))
+     g_source_remove (window->show_id);
+@@ -3707,6 +3714,110 @@
+ 
+ 
+ /*
++ * Antibody panel-strip-click: a click on the strip of a hidden panel shows the panel and
++ * clicks what is under the pointer on it. The pointer thrown into a corner or against the
++ * edge then hits the button there, the start button for one, even while the panel is
++ * hidden, with one click; before, the click only brought the panel. The panel waits for
++ * the release of the button, then comes, then the click is made again where the pointer
++ * is, with XTest (libXtst is loaded when needed; without it, nothing changes).
++ */
++typedef int (*FakeButtonEvent) (Display *, unsigned int, Bool, unsigned long);
++
++static FakeButtonEvent
++panel_window_fake_button_event (void)
++{
++  static FakeButtonEvent fake = NULL;
++  static gboolean tried = FALSE;
++
++  if (!tried)
++    {
++      void *lib = dlopen ("libXtst.so.6", RTLD_LAZY);
++
++      tried = TRUE;
++      if (lib != NULL)
++        fake = (FakeButtonEvent) dlsym (lib, "XTestFakeButtonEvent");
++    }
++  return fake;
++}
++
++static gboolean
++panel_window_strip_click (gpointer data)
++{
++  PanelWindow *window = data;
++  GtkWidget *widget = GTK_WIDGET (window);
++  GdkWindow *gdkwindow = gtk_widget_get_window (widget);
++  GdkDevice *pointer = gdk_seat_get_pointer (gdk_display_get_default_seat (window->display));
++  FakeButtonEvent fake = panel_window_fake_button_event ();
++  Display *dpy = GDK_DISPLAY_XDISPLAY (window->display);
++  gint px, py, wx, wy;
++
++  if (fake == NULL || gdkwindow == NULL)
++    goto done;
++
++  /* the panel is out and the strip gone: else wait a little more */
++  if (window->autohide_state != AUTOHIDE_VISIBLE
++      || (window->autohide_window != NULL && gtk_widget_get_mapped (window->autohide_window))
++      || !gdk_window_is_viewable (gdkwindow))
++    {
++      if (++window->strip_click_tries < 20)
++        return TRUE;
++      goto done;
++    }
++
++  /* only when the pointer is on the panel */
++  gdk_device_get_position (pointer, NULL, &px, &py);
++  gdk_window_get_origin (gdkwindow, &wx, &wy);
++  if (px >= wx && px < wx + gdk_window_get_width (gdkwindow)
++      && py >= wy && py < wy + gdk_window_get_height (gdkwindow))
++    {
++      fake (dpy, window->strip_button, True, CurrentTime);
++      fake (dpy, window->strip_button, False, CurrentTime);
++      XFlush (dpy);
++    }
++
++done:
++  window->strip_button = 0;
++  window->strip_click_id = 0;
++  return FALSE;
++}
++
++static gboolean
++panel_window_autohide_button (GtkWidget *widget,
++                              GdkEventButton *event,
++                              PanelWindow *window)
++{
++  static gint disabled = -1;
++
++  if (disabled < 0)
++    disabled = antibody_disabled ("panel-strip-click")
++               || !GDK_IS_X11_DISPLAY (window->display)
++               || panel_window_fake_button_event () == NULL;
++  if (disabled || event->button < 1 || event->button > 3)
++    return FALSE;
++
++  if (event->type == GDK_BUTTON_PRESS)
++    {
++      /* keep the panel hidden, and the strip under the pointer, until the release */
++      if (window->autohide_timeout_id != 0)
++        g_source_remove (window->autohide_timeout_id);
++      if (window->autohide_state == AUTOHIDE_POPUP)
++        window->autohide_state = AUTOHIDE_HIDDEN;
++      window->strip_button = event->button;
++    }
++  else if (event->type == GDK_BUTTON_RELEASE && event->button == window->strip_button)
++    {
++      panel_window_autohide_queue (window, AUTOHIDE_VISIBLE);
++      if (window->strip_click_id != 0)
++        g_source_remove (window->strip_click_id);
++      window->strip_click_tries = 0;
++      window->strip_click_id = g_timeout_add (30, panel_window_strip_click, window);
++    }
++  return TRUE;
++}
++
++
++
++/*
+  * The strip of a hidden panel only catches the pointer. Under a panel as long as the
+  * edge of the screen it is not drawn, when transparency is possible.
+  */
+@@ -3804,6 +3915,13 @@
+           g_signal_connect (G_OBJECT (popup), "draw",
+                             G_CALLBACK (panel_window_autohide_draw), window);
+ 
++          /* clicks on the strip go to the panel */
++          gtk_widget_add_events (popup, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
++          g_signal_connect (G_OBJECT (popup), "button-press-event",
++                            G_CALLBACK (panel_window_autohide_button), window);
++          g_signal_connect (G_OBJECT (popup), "button-release-event",
++                            G_CALLBACK (panel_window_autohide_button), window);
++
+           /* signals for pointer enter/leave events */
+           g_signal_connect (G_OBJECT (popup), "enter-notify-event",
+                             G_CALLBACK (panel_window_autohide_event), window);

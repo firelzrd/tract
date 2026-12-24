@@ -1,0 +1,113 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of xfce4-docklike-plugin
+diff -ru a/src/AppInfos.cpp b/src/AppInfos.cpp
+--- a/src/AppInfos.cpp	2026-12-19 05:35:56.454523112 +0900
++++ b/src/AppInfos.cpp	2026-12-19 05:35:56.505540264 +0900
+@@ -288,6 +288,12 @@
+ 			id = it->second;
+ 	}
+ 
++	// the application of a desktop file id (its name without .desktop), nothing else
++	std::shared_ptr<AppInfo> searchId(std::string id)
++	{
++		return mAppInfoIds.get(Help::String::toLowercase(id));
++	}
++
+ 	std::shared_ptr<AppInfo> search(std::string id)
+ 	{
+ 		translateId(id);
+diff -ru a/src/AppInfos.hpp b/src/AppInfos.hpp
+--- a/src/AppInfos.hpp	2026-12-19 05:35:56.453998115 +0900
++++ b/src/AppInfos.hpp	2026-12-19 05:35:56.505440751 +0900
+@@ -50,6 +50,7 @@
+ 	void init();
+ 	void finalize();
+ 	std::shared_ptr<AppInfo> search(std::string id);
++	std::shared_ptr<AppInfo> searchId(std::string id);
+ 	bool selectLauncher(const gchar* classId);
+ 	void createLauncher(const gchar* classId);
+ } // namespace AppInfos
+diff -ru a/src/Dock.cpp b/src/Dock.cpp
+--- a/src/Dock.cpp	2026-12-19 05:35:56.454013484 +0900
++++ b/src/Dock.cpp	2026-12-19 05:35:56.505658412 +0900
+@@ -119,6 +119,48 @@
+ 		g_list_free(children);
+ 	}
+ 
++	// Antibody menu-pin-to-dock: the start menu pins and unpins an application through a remote event
++	// of the panel; a new pin goes after the other pins, as a drop on the dock would put it
++	void pinFromOutside(const std::string& id, bool pinned)
++	{
++		std::shared_ptr<AppInfo> appInfo = AppInfos::searchId(id);
++		if (!appInfo)
++			return;
++
++		std::shared_ptr<Group> found = mGroups.get(appInfo);
++		Group* group = found.get();
++		if (pinned)
++		{
++			if (group != nullptr && group->mPinned)
++				return;
++			if (group == nullptr)
++				group = prepareGroup(appInfo);
++
++			int position = 0, i = 0;
++			GList* children = gtk_container_get_children(GTK_CONTAINER(mBox));
++			for (GList* child = children; child != nullptr; child = child->next, i++)
++			{
++				Group* other = (Group*)g_object_get_data(G_OBJECT(child->data), "group");
++				if (other != nullptr && other != group && other->mPinned)
++					position = i + 1;
++			}
++			g_list_free(children);
++			if (position > Help::Gtk::getChildPosition(GTK_CONTAINER(mBox), group->mButton))
++				position--;
++			gtk_box_reorder_child(GTK_BOX(mBox), group->mButton, position);
++			group->mPinned = true;
++		}
++		else
++		{
++			if (group == nullptr || !group->mPinned)
++				return;
++			group->mPinned = false;
++		}
++
++		group->updateStyle();
++		savePinned();
++	}
++
+ 	void drawGroups()
+ 	{
+ 		// Remove old groups
+diff -ru a/src/Dock.hpp b/src/Dock.hpp
+--- a/src/Dock.hpp	2026-12-19 05:35:56.454507213 +0900
++++ b/src/Dock.hpp	2026-12-19 05:35:56.505608740 +0900
+@@ -44,6 +44,7 @@
+ 	int getButtonPosition(Group* group);
+ 	Group* getGroupAt(int x, int y);
+ 	void savePinned();
++	void pinFromOutside(const std::string& id, bool pinned);
+ 	void drawGroups();
+ 
+ 	void hoverSupered(bool on);
+diff -ru a/src/Plugin.cpp b/src/Plugin.cpp
+--- a/src/Plugin.cpp	2026-12-19 05:35:56.454239860 +0900
++++ b/src/Plugin.cpp	2026-12-19 05:35:56.505776960 +0900
+@@ -19,6 +19,7 @@
+ #ifdef HAVE_XFCE_REVISION_H
+ #include "xfce-revision.h"
+ #endif
++#include "Antibody.hpp"
+ #include "Plugin.hpp"
+ #include "Helpers.hpp"
+ #ifdef ENABLE_X11
+@@ -120,6 +121,9 @@
+ 			SettingsDialog::popup();
+ 		else if (g_strcmp0(name, "about") == 0)
+ 			aboutDialog();
++		else if ((g_strcmp0(name, "pin") == 0 || g_strcmp0(name, "unpin") == 0) && value != nullptr
++			&& G_VALUE_HOLDS_STRING(value) && g_value_get_string(value) != nullptr && !antibody_disabled("menu-pin-to-dock"))
++			Dock::pinFromOutside(g_value_get_string(value), g_strcmp0(name, "pin") == 0);
+ 	}
+ 
+ } // namespace Plugin

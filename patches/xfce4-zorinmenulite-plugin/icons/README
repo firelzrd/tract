@@ -1,0 +1,7 @@
+Start button icons replacing the Zorin logo of the plugin (this is not Zorin OS): four squares in a 2x2 grid,
+monochrome on the
+button, white on a yellow tile in colour. The build copies these files over icons/ of the source (same names, so the
+installed icon names stay xfce4-zorinmenulite*).
+Sources: hisc-app-zorinmenulite.svg (colour, 64x64) and hisy-app-zorinmenulite-symbolic.svg (16x16; filled shapes
+only, as GTK fills every shape of a symbolic icon); the PNGs are made from the colour SVG with ImageMagick
+(convert -density 1200 -resize).

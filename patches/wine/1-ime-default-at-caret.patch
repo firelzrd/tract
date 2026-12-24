@@ -1,0 +1,499 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of wine
+# imm32: Notify the driver of the composition window from
+# imm32: Pass the caret line to the driver for the
+# winex11: Update XNSpotLocation regardless of the preedit
+# imm32: Report the IME window position to the driver.
+# imm32: Query IMR_QUERYCHARPOSITION to position the
+# imm32: Fall back to the caret to position the candidate
+diff -u a/dlls/imm32/ime.c b/dlls/imm32/ime.c
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -26,7 +26,10 @@
+ struct ime_private
+ {
+     BOOL in_composition;
++    BOOL ui_shown;       /* the IME UI window shows the composition string */
++    BOOL char_pos_valid; /* the window answered IMR_QUERYCHARPOSITION during this composition */
+     HFONT hfont;
++    int font_height; /* line height of hfont, 0 if unknown */
+ };
+ 
+ static const char *debugstr_imn( WPARAM wparam )
+@@ -186,6 +189,7 @@
+         if (!priv->in_composition && composition) msg = WM_IME_STARTCOMPOSITION;
+         else if (priv->in_composition && !composition) msg = WM_IME_ENDCOMPOSITION;
+         priv->in_composition = composition;
++        if (!composition) priv->char_pos_valid = FALSE;
+         ImmUnlockIMCC( ctx->hPrivate );
+     }
+     ImmUnlockIMC( himc );
+@@ -193,6 +197,122 @@
+     return msg;
+ }
+ 
++#include <string.h>
++
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static BOOL antibody_disabled( const char *name )
++{
++    static char *list;
++    char *p;
++
++    if (!list)
++    {
++        static const char *const files[] = { "\\\\?\\unix\\etc\\antibody\\disabled", "\\.config\\antibody\\disabled" };
++        char *buf = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, 16384 ), path[MAX_PATH];
++        DWORD len = 1, n, i;
++        HANDLE file;
++
++        if (!buf) return FALSE;
++        buf[0] = ',';
++        n = GetEnvironmentVariableA( "ANTIBODY_DISABLE", buf + len, 4096 );
++        if (n < 4096) len += n;
++        for (i = 0; i < ARRAY_SIZE(files); i++)
++        {
++            if (i == 0) lstrcpynA( path, files[0], sizeof(path) );
++            else if (!(n = GetEnvironmentVariableA( "WINEHOMEDIR", path, sizeof(path) - 32 )) || n >= sizeof(path) - 32) continue;
++            else lstrcatA( path, files[i] );
++            file = CreateFileA( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++            if (file == INVALID_HANDLE_VALUE) continue;
++            buf[len++] = ',';
++            if (ReadFile( file, buf + len, 16384 - len - 2, &n, NULL )) len += n;
++            CloseHandle( file );
++        }
++        buf[len++] = ',';
++        for (p = buf; *p; p++) if (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') *p = ',';
++        list = buf;
++    }
++
++    for (p = list; (p = strstr( p, name )); p++)
++        if (p[-1] == ',' && p[strlen( name )] == ',') return TRUE;
++    return FALSE;
++}
++
++/* tell the driver where the composition window is, so the host input method can place its candidate window */
++static void ime_set_composition_rect( HWND hwnd, RECT rect )
++{
++    TRACE( "hwnd %p, rect %s\n", hwnd, wine_dbgstr_rect( &rect ) );
++    NtUserCallTwoParam( (ULONG_PTR)hwnd, (ULONG_PTR)&rect, NtUserCallTwoParam_SetIMECompositionRect );
++}
++
++static int ime_get_font_height( HFONT font )
++{
++    TEXTMETRICW tm;
++    int height = 0;
++    HFONT prev;
++    HDC hdc;
++
++    if (!font || !(hdc = GetDC( 0 ))) return 0;
++    prev = SelectObject( hdc, font );
++    if (GetTextMetricsW( hdc, &tm )) height = tm.tmHeight;
++    SelectObject( hdc, prev );
++    ReleaseDC( 0, hdc );
++    return height;
++}
++
++static void ime_set_composition_window( INPUTCONTEXT *ctx )
++{
++    const COMPOSITIONFORM *form = &ctx->cfCompForm;
++    struct ime_private *priv;
++    BOOL skip = FALSE;
++    int height = 0;
++    RECT rect;
++
++    if (!(form->dwStyle & (CFS_RECT | CFS_POINT | CFS_FORCE_POSITION))) return;
++
++    if (antibody_disabled( "wine-ime-default-at-caret" ))
++    {
++        /* as before: the area, or the top of the caret line */
++        if (form->dwStyle & CFS_RECT) rect = form->rcArea;
++        else SetRect( &rect, form->ptCurrentPos.x, form->ptCurrentPos.y,
++                      form->ptCurrentPos.x + 1, form->ptCurrentPos.y + 1 );
++        ime_set_composition_rect( ctx->hWnd, rect );
++        return;
++    }
++
++    if ((priv = ImmLockIMCC( ctx->hPrivate )))
++    {
++        /* a more accurate position is already reported when the window told us where it draws
++         * the composition string, or when our UI window shows it (ime_ui_paint reports its
++         * actual rectangle, and the UI window doesn't move until the next update) */
++        skip = priv->char_pos_valid || priv->ui_shown;
++        height = priv->font_height;
++        ImmUnlockIMCC( ctx->hPrivate );
++    }
++    if (skip) return;
++
++    /* The composition string starts at ptCurrentPos for every style, rcArea only limits how far
++     * it may extend. Pass the caret line so that the candidate window can be placed below it. */
++    SetRect( &rect, form->ptCurrentPos.x, form->ptCurrentPos.y, form->ptCurrentPos.x + 1,
++             form->ptCurrentPos.y + max( height, 1 ) );
++    ime_set_composition_rect( ctx->hWnd, rect );
++}
++
++/* screen rectangle of the caret of the window, or one of its children, if it has one */
++static BOOL ime_get_caret_rect( HWND hwnd, RECT *rect, HWND *caret_hwnd )
++{
++    GUITHREADINFO info = {.cbSize = sizeof(info)};
++
++    if (!GetGUIThreadInfo( GetCurrentThreadId(), &info ) || !info.hwndCaret) return FALSE;
++    if (info.hwndCaret != hwnd && !IsChild( hwnd, info.hwndCaret )) return FALSE;
++
++    *rect = info.rcCaret;
++    MapWindowPoints( info.hwndCaret, 0, (POINT *)rect, 2 );
++    if (caret_hwnd) *caret_hwnd = info.hwndCaret;
++    return TRUE;
++}
++
+ static void ime_ui_paint( HIMC himc, HWND hwnd )
+ {
+     PAINTSTRUCT ps;
+@@ -201,6 +321,7 @@
+     HMONITOR monitor;
+     MONITORINFO mon_info;
+     INPUTCONTEXT *ctx;
++    HWND target = 0;
+     POINT offset;
+     WCHAR *str;
+     UINT len;
+@@ -239,6 +360,7 @@
+         if (ctx->cfCompForm.dwStyle != CFS_DEFAULT)
+         {
+             POINT cpt = ctx->cfCompForm.ptCurrentPos;
++            target = ctx->hWnd;
+             ClientToScreen( ctx->hWnd, &cpt );
+             rect.left = cpt.x;
+             rect.top = cpt.y;
+@@ -250,8 +372,7 @@
+         else /* CFS_DEFAULT */
+         {
+             /* Windows places the default IME window in the bottom left */
+-            HWND target = ctx->hWnd;
+-            if (!target) target = GetFocus();
++            if (!(target = ctx->hWnd)) target = GetFocus();
+ 
+             GetWindowRect( target, &rect );
+             rect.top = rect.bottom;
+@@ -308,14 +429,31 @@
+     if (!EqualRect( &rect, &new_rect ))
+         SetWindowPos( hwnd, HWND_TOPMOST, new_rect.left, new_rect.top, new_rect.right - new_rect.left,
+                       new_rect.bottom - new_rect.top, SWP_NOACTIVATE );
++
++    /* We are the ones showing the composition string, let the host input method put its
++     * candidate window below it, wherever the window or the default position put us. */
++    if (target && !antibody_disabled( "wine-ime-default-at-caret" ))
++    {
++        MapWindowPoints( 0, target, (POINT *)&new_rect, 2 );
++        ime_set_composition_rect( target, new_rect );
++    }
++}
++
++static void ime_set_ui_shown( INPUTCONTEXT *ctx, BOOL shown )
++{
++    struct ime_private *priv;
++    if (!(priv = ImmLockIMCC( ctx->hPrivate ))) return;
++    priv->ui_shown = shown;
++    ImmUnlockIMCC( ctx->hPrivate );
+ }
+ 
+ static void ime_ui_update_window( INPUTCONTEXT *ctx, HWND hwnd )
+ {
++    BOOL shown;
+     WCHAR *str;
+     UINT len;
+ 
+-    if (!(str = input_context_get_comp_str( ctx, FALSE, &len )) || !*str)
++    if (!(shown = (str = input_context_get_comp_str( ctx, FALSE, &len )) && *str))
+         ShowWindow( hwnd, SW_HIDE );
+     else
+     {
+@@ -324,6 +462,8 @@
+     }
+     free( str );
+ 
++    ime_set_ui_shown( ctx, shown );
++
+     ctx->hWnd = GetFocus();
+ }
+ 
+@@ -344,6 +484,52 @@
+     ImmUnlockIMC( himc );
+ }
+ 
++/* When the window draws the composition string itself instead of letting our UI window show it,
++ * ask it where the string is, like the Windows IMEs do to place their candidate window. */
++static void ime_query_char_position( HIMC himc )
++{
++    IMECHARPOSITION pos = {.dwSize = sizeof(pos), .dwCharPos = 0};
++    struct ime_private *priv;
++    BOOL query = FALSE, ret;
++    INPUTCONTEXT *ctx;
++    RECT rect;
++
++    if (antibody_disabled( "wine-ime-default-at-caret" )) return;
++    if (!(ctx = ImmLockIMC( himc ))) return;
++    if ((priv = ImmLockIMCC( ctx->hPrivate )))
++    {
++        query = priv->in_composition && !priv->ui_shown;
++        ImmUnlockIMCC( ctx->hPrivate );
++    }
++    if (!query) goto done;
++
++    ret = ImmRequestMessageW( himc, IMR_QUERYCHARPOSITION, (LPARAM)&pos );
++    TRACE( "himc %p, IMR_QUERYCHARPOSITION returned %u, pt %s, line height %u\n", himc, ret,
++           wine_dbgstr_point( &pos.pt ), pos.cLineHeight );
++
++    if ((priv = ImmLockIMCC( ctx->hPrivate )))
++    {
++        priv->char_pos_valid = ret;
++        ImmUnlockIMCC( ctx->hPrivate );
++    }
++
++    if (ret)
++    {
++        SetRect( &rect, pos.pt.x, pos.pt.y, pos.pt.x + 1, pos.pt.y + max( pos.cLineHeight, 1 ) );
++        MapWindowPoints( 0, ctx->hWnd, (POINT *)&rect, 2 );
++        ime_set_composition_rect( ctx->hWnd, rect );
++    }
++    /* The window didn't answer and didn't set a composition window either: the caret is all we have left. */
++    else if (ctx->cfCompForm.dwStyle == CFS_DEFAULT && ime_get_caret_rect( ctx->hWnd, &rect, NULL ))
++    {
++        MapWindowPoints( 0, ctx->hWnd, (POINT *)&rect, 2 );
++        ime_set_composition_rect( ctx->hWnd, rect );
++    }
++
++done:
++    ImmUnlockIMC( himc );
++}
++
+ static UINT ime_set_comp_string( HIMC himc, LPARAM lparam )
+ {
+     union
+@@ -383,6 +569,8 @@
+     ImmUnlockIMC( himc );
+     ImmGenerateMessage( himc );
+ 
++    if (count) ime_query_char_position( himc );
++
+     return count;
+ }
+ 
+@@ -404,6 +592,7 @@
+ static LRESULT WINAPI ime_ui_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+ {
+     HIMC himc = (HIMC)GetWindowLongPtrW( hwnd, IMMGWL_IMC );
++    INPUTCONTEXT *ctx;
+ 
+     TRACE( "hwnd %p, himc %p, msg %s, wparam %#Ix, lparam %#Ix\n",
+            hwnd, himc, debugstr_wm_ime(msg), wparam, lparam );
+@@ -427,6 +616,11 @@
+         break;
+     case WM_IME_ENDCOMPOSITION:
+         ShowWindow( hwnd, SW_HIDE );
++        if ((ctx = ImmLockIMC( himc )))
++        {
++            ime_set_ui_shown( ctx, FALSE );
++            ImmUnlockIMC( himc );
++        }
+         break;
+     case WM_IME_NOTIFY:
+         return ime_ui_notify( himc, hwnd, wparam, lparam );
+@@ -649,8 +843,14 @@
+             {
+                 if (priv->hfont) DeleteObject( priv->hfont );
+                 priv->hfont = CreateFontIndirectW( &ctx->lfFont.W );
++                priv->font_height = ime_get_font_height( priv->hfont );
+                 ImmUnlockIMCC( ctx->hPrivate );
+             }
++            /* the caret line height changed, update the composition rect */
++            ime_set_composition_window( ctx );
++            break;
++        case IMC_SETCOMPOSITIONWINDOW:
++            ime_set_composition_window( ctx );
+             break;
+         case IMC_SETOPENSTATUS:
+             if (!ctx->fOpen) ImmNotifyIME( himc, NI_COMPOSITIONSTR, CPS_COMPLETE, 0 );
+diff -u a/dlls/imm32/imm.c b/dlls/imm32/imm.c
+--- a/dlls/imm32/imm.c
++++ b/dlls/imm32/imm.c
+@@ -2637,7 +2637,6 @@
+ BOOL WINAPI ImmSetCompositionWindow( HIMC himc, COMPOSITIONFORM *composition )
+ {
+     INPUTCONTEXT *ctx;
+-    RECT rect;
+ 
+     TRACE( "himc %p, composition %s\n", himc, debugstr_composition( composition ) );
+ 
+@@ -2650,14 +2649,6 @@
+     ImmNotifyIME( himc, NI_CONTEXTUPDATED, 0, IMC_SETCOMPOSITIONWINDOW );
+     SendMessageW( ctx->hWnd, WM_IME_NOTIFY, IMN_SETCOMPOSITIONWINDOW, 0 );
+ 
+-    if (composition->dwStyle & (CFS_RECT | CFS_POINT | CFS_FORCE_POSITION))
+-    {
+-        if (composition->dwStyle & CFS_RECT) rect = composition->rcArea;
+-        else SetRect( &rect, composition->ptCurrentPos.x, composition->ptCurrentPos.y,
+-                      composition->ptCurrentPos.x + 1, composition->ptCurrentPos.y + 1 );
+-        NtUserCallTwoParam( (ULONG_PTR)ctx->hWnd, (ULONG_PTR)&rect, NtUserCallTwoParam_SetIMECompositionRect );
+-    }
+-
+     ImmUnlockIMC( himc );
+ 
+     return TRUE;
+diff -u a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -625,6 +625,7 @@
+     struct window_rects rects;  /* window rects in monitor DPI, relative to parent client area */
+     struct host_window *parent; /* the host window parent, frame or embedder, NULL if root_window */
+     XIC         xic;            /* X input context */
++    XPoint      xic_spot;       /* last XNSpotLocation set on the input context */
+     UINT        managed : 1;    /* is window managed? */
+     UINT        embedded : 1;   /* is window an XEMBED client? */
+     UINT        shaped : 1;     /* is window using a custom region shape? */
+diff -u a/dlls/winex11.drv/xim.c b/dlls/winex11.drv/xim.c
+--- a/dlls/winex11.drv/xim.c
++++ b/dlls/winex11.drv/xim.c
+@@ -438,19 +438,24 @@
+     XICCallback status_draw = {.callback = xic_status_draw, .client_data = (XPointer)hwnd};
+     XICCallback status_start = {.callback = xic_status_start, .client_data = (XPointer)hwnd};
+     XPoint spot = {0};
+-    XVaNestedList preedit, status;
++    XVaNestedList preedit, callbacks, status;
+     XIC xic;
+     XFontSet fontSet = x11drv_thread_data()->font_set;
+ 
+     TRACE( "xim %p, hwnd %p/%lx\n", xim, hwnd, win );
+ 
+-    preedit = XVaCreateNestedList( 0, XNFontSet, fontSet,
+-                                   XNPreeditCaretCallback, &preedit_caret,
+-                                   XNPreeditDoneCallback, &preedit_done,
+-                                   XNPreeditDrawCallback, &preedit_draw,
+-                                   XNPreeditStartCallback, &preedit_start,
+-                                   XNPreeditStateNotifyCallback, &preedit_state_notify,
+-                                   XNSpotLocation, &spot, NULL );
++    callbacks = XVaCreateNestedList( 0, XNFontSet, fontSet,
++                                     XNPreeditCaretCallback, &preedit_caret,
++                                     XNPreeditDoneCallback, &preedit_done,
++                                     XNPreeditDrawCallback, &preedit_draw,
++                                     XNPreeditStartCallback, &preedit_start,
++                                     XNPreeditStateNotifyCallback, &preedit_state_notify,
++                                     NULL );
++    /* XNSpotLocation is required at creation with XIMPreeditPosition only, with other styles
++     * a spot at (0,0) would make the input method server show its candidate window in the
++     * top left corner until X11DRV_SetIMECompositionRect gets called for the window. */
++    if (!(input_style & XIMPreeditPosition)) preedit = callbacks;
++    else preedit = XVaCreateNestedList( 0, XNVaNestedList, callbacks, XNSpotLocation, &spot, NULL );
+     status = XVaCreateNestedList( 0, XNFontSet, fontSet,
+                                   XNStatusStartCallback, &status_start,
+                                   XNStatusDoneCallback, &status_done,
+@@ -460,7 +465,8 @@
+                      XNClientWindow, win, XNFocusWindow, win, XNDestroyCallback, &destroy, NULL );
+     TRACE( "created XIC %p\n", xic );
+ 
+-    XFree( preedit );
++    if (preedit != callbacks) XFree( preedit );
++    XFree( callbacks );
+     XFree( status );
+ 
+     return xic;
+@@ -475,7 +481,10 @@
+     if (!(data = get_win_data( hwnd ))) return 0;
+     x11drv_thread_data()->last_xic_hwnd = hwnd;
+     if (!(ret = data->xic) && (xim = x11drv_thread_data()->xim))
++    {
+         ret = data->xic = xic_create( xim, hwnd, data->whole_window );
++        memset( &data->xic_spot, 0, sizeof(data->xic_spot) );
++    }
+     release_win_data( data );
+ 
+     return ret;
+@@ -492,13 +501,54 @@
+ /***********************************************************************
+  *      SetIMECompositionRect (X11DRV.@)
+  */
++#include <string.h>
++
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static BOOL antibody_disabled( const char *name )
++{
++    static char *list;
++    char *p;
++
++    if (!list)
++    {
++        const char *env = getenv( "ANTIBODY_DISABLE" ), *home = getenv( "HOME" );
++        char *buf = calloc( 1, 16384 ), path[4096];
++        size_t len = 1, i;
++        FILE *file;
++
++        if (!buf) return FALSE;
++        buf[0] = ',';
++        if (env && strlen( env ) < 4096) { strcpy( buf + len, env ); len += strlen( env ); }
++        for (i = 0; i < 2; i++)
++        {
++            if (i == 0) snprintf( path, sizeof(path), "/etc/antibody/disabled" );
++            else if (!home || snprintf( path, sizeof(path), "%s/.config/antibody/disabled", home ) >= sizeof(path)) continue;
++            if (!(file = fopen( path, "r" ))) continue;
++            buf[len++] = ',';
++            len += fread( buf + len, 1, 16384 - len - 2, file );
++            fclose( file );
++        }
++        buf[len++] = ',';
++        for (p = buf; *p; p++) if (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') *p = ',';
++        list = buf;
++    }
++
++    for (p = list; (p = strstr( p, name )); p++)
++        if (p[-1] == ',' && p[strlen( name )] == ',') return TRUE;
++    return FALSE;
++}
++
+ BOOL X11DRV_SetIMECompositionRect( HWND hwnd, RECT rect )
+ {
+     struct x11drv_win_data *data = NULL;
+     XVaNestedList attr;
+     XPoint xpoint;
+ 
+-    if (!(input_style & XIMPreeditPosition))
++    TRACE( "hwnd %p, rect %s\n", hwnd, wine_dbgstr_rect(&rect) );
++
++    if (antibody_disabled( "wine-ime-default-at-caret" ) && !(input_style & XIMPreeditPosition))
+         return FALSE;
+ 
+     if (!(data = get_win_data( hwnd )) || !data->xic)
+@@ -507,12 +557,29 @@
+         return FALSE;
+     }
+ 
++    /* XNSpotLocation is the preedit position for XIMPreeditPosition, but input method
++     * servers (fcitx, ibus, uim...) also use it to place their candidate window whatever
++     * the preedit style is, so update it even when the preedit is drawn by ourselves.
++     * Like GTK and Qt, use the bottom of the caret line so that the candidate window
++     * doesn't cover the composition string. */
+     xpoint.x = rect.left - data->rects.visible.left;
+-    xpoint.y = rect.top - data->rects.visible.top;
++    xpoint.y = (antibody_disabled( "wine-ime-default-at-caret" ) ? rect.top : rect.bottom) - data->rects.visible.top;
++
++    /* XSetICValues is a synchronous round trip to the input method server, and
++     * the edit control sets the composition window several times per key press */
++    if (xpoint.x == data->xic_spot.x && xpoint.y == data->xic_spot.y)
++    {
++        release_win_data( data );
++        return TRUE;
++    }
++
+     attr = XVaCreateNestedList( 0, XNSpotLocation, &xpoint, NULL );
+     if (attr)
+     {
++        /* libX11 before 1.8.2 rejects XNSpotLocation for XIMPreeditCallbacks, ignore the failure
++         * as retrying with the same position would fail the same way. */
+         XSetICValues( data->xic, XNPreeditAttributes, attr, NULL );
++        data->xic_spot = xpoint;
+         XFree( attr );
+     }
+ 

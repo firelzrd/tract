@@ -1,0 +1,15 @@
+[Intent]
+Program=Brave
+Title=Do not lose the first step of the wheel
+Title[ja]=ホイールの最初の1段を捨てない
+Antibodies=chromium-wheel-first-step
+Restart=Quit Brave and start it again
+Restart[ja]=Brave を終了して起動し直す
+
+[chromium-wheel-first-step]
+Description=After the pointer came into Brave from another window, or was moved by another device than the wheel, the first wheel step did nothing (fixed in Chromium 160; retired when Brave is built on it)
+Description[ja]=ほかのウィンドウから Brave にポインターを移したあとや、ホイールとは別の装置でポインターを動かしたあと、最初の1段が何もしなかった (Chromium 160 で修正済み。Brave がそれ以降になったら退役)
+Kind=preload
+Fix=antibody/preload/chromium-wheel.c;packages/chromium-wheel/brave-origin-stable
+UpstreamNote=Fixed upstream in Chromium 160 (commit ca682f9e3d, "Preserve scroll valuator baseline on device setup and switch"); this antibody goes away when Brave is based on it.
+UpstreamNote[ja]=Chromium 160 で上流が修正済み (コミット ca682f9e3d「Preserve scroll valuator baseline on device setup and switch」)。Brave がこれを含む版になったら外す抗体です。

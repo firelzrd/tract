@@ -1,0 +1,118 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ and LGPL-2+, those of xfce4-panel
+Notifications stay off the panel, and its popups are told apart from other windows.
+
+A hidden panel reserves no space, so notifications came up where it appears. The panel now says where it comes up in
+_XFCE_PANEL_AREAS of the root window (antibody panel-area), and marks the windows it pops up with _XFCE_PANEL_POPUP, so
+that the window manager can keep them in front of notifications (antibody xfwm4-layers).
+
+--- a/panel/panel-window.c
++++ b/panel/panel-window.c
+@@ -92,6 +92,8 @@
+ panel_window_constructed (GObject *object);
+ static void
+ panel_window_finalize (GObject *object);
++static void
++panel_window_publish_areas (PanelWindow *gone);
+ static gboolean
+ panel_window_draw (GtkWidget *widget,
+                    cairo_t *cr);
+@@ -417,6 +419,9 @@
+   GdkDisplay *display;
+   GdkRectangle area;
+ 
++  /* Antibody panel-area: where the panel is when it is shown */
++  GdkRectangle shown;
++
+   /* struts information */
+   StrutsEgde struts_edge;
+   gulong struts[N_STRUTS];
+@@ -1130,6 +1135,8 @@
+ 
+   g_free (window->output_name);
+ 
++  panel_window_publish_areas (window);
++
+   (*G_OBJECT_CLASS (panel_window_parent_class)->finalize) (object);
+ }
+ 
+@@ -1702,6 +1709,40 @@
+ 
+ 
+ 
++/* Antibody panel-area: the places of the panels, x, y, width and height of each, in _XFCE_PANEL_AREAS of the root
++ * window, also while they are hidden (a hidden panel reserves no space, so nothing else says where it comes up);
++ * notifications are placed outside of them */
++static void
++panel_window_publish_areas (PanelWindow *gone)
++{
++  GList *windows, *li;
++  GArray *areas;
++  Display *dpy;
++
++  if (!GDK_IS_X11_DISPLAY (gdk_display_get_default ()) || antibody_disabled ("panel-area"))
++    return;
++
++  areas = g_array_new (FALSE, FALSE, sizeof (gulong));
++  windows = gtk_window_list_toplevels ();
++  for (li = windows; li != NULL; li = li->next)
++    if (PANEL_IS_WINDOW (li->data) && li->data != (gpointer) gone)
++      {
++        PanelWindow *panel = PANEL_WINDOW (li->data);
++        gulong v[4] = { panel->shown.x, panel->shown.y, panel->shown.width, panel->shown.height };
++
++        if (panel->shown.width > 0 && panel->shown.height > 0)
++          g_array_append_vals (areas, v, 4);
++      }
++  g_list_free (windows);
++
++  dpy = gdk_x11_display_get_xdisplay (gdk_display_get_default ());
++  XChangeProperty (dpy, DefaultRootWindow (dpy), XInternAtom (dpy, "_XFCE_PANEL_AREAS", False), XA_CARDINAL, 32,
++                   PropModeReplace, (guchar *) areas->data, areas->len);
++  g_array_free (areas, TRUE);
++}
++
++
++
+ static void
+ panel_window_size_allocate (GtkWidget *widget,
+                             GtkAllocation *alloc)
+@@ -1715,6 +1756,17 @@
+   gtk_widget_set_allocation (widget, alloc);
+   window->alloc = *alloc;
+ 
++  {
++    GdkRectangle shown = { 0, 0, alloc->width, alloc->height };
++
++    panel_window_size_allocate_set_xy (window, shown.width, shown.height, &shown.x, &shown.y);
++    if (!gdk_rectangle_equal (&shown, &window->shown))
++      {
++        window->shown = shown;
++        panel_window_publish_areas (NULL);
++      }
++  }
++
+   if (G_UNLIKELY (window->autohide_behavior != AUTOHIDE_BEHAVIOR_NEVER
+                   && (window->autohide_state == AUTOHIDE_HIDDEN
+                       || window->autohide_state == AUTOHIDE_POPUP)))
+--- a/libxfce4panel/xfce-panel-plugin.c
++++ b/libxfce4panel/xfce-panel-plugin.c
+@@ -3025,6 +3025,18 @@
+   gtk_window_set_keep_above (window, TRUE);
+   gtk_window_stick (window);
+ 
++  /* Antibody xfwm4-layers: say that this window belongs to the panel; the window manager of the mod keeps such a
++   * window in front of notifications */
++  {
++    gulong one = 1;
++
++    gtk_widget_realize (GTK_WIDGET (window));
++    gdk_property_change (gtk_widget_get_window (GTK_WIDGET (window)),
++                         gdk_atom_intern_static_string ("_XFCE_PANEL_POPUP"),
++                         gdk_atom_intern_static_string ("CARDINAL"), 32, GDK_PROP_MODE_REPLACE,
++                         (const guchar *) &one, 1);
++  }
++
+ #ifdef HAVE_GTK_LAYER_SHELL
+   if (gtk_layer_is_supported ())
+     {

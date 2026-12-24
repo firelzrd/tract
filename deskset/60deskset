@@ -1,0 +1,2 @@
+# Default settings kept in plain files, before the input method and the desktop start
+if [ -x /usr/bin/deskset ]; then timeout 10 /usr/bin/deskset defaults --early >/dev/null 2>&1 || true; fi

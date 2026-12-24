@@ -1,0 +1,13 @@
+Source: xserver-xorg-menuclick
+Section: x11
+Priority: optional
+Maintainer: local <local@localhost>
+Build-Depends: debhelper-compat (= 13), xserver-xorg-dev (>= 2:21.1), xserver-xorg-dev (<< 2:21.2)
+Standards-Version: 4.7.0
+
+Package: xserver-xorg-menuclick
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, x11-utils, xserver-xorg-core (>= 2:21.1), xserver-xorg-core (<< 2:21.2)
+Description: Xorg module which lets a press that closes a menu reach the window below
+ Works for menus of any toolkit (GTK 4, Qt, Chromium and others), for clicks,
+ drags and touches.

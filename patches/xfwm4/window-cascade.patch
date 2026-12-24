@@ -1,0 +1,366 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+diff -ru a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-19 05:52:51.581715556 +0900
++++ b/po/ja.po	2026-12-19 05:52:51.728995888 +0900
+@@ -568,6 +568,9 @@
+ msgid "U_nder the mouse pointer"
+ msgstr "マウスポインターの下(_N)"
+ 
++msgid "Cascaded from the top _left, for every size of window"
++msgstr "左上から少しずつずらして重ねる (大きさにかかわらず)(_L)"
++
+ #: settings-dialogs/xfwm4-tweaks-dialog.glade:859
+ msgid "_Placement"
+ msgstr "配置(_P)"
+diff -ru a/settings-dialogs/tweaks-settings.c b/settings-dialogs/tweaks-settings.c
+--- a/settings-dialogs/tweaks-settings.c	2026-12-19 05:52:51.583608341 +0900
++++ b/settings-dialogs/tweaks-settings.c	2026-12-19 05:55:52.906436437 +0900
+@@ -141,6 +141,55 @@
+     }
+ }
+ 
++/* Antibody xfwm4-cascade: every window is cascaded, so the size for smart placement does not apply */
++static gboolean
++antibody_cascade_disabled (void)
++{
++    static gint disabled = -1;
++
++    if (disabled < 0)
++    {
++        GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++        gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                              g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++        gchar  **names;
++        gint     i;
++
++        for (i = 0; i < 2; i++)
++        {
++            gchar *text;
++            if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++                g_string_append_printf (all, ",%s", text);
++                g_free (text);
++            }
++            g_free (files[i]);
++        }
++        g_strdelimit (all->str, "\n", ',');
++        names = g_strsplit (all->str, ",", -1);
++        disabled = 0;
++        for (i = 0; names[i] != NULL; i++)
++            if (!strcmp (g_strstrip (names[i]), "xfwm4-cascade"))
++                disabled = 1;
++        g_strfreev (names);
++        g_string_free (all, TRUE);
++    }
++    return disabled;
++}
++
++static void
++cb_activate_placement_cascade_radio_toggled (GtkToggleButton *toggle, XfconfChannel *channel)
++{
++    gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-ratio-label"),
++                              !gtk_toggle_button_get_active (toggle));
++    gtk_widget_set_sensitive (g_object_get_data (G_OBJECT (toggle), "placement-ratio-box"),
++                              !gtk_toggle_button_get_active (toggle));
++    if (gtk_toggle_button_get_active (toggle))
++    {
++        xfconf_channel_set_string (channel, "/general/placement_mode", "cascade");
++    }
++}
++
+ static void
+ cb_urgent_blink_button_toggled (GtkToggleButton *toggle, GtkWidget *repeat_urgent_blink)
+ {
+@@ -192,7 +241,9 @@
+ 
+     value = xfconf_channel_get_string (channel, "/general/placement_mode", "center");
+     gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (gtk_builder_get_object (builder,
+-                                  !strcmp (value, "mouse") ? "placement_mouse_option" : "placement_center_option")), TRUE);
++                                  !strcmp (value, "mouse") ? "placement_mouse_option"
++                                  : !strcmp (value, "cascade") && !antibody_cascade_disabled () ? "placement_cascade_option"
++                                  : "placement_center_option")), TRUE);
+     g_free (value);
+ }
+ 
+@@ -249,6 +300,7 @@
+     GtkWidget *placement_ratio_scale = GTK_WIDGET (gtk_builder_get_object (builder, "placement_ratio_scale"));
+     GtkWidget *placement_center_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_center_option"));
+     GtkWidget *placement_mouse_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_mouse_option"));
++    GtkWidget *placement_cascade_option = GTK_WIDGET (gtk_builder_get_object (builder, "placement_cascade_option"));
+ 
+     /* Compositing tab */
+     GtkWidget *use_compositing_check = GTK_WIDGET (gtk_builder_get_object (builder, "use_compositing_check"));
+@@ -307,6 +359,15 @@
+         gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_center_option), FALSE);
+         gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_mouse_option), TRUE);
+     }
++    if (antibody_cascade_disabled ())
++    {
++        gtk_widget_set_no_show_all (placement_cascade_option, TRUE);
++        gtk_widget_hide (placement_cascade_option);
++    }
++    else if (!strcmp (default_placement, "cascade"))
++    {
++        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (placement_cascade_option), TRUE);
++    }
+     g_free (default_placement);
+ 
+     /* not so easy properties */
+@@ -334,6 +395,16 @@
+                       "toggled",
+                       G_CALLBACK (cb_activate_placement_mouse_radio_toggled),
+                       xfwm4_channel);
++    g_object_set_data (G_OBJECT (placement_cascade_option), "placement-ratio-label", gtk_builder_get_object (builder, "label8"));
++    g_object_set_data (G_OBJECT (placement_cascade_option), "placement-ratio-box", gtk_builder_get_object (builder, "alignment4"));
++    gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "label8")),
++                              !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_cascade_option)));
++    gtk_widget_set_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "alignment4")),
++                              !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (placement_cascade_option)));
++    g_signal_connect (G_OBJECT (placement_cascade_option),
++                      "toggled",
++                      G_CALLBACK (cb_activate_placement_cascade_radio_toggled),
++                      xfwm4_channel);
+     g_signal_connect (G_OBJECT (use_compositing_check),
+                       "toggled",
+                       G_CALLBACK (cb_use_compositing_check_button_toggled),
+diff -ru a/settings-dialogs/xfwm4-tweaks-dialog.glade b/settings-dialogs/xfwm4-tweaks-dialog.glade
+--- a/settings-dialogs/xfwm4-tweaks-dialog.glade	2026-12-19 05:52:51.583426385 +0900
++++ b/settings-dialogs/xfwm4-tweaks-dialog.glade	2026-12-19 05:52:51.724926355 +0900
+@@ -880,6 +880,23 @@
+                                 <property name="position">1</property>
+                               </packing>
+                             </child>
++                            <child>
++                              <object class="GtkRadioButton" id="placement_cascade_option">
++                                <property name="label" translatable="yes">Cascaded from the top _left, for every size of window</property>
++                                <property name="use_action_appearance">False</property>
++                                <property name="visible">True</property>
++                                <property name="can_focus">True</property>
++                                <property name="receives_default">False</property>
++                                <property name="use_underline">True</property>
++                                <property name="draw_indicator">True</property>
++                                <property name="group">placement_center_option</property>
++                              </object>
++                              <packing>
++                                <property name="expand">True</property>
++                                <property name="fill">True</property>
++                                <property name="position">2</property>
++                              </packing>
++                            </child>
+                           </object>
+                         </child>
+                       </object>
+diff -ru a/src/placement.c b/src/placement.c
+--- a/src/placement.c	2026-12-19 05:52:51.582692780 +0900
++++ b/src/placement.c	2026-12-19 09:36:02.333866558 +0900
+@@ -883,6 +883,169 @@
+     c->y = MAX (c->y, full_y + frameExtentTop(c));
+ }
+ 
++/* Antibody xfwm4-cascade: as Windows places a window that leaves its position to the system, each
++ * new window goes one step (the height of the title bar) right of and below the last one of the
++ * cascade on the monitor and workspace, starting one step from the top left corner of the work
++ * area. When it would not fit at the bottom, it goes back to the top, still one step right of the
++ * last one; when it would not fit at the right, the cascade starts again at the left, one step
++ * below where the last round started, so that a round does not cover the windows of the last one
++ * and still has the whole width (back to the first step when that does not fit at the bottom
++ * either). A window as high as the work area, with no room for a step down, goes along the top,
++ * one step right of the last one; one as wide, down the left edge. The last place given is remembered
++ * while a window stays there; otherwise the cascade goes on from the window on the steps that is
++ * furthest right, and when none is left on the steps, starts again at the top left. */
++static struct
++{
++    gboolean valid;
++    guint workspace;
++    gint full_x, full_y;
++    gint x, y, start;
++} cascade_last;
++
++static gboolean
++cascadeTaken (Client * c, Client * c2, int full_x, int full_y, gint x, gint y)
++{
++    return (c2 != c) && (c2->type & WINDOW_REGULAR_FOCUSABLE)
++        && (c->win_workspace == c2->win_workspace || FLAG_TEST (c2->flags, CLIENT_FLAG_STICKY))
++        && FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_VISIBLE)
++        && (frameExtentX (c2) - full_x == x) && (frameExtentY (c2) - full_y == y);
++}
++
++static void
++cascadePlacement (Client * c, int full_x, int full_y, int full_w, int full_h)
++{
++    ScreenInfo *screen_info;
++    Client *c2;
++    guint i;
++    gint step, x, y, start, w, h;
++    gboolean found;
++
++    g_return_if_fail (c != NULL);
++
++    screen_info = c->screen_info;
++    step = frameDecorationTop (screen_info);
++    if (step < 8)
++    {
++        step = 24;
++    }
++
++    /* the last window of the cascade: the one placed last if it is still there, or else the one
++     * on the steps furthest right */
++    found = FALSE;
++    x = 0;
++    y = 0;
++    start = step;
++    if (cascade_last.valid && (cascade_last.workspace == c->win_workspace)
++        && (cascade_last.full_x == full_x) && (cascade_last.full_y == full_y))
++    {
++        for (c2 = screen_info->clients, i = 0; i < screen_info->client_count && !found; c2 = c2->next, i++)
++        {
++            found = cascadeTaken (c, c2, full_x, full_y, cascade_last.x, cascade_last.y);
++        }
++        if (found)
++        {
++            x = cascade_last.x;
++            y = cascade_last.y;
++            start = cascade_last.start;
++        }
++    }
++
++    /* as high as the work area: no room for a step down, so along the top, one step right of the
++     * last one placed so; as wide: down the left edge, one step below it */
++    w = frameExtentWidth (c);
++    h = frameExtentHeight (c);
++    if ((h + step > full_h) != (w + step > full_w))
++    {
++        if (h + step > full_h)
++        {
++            x = (found && (y == 0)) ? x + step : step;
++            y = 0;
++            if (x + w > full_w)
++            {
++                x = step;
++            }
++        }
++        else
++        {
++            y = (found && (x == 0)) ? y + step : step;
++            x = 0;
++            if (y + h > full_h)
++            {
++                y = step;
++            }
++        }
++        /* the other axis fits with a step, so the window does there; on its full one it may stick
++         * out at the far end, as it does from the corner */
++        c->x = full_x + x + frameExtentLeft (c);
++        c->y = full_y + y + frameExtentTop (c);
++        cascade_last.valid = TRUE;
++        cascade_last.workspace = c->win_workspace;
++        cascade_last.full_x = full_x;
++        cascade_last.full_y = full_y;
++        cascade_last.x = x;
++        cascade_last.y = y;
++        cascade_last.start = step;
++        return;
++    }
++    for (c2 = screen_info->clients, i = 0; !found && i < screen_info->client_count; c2 = c2->next, i++)
++    {
++        gint dx = frameExtentX (c2) - full_x;
++        gint dy = frameExtentY (c2) - full_y;
++
++        if ((dy > 0) && (dx % step == 0) && (dy % step == 0) && (dx > x)
++            && cascadeTaken (c, c2, full_x, full_y, dx, dy))
++        {
++            x = dx;
++            y = dy;
++        }
++    }
++
++    if (x == 0)
++    {
++        x = step;
++        y = step;
++        start = step;
++    }
++    else
++    {
++        x += step;
++        y += step;
++        if (y + frameExtentHeight (c) > full_h)
++        {
++            y = step;
++        }
++        if (x + frameExtentWidth (c) > full_w)
++        {
++            start += step;
++            if (start + frameExtentHeight (c) > full_h)
++            {
++                start = step;
++            }
++            x = step;
++            y = start;
++        }
++    }
++
++    if ((x + frameExtentWidth (c) > full_w) || (y + frameExtentHeight (c) > full_h))
++    {
++        /* too large for a step: at the corner, as the other placements put it */
++        c->x = full_x + frameExtentLeft (c);
++        c->y = full_y + frameExtentTop (c);
++        cascade_last.valid = FALSE;
++        return;
++    }
++
++    c->x = full_x + x + frameExtentLeft (c);
++    c->y = full_y + y + frameExtentTop (c);
++    cascade_last.valid = TRUE;
++    cascade_last.workspace = c->win_workspace;
++    cascade_last.full_x = full_x;
++    cascade_last.full_y = full_y;
++    cascade_last.x = x;
++    cascade_last.y = y;
++    cascade_last.start = start;
++}
++
+ void
+ clientInitPosition (Client * c)
+ {
+@@ -961,7 +1124,11 @@
+      */
+     if (place)
+     {
+-        if ((screen_info->params->placement_ratio >= 100) ||
++        if ((screen_info->params->placement_mode == PLACE_CASCADE) && !antibody_disabled ("xfwm4-cascade"))
++        {
++            cascadePlacement (c, full.x, full.y, full.width, full.height);
++        }
++        else if ((screen_info->params->placement_ratio >= 100) ||
+             (100 * frameExtentWidth(c) * frameExtentHeight(c)) <
+                 (screen_info->params->placement_ratio * full.width * full.height))
+         {
+diff -ru a/src/settings.c b/src/settings.c
+--- a/src/settings.c	2026-12-19 05:52:51.582263778 +0900
++++ b/src/settings.c	2026-12-19 05:52:51.724533140 +0900
+@@ -196,6 +196,10 @@
+     {
+         screen_info->params->placement_mode = PLACE_MOUSE;
+     }
++    else if (!g_ascii_strcasecmp ("cascade", value))
++    {
++        screen_info->params->placement_mode = PLACE_CASCADE;
++    }
+     else
+     {
+         screen_info->params->placement_mode = PLACE_CENTER;
+diff -ru a/src/settings.h b/src/settings.h
+--- a/src/settings.h	2026-12-19 05:52:51.582854689 +0900
++++ b/src/settings.h	2026-12-19 05:52:51.724241682 +0900
+@@ -168,7 +168,8 @@
+ enum
+ {
+     PLACE_MOUSE,
+-    PLACE_CENTER
++    PLACE_CENTER,
++    PLACE_CASCADE
+ };
+ 
+ struct _Settings

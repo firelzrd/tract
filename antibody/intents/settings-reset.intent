@@ -1,0 +1,14 @@
+[Intent]
+Program=Settings
+Program[ja]=設定
+Title=Put settings back to the defaults of the system
+Title[ja]=設定をシステムの既定値に戻せるようにする
+Antibodies=settings-reset
+Restart=Open the settings again
+Restart[ja]=設定画面を開き直す
+
+[settings-reset]
+Description=The settings of the window manager, the accessibility, keyboard and mouse, the power manager, the screensaver and the removable drives and media have a button that resets the open tab, and from its menu every tab; both ask first
+Description[ja]=ウィンドウマネージャー、アクセシビリティ・キーボード・マウス、電源管理、スクリーンセーバー、リムーバブルドライブとメディアの設定に、開いているタブを既定値に戻すボタンを置き、そのメニューからすべてのタブも戻せる (どちらも確認してから戻す)
+Kind=patch
+Fix=patches/xfwm4/snap-keys-reset.patch;patches/xfce4-settings/settings-reset.patch;patches/xfce4-power-manager/settings-reset.patch;patches/xfce4-screensaver/settings-reset.patch;patches/libxfce4ui/sleep-lock-default.patch;patches/thunar-volman/settings-reset.patch

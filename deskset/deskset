@@ -1,0 +1,330 @@
+#!/usr/bin/python3
+"""deskset: describe desktop and application settings once in YAML, and apply them to whatever is installed.
+
+  deskset apply PROFILE...     apply profiles (a name in the profile folders, or a path)
+  deskset diff PROFILE...      show what apply would change
+  deskset defaults             apply the installed default profiles, without touching what the user has set
+  deskset undo                 take back the last apply
+  deskset get [KEY...]         show the present values of the known keys, as a profile
+  deskset list                 list the known keys and profiles
+"""
+import argparse, json, os, re, shutil, subprocess, sys, time
+import yaml
+
+HOME = os.path.expanduser('~')
+CONFIG = os.environ.get('XDG_CONFIG_HOME') or HOME + '/.config'
+STATE = (os.environ.get('XDG_STATE_HOME') or HOME + '/.local/state') + '/deskset'
+DIRS = [CONFIG + '/deskset', '/etc/deskset', '/usr/share/deskset']
+if os.environ.get('DESKSET_DIR'): DIRS.insert(0, os.environ['DESKSET_DIR'])
+
+
+def run(*cmd):
+    return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def scalar(v):
+    return {True: 'true', False: 'false'}.get(v, str(v)) if isinstance(v, bool) else str(v)
+
+
+def expand(p):
+    if p.startswith('~/.config/'): return CONFIG + p[9:]
+    return os.path.expanduser(p)
+
+
+def write(path, text):
+    """Replace a file in one step, and keep its mode; a link is followed."""
+    path = os.path.realpath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.deskset'
+    with open(tmp, 'w') as f: f.write(text)
+    if os.path.exists(path): shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+def read(path):
+    try:
+        with open(path) as f: return f.read()
+    except FileNotFoundError: return None
+
+
+# A backend target has: id, usable(), get() -> value or None, user_set(), set(value or None to reset)
+class Xfconf:
+    """xfconf: CHANNEL /Property TYPE"""
+    def __init__(self, spec):
+        self.channel, self.prop, self.type = spec.split()
+        self.id = f'xfconf {self.channel} {self.prop}'
+    def usable(self): return bool(shutil.which('xfconf-query') and os.environ.get('DBUS_SESSION_BUS_ADDRESS'))
+    def q(self, *a): return run('xfconf-query', '-c', self.channel, '-p', self.prop, *a)
+    def get(self):
+        r = self.q()
+        return r.stdout.rstrip('\n') if r.returncode == 0 else None
+    def user_set(self):
+        import xml.etree.ElementTree as ET
+        try: e = ET.parse(f'{CONFIG}/xfce4/xfconf/xfce-perchannel-xml/{self.channel}.xml').getroot()
+        except (OSError, ET.ParseError): return False
+        for part in self.prop.strip('/').split('/'):
+            e = next((c for c in e if c.get('name') == part), None)
+            if e is None: return False
+        return e.get('type') != 'empty'
+    def set(self, v):
+        if v is None: r = self.q('-r')
+        else: r = self.q('-n', '-t', self.type, '-s', scalar(v))
+        if r.returncode: raise RuntimeError(r.stderr.strip())
+
+
+class GSettings:
+    """gsettings: SCHEMA KEY"""
+    def __init__(self, spec):
+        self.schema, self.key = spec.split()
+        self.id = f'gsettings {self.schema} {self.key}'
+    def open(self):
+        from gi.repository import Gio
+        s = Gio.SettingsSchemaSource.get_default().lookup(self.schema, True)
+        return Gio.Settings.new(self.schema) if s and s.has_key(self.key) else None
+    def usable(self):
+        try: return bool(os.environ.get('DBUS_SESSION_BUS_ADDRESS')) and self.open() is not None
+        except ImportError: return False
+    def get(self):
+        v = self.open().get_value(self.key).unpack()
+        return v if isinstance(v, list) else scalar(v)
+    def user_set(self): return self.open().get_user_value(self.key) is not None
+    def set(self, v):
+        from gi.repository import Gio, GLib
+        s = self.open()
+        if v is None: s.reset(self.key)
+        else:
+            t = s.get_value(self.key).get_type_string()
+            conv = {'s': str, 'b': lambda x: scalar(x) == 'true', 'd': float, 'as': list}.get(t, int)
+            if not s.set_value(self.key, GLib.Variant(t, conv(v))): raise RuntimeError('not writable')
+        Gio.Settings.sync()
+
+
+class Ini:
+    """ini: {file, section, key, needs?, list?}   Other lines and comments of the file stay as they are."""
+    def __init__(self, s):
+        self.path, self.section, self.key = expand(s['file']), s['section'], s.get('key')
+        self.list, self.needs, self.bool = s.get('list', False), s.get('needs'), s.get('bool')
+        self.restart = s.get('restart')
+        self.id = f"ini {s['file']} [{self.section}]" + ('' if self.list else ' ' + self.key)
+    def usable(self): return not self.needs or bool(shutil.which(self.needs))
+    def lines(self): return (read(self.path) or '').splitlines()
+    def span(self, lines):
+        a = next((i for i, l in enumerate(lines) if l.strip() == f'[{self.section}]'), None)
+        if a is None: return None
+        return a, next((i for i in range(a + 1, len(lines)) if lines[i].startswith('[')), len(lines))
+    def find(self, lines):
+        sp = self.span(lines)
+        return [] if not sp else [(i, *map(str.strip, lines[i].split('=', 1))) for i in range(sp[0] + 1, sp[1])
+                                  if '=' in lines[i] and not lines[i].lstrip().startswith(('#', ';'))]
+    def get(self):
+        lines = self.lines()
+        if self.list: return [v for _, k, v in self.find(lines)] if self.span(lines) else None
+        v = next((v for _, k, v in self.find(lines) if k == self.key), None)
+        if self.bool and v in self.bool: v = scalar(v == self.bool[1])
+        return v
+    def user_set(self): return self.get() is not None
+    def set(self, v):
+        lines = self.lines(); sp = self.span(lines); old = self.find(lines)
+        if self.list:
+            new = [] if v is None else [f'{i}={x}' for i, x in enumerate(v)]
+            if sp: lines[sp[0]:sp[1]] = ([] if v is None else [lines[sp[0]], *new, ''])
+            elif v is not None: lines += ([''] if lines else []) + [f'[{self.section}]', *new]
+        else:
+            if self.bool and v is not None: v = self.bool[scalar(v) == 'true']
+            at = next((i for i, k, _ in old if k == self.key), None)
+            if v is None:
+                if at is not None: del lines[at]
+            elif at is not None: lines[at] = f'{self.key}={scalar(v)}'
+            elif sp:
+                end = sp[1]
+                while end > sp[0] + 1 and not lines[end - 1].strip(): end -= 1
+                lines.insert(end, f'{self.key}={scalar(v)}')
+            else: lines += ([''] if lines else []) + [f'[{self.section}]', f'{self.key}={scalar(v)}']
+        write(self.path, '\n'.join(lines).rstrip('\n') + '\n')
+
+
+class File:
+    """file: {file, needs?}   The whole content."""
+    def __init__(self, s):
+        self.path, self.needs, self.restart = expand(s['file']), s.get('needs'), s.get('restart')
+        self.id = f"file {s['file']}"
+    def usable(self): return not self.needs or bool(shutil.which(self.needs))
+    def get(self): return read(self.path)
+    def user_set(self): return os.path.exists(self.path)
+    def set(self, v):
+        if v is None:
+            if os.path.exists(self.path): os.unlink(self.path)
+        else: write(self.path, v)
+
+
+BACKENDS = {'xfconf': Xfconf, 'gsettings': GSettings, 'ini': Ini, 'file': File}
+
+
+def target(spec):
+    (name, s), = ((k, v) for k, v in spec.items() if k in BACKENDS)
+    t = BACKENDS[name](s); t.convert = spec.get('as'); t.spec = {name: s}
+    return t
+
+
+def convert(how, v):
+    if how is None or v is None: return v
+    if how == 'interval': return round(1000 / float(v))          # repeats a second -> milliseconds
+    if how == 'int': return round(float(v))
+    raise ValueError(how)
+
+
+def load(path):
+    with open(path) as f: d = yaml.safe_load(f)
+    if not isinstance(d, dict): raise SystemExit(f'{path}: not a profile')
+    return d
+
+
+def known_keys():
+    keys = {}
+    for d in reversed(DIRS):
+        if os.path.exists(d + '/keys.yaml'): keys.update(load(d + '/keys.yaml'))
+    return keys
+
+
+def find_profile(name):
+    if '/' in name or name.endswith('.yaml'): return name
+    for d in DIRS:
+        p = f'{d}/profiles/{name}.yaml'
+        if os.path.exists(p): return p
+    raise SystemExit(f'no profile called {name}')
+
+
+def applies(when):
+    """when: {lang: ja, desktop: XFCE, command: roxterm}   Every given condition must hold."""
+    for k, v in (when or {}).items():
+        v = v if isinstance(v, list) else [v]
+        if k == 'lang':
+            have = [re.split('[_.@]', os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG') or 'C')[0]]
+        elif k == 'desktop': have = (os.environ.get('XDG_CURRENT_DESKTOP') or '').split(':')
+        elif k == 'command': have = [c for c in v if shutil.which(c)]
+        else: raise SystemExit(f'unknown condition: {k}')
+        if not set(v) & set(have): return False
+    return True
+
+
+def windows_repeat(v):
+    """The steps of the Windows keyboard settings: delay 0-3 (250 ms each), speed 0-31 (about 2.5 to 30 a second)."""
+    d, s = int(v['delay']), int(v['speed'])
+    if not (0 <= d <= 3 and 0 <= s <= 31): raise SystemExit('keyboard.repeat.windows: delay is 0-3, speed is 0-31')
+    return {'keyboard.repeat.delay': 250 * (d + 1), 'keyboard.repeat.rate': int(3 + 27.5 * s / 31)}
+
+
+def plan(paths):
+    """Every target with its wanted value; a later profile wins."""
+    keys, want = known_keys(), {}
+    for path in paths:
+        p = load(path); bad = set(p) - {'name', 'when', 'settings', 'raw'}
+        if bad: raise SystemExit(f'{path}: unknown part: {", ".join(sorted(bad))}')
+        if not applies(p.get('when')): continue
+        settings = {}
+        for k, v in (p.get('settings') or {}).items():
+            settings.update(windows_repeat(v) if k == 'keyboard.repeat.windows' else {k: v})
+        for k, v in settings.items():
+            if k not in keys: raise SystemExit(f'{path}: unknown key: {k} (see deskset list)')
+            for s in keys[k]['to']: t = target(s); want[t.id] = (k, t, convert(t.convert, v))
+        for r in p.get('raw') or []:
+            t = target(r); want[t.id] = (t.id, t, r['value'])
+    return [w for w in want.values() if w[1].usable()]
+
+
+def same(a, b):
+    f = lambda v: v if v is None else [scalar(x) for x in v] if isinstance(v, list) else scalar(v)
+    return f(a) == f(b)
+
+
+def restart(names):
+    """A program that writes its settings when it ends is stopped first and started again after."""
+    for n in names:
+        if n != 'fcitx5': raise SystemExit(f'cannot restart {n}')
+    running = [n for n in names if run('pgrep', '-u', str(os.getuid()), '-x', n).returncode == 0]
+    for n in running:
+        run('pkill', '-u', str(os.getuid()), '-x', n)
+        for _ in range(50):
+            if run('pgrep', '-u', str(os.getuid()), '-x', n).returncode: break
+            time.sleep(.1)
+    return lambda: [subprocess.Popen([n, '-d'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) for n in running]
+
+
+def change(changes):
+    """changes: [(target, value)]. Returns the failures."""
+    again = restart({t.restart for t, _ in changes if getattr(t, 'restart', None)}); bad = 0
+    for t, v in changes:
+        try: t.set(v)
+        except (RuntimeError, OSError, ValueError) as e: print(f'failed: {t.id}: {e}', file=sys.stderr); bad += 1
+    again()
+    return bad
+
+
+def state(name, value=None):
+    p = f'{STATE}/{name}.json'
+    if value is None: return json.loads(read(p) or 'null')
+    write(p, json.dumps(value, ensure_ascii=False, indent=1))
+
+
+def apply(paths, defaults=False, dry=False, early=False):
+    applied = state('applied') or {}; todo = []
+    for key, t, v in plan(paths):
+        if early and not isinstance(t, (Ini, File)): continue
+        now = t.get()
+        if defaults:
+            if t.id in applied:
+                # Follow a new version of the profile only where the user has not changed the value since
+                if same(applied[t.id], v) or not same(applied[t.id], now): continue
+            elif t.user_set(): applied[t.id] = None; continue
+            applied[t.id] = v
+        if not same(now, v): todo.append((key, t, v, now))
+    short = lambda v: '(none)' if v is None else (f'{len(v)} characters' if '\n' in v else v) if isinstance(v, str) else scalar(v)
+    for key, t, v, now in todo: print(f'{key}: {short(now)} -> {short(v)}   ({t.id})')
+    if dry: return 0
+    if todo:
+        # What the user had not set is taken back by a reset, not by writing the default
+        if not defaults: state('undo', [[t.spec, now if t.user_set() else None] for _, t, _, now in todo])
+        bad = change([(t, v) for _, t, v, _ in todo])
+    else: bad = 0
+    for _, t, v, _ in todo: applied[t.id] = v
+    if todo or defaults: state('applied', applied)
+    if not todo and not defaults: print('nothing to change')
+    return 1 if bad else 0
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument('command', choices=['apply', 'diff', 'defaults', 'undo', 'get', 'list']); a.add_argument('names', nargs='*')
+    a.add_argument('--early', action='store_true', help='with defaults: only plain files, before the desktop starts')
+    o = a.parse_args()
+    if o.command in ('apply', 'diff'):
+        if not o.names: a.error('which profile?')
+        return apply([find_profile(n) for n in o.names], dry=o.command == 'diff')
+    if o.command == 'defaults':
+        for d in DIRS[-2:]:
+            f = d + '/profiles/defaults'
+            if os.path.isdir(f): ps = sorted(f'{f}/{n}' for n in os.listdir(f) if n.endswith('.yaml')); break
+        else: ps = []
+        return apply(ps, defaults=True, early=o.early)
+    if o.command == 'undo':
+        u = state('undo')
+        if not u: print('nothing to undo'); return 0
+        bad = change([(target(s), v) for s, v in reversed(u)]); os.unlink(f'{STATE}/undo.json')
+        print(f'{len(u) - bad} settings taken back'); return 1 if bad else 0
+    keys = known_keys()
+    if o.command == 'get':
+        out = {}
+        for k in o.names or keys:
+            if k not in keys: raise SystemExit(f'unknown key: {k}')
+            t = next((t for t in map(target, keys[k]['to']) if t.usable() and t.convert != 'interval' and t.get() is not None), None)
+            if t: v = t.get(); out[k] = yaml.safe_load(v) if isinstance(v, str) and re.fullmatch(r'\d+(\.\d+)?|true|false', v) else v
+        print(yaml.safe_dump({'settings': out}, allow_unicode=True, sort_keys=False), end=''); return 0
+    for k, d in keys.items(): print(f"{k:28} {d['about']}   [{', '.join(next(iter(s)) for s in d['to'])}]")
+    for d in DIRS:
+        for r, _, fs in os.walk(d + '/profiles'):
+            for f in sorted(fs):
+                if f.endswith('.yaml'): print(f"profile {f[:-5]:20} {load(r + '/' + f).get('name', '')}")
+    return 0
+
+
+if __name__ == '__main__': sys.exit(main())

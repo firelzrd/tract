@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Start menu mark: four squares in a 2x2 grid on a tile -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc83d"/>
+      <stop offset="1" stop-color="#f29a12"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#g)"/>
+  <g fill="#ffffff">
+    <rect x="14" y="14" width="17" height="17" rx="2.5"/>
+    <rect x="33" y="14" width="17" height="17" rx="2.5"/>
+    <rect x="14" y="33" width="17" height="17" rx="2.5"/>
+    <rect x="33" y="33" width="17" height="17" rx="2.5"/>
+  </g>
+</svg>

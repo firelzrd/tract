@@ -1,0 +1,122 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of zorin-appearance
+diff -ruN pa/zorin_appearance/theme.py pb/zorin_appearance/theme.py
+--- pa/zorin_appearance/theme.py	2026-12-18 04:12:32.960428617 +0900
++++ pb/zorin_appearance/theme.py	2026-12-18 04:13:00.299129053 +0900
+@@ -17,6 +17,7 @@
+ import gettext
+ import psutil
+ import shutil
++import re
+ 
+ gi.require_version('Gtk', '3.0')
+ from gi.repository import Gtk, Gio, GLib, GObject
+@@ -77,6 +78,43 @@
+ LOCATION_SCHEMA = None
+ LOCATION_KEY = None
+ 
++
++def antibody_disabled(name):
++    """True if the antibody NAME is turned off in ANTIBODY_DISABLE, /etc/antibody/disabled or
++    ~/.config/antibody/disabled (names separated by commas or lines)."""
++    lists = [os.environ.get('ANTIBODY_DISABLE', '')]
++    for path in ('/etc/antibody/disabled', os.path.join(GLib.get_user_config_dir(), 'antibody', 'disabled')):
++        try:
++            with open(path) as f:
++                lists.append(f.read())
++        except OSError:
++            pass
++    return any(name in (w.strip() for w in re.split(r'[,\n\r]', l)) for l in lists)
++
++
++# Antibody appearance-fluent: the applications and the window borders take the Fluent theme of the style
++# (Light or Dark), and the Zorin theme of the accent color gives only the icons, yellow by default
++FLUENT = not antibody_disabled('appearance-fluent')
++DEFAULT_COLOR = 'Yellow' if FLUENT else 'Blue'
++
++
++def app_theme_of(zorin_theme):
++    """The theme of the applications and window borders that goes with the Zorin theme ZORIN_THEME."""
++    if FLUENT:
++        for theme in ZORIN_THEMES:
++            if theme[0] == zorin_theme:
++                return 'Fluent-' + theme[2] + '-compact'
++    return zorin_theme
++
++
++def zorin_theme_set(app_theme, icon_theme, desktop_environment_theme):
++    """The entry of ZORIN_THEMES that the three current themes make, or None."""
++    for theme in ZORIN_THEMES:
++        if icon_theme == theme[0] and app_theme == app_theme_of(theme[0]) and \
++           desktop_environment_theme == app_theme_of(theme[0]):
++            return theme
++    return None
++
+ GNOME_INTERFACE_GSETTINGS_PATH = 'org.gnome.desktop.interface'
+ GNOME_INTERFACE_SCHEMA = Gio.Settings.new(GNOME_INTERFACE_GSETTINGS_PATH)
+ COLOR_SCHEME = 'color-scheme'
+@@ -152,15 +190,7 @@
+         elif environment._desktop_environment == 'XFCE':
+             current_desktop_environment_theme = get_current_theme(WM_SCHEMA, WM_THEME)
+ 
+-        zorin_theme_set = False
+-        
+-        for theme in ZORIN_THEMES:
+-            if current_app_theme == theme[0] and \
+-               current_icon_theme == theme[0] and \
+-               current_desktop_environment_theme == theme[0]:
+-                zorin_theme_set = True
+-                
+-        if zorin_theme_set:
++        if zorin_theme_set(current_app_theme, current_icon_theme, current_desktop_environment_theme):
+             self.stack.set_visible_child_name('zorin')
+         else:
+             self.stack.set_visible_child_name('other')
+@@ -239,17 +269,14 @@
+         elif environment._desktop_environment == 'XFCE':
+             current_desktop_environment_theme = get_current_theme(WM_SCHEMA, WM_THEME)
+ 
+-        if current_app_theme == current_icon_theme and current_app_theme == current_desktop_environment_theme:
+-            index = 0
+-            for theme in ZORIN_THEMES:
+-                if current_app_theme == theme[0]:
+-                    self.current_color = theme[1]
+-                    if AUTO_THEME_SCHEMA != None and AUTO_THEME_SCHEMA.get_boolean('enabled'):
+-                        self.current_background = 'Auto'
+-                    else:
+-                        self.current_background = theme[2]
+-                    return
+-                index += 1
++        theme = zorin_theme_set(current_app_theme, current_icon_theme, current_desktop_environment_theme)
++        if theme:
++            self.current_color = theme[1]
++            if AUTO_THEME_SCHEMA != None and AUTO_THEME_SCHEMA.get_boolean('enabled'):
++                self.current_background = 'Auto'
++            else:
++                self.current_background = theme[2]
++            return
+ 
+         self.current_color = None
+         self.current_background = None
+@@ -313,7 +340,7 @@
+ 
+     def set_zorin_theme(self, color, background):
+         if color == None:
+-            color = 'Blue'
++            color = DEFAULT_COLOR
+         if background == None:
+             background = 'Light'
+ 
+@@ -333,10 +360,10 @@
+         if environment._shell_loaded and THEME_EXTENSION != None:
+             set_theme(SHELL_SCHEMA, SHELL_THEME, new_theme)
+         elif environment._desktop_environment == 'XFCE':
+-            set_theme(WM_SCHEMA, WM_THEME, new_theme)
++            set_theme(WM_SCHEMA, WM_THEME, app_theme_of(new_theme))
+ 
+         set_theme(INTERFACE_SCHEMA, APP_THEME,
+-                  new_theme)
++                  app_theme_of(new_theme))
+         set_theme(INTERFACE_SCHEMA, ICON_THEME,
+                   new_theme)
+ 

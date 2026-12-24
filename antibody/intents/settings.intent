@@ -1,0 +1,33 @@
+[Intent]
+Program=Settings
+Program[ja]=設定
+Title=Settings that are simple to use
+Title[ja]=分かりやすい設定画面
+Antibodies=settings-key-repeat-steps;settings-no-icon-in-gtk-decoration-layout;settings-window-action-names;settings-click-stays
+Restart=Log in again
+Restart[ja]=ログインし直す
+
+[settings-key-repeat-steps]
+Description=Key repeat with the steps of Windows
+Description[ja]=キーリピートをWindowsと同じ段階で選ぶ
+Kind=patch
+Fix=patches/xfce4-settings/keyboard-key-repeat-steps.patch
+
+[settings-no-icon-in-gtk-decoration-layout]
+Description=No application icon in the title bar of GTK windows
+Description[ja]=GTKのウィンドウのタイトルバーにアプリのアイコンを出さない
+Kind=patch
+Fix=patches/xfce4-settings/remove-icon-from-gtk-decoration-layout.patch
+
+[settings-window-action-names]
+Description=The keyboard settings name the actions that the window manager adds (maximize only, restore, restore or minimize), so that keys can be given to them
+Description[ja]=キーボードの設定に、ウィンドウマネージャーが加えた操作 (最大化のみ、元のサイズに戻す、元に戻すか最小化) の名前が出て、キーを割り当てられる
+Kind=patch
+Fix=patches/libxfce4ui/antibody-window-actions.patch
+Switch=none
+
+[settings-click-stays]
+Description=A click in the settings window does not move the list under the pointer
+Description[ja]=設定画面でクリックした瞬間に一覧がずれない
+Kind=patch
+Fix=patches/xfce4-settings/settings-click-stays.patch

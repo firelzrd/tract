@@ -1,0 +1,43 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of wine
+# imm32: Show the default IME window at the caret.
+diff -u a/dlls/imm32/ime.c b/dlls/imm32/ime.c
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -371,15 +371,29 @@
+         }
+         else /* CFS_DEFAULT */
+         {
+-            /* Windows places the default IME window in the bottom left */
++            HWND caret_hwnd;
++
+             if (!(target = ctx->hWnd)) target = GetFocus();
+ 
+-            GetWindowRect( target, &rect );
+-            rect.top = rect.bottom;
+-            rect.right = rect.left + pt.x + 20;
+-            rect.bottom = rect.top + pt.y + 20;
+-            offset.x = offset.y = 10;
+-            monitor = MonitorFromWindow( target, MONITOR_DEFAULTTOPRIMARY );
++            if (!antibody_disabled( "wine-ime-default-window-at-caret" ) &&
++                ime_get_caret_rect( target, &rect, &caret_hwnd ))
++            {
++                /* the window has a caret, show the composition string where it is */
++                rect.right = rect.left + pt.x;
++                rect.bottom = rect.top + pt.y;
++                offset.x = offset.y = 0;
++                monitor = MonitorFromWindow( caret_hwnd, MONITOR_DEFAULTTOPRIMARY );
++            }
++            else
++            {
++                /* Windows places the default IME window in the bottom left */
++                GetWindowRect( target, &rect );
++                rect.top = rect.bottom;
++                rect.right = rect.left + pt.x + 20;
++                rect.bottom = rect.top + pt.y + 20;
++                offset.x = offset.y = 10;
++                monitor = MonitorFromWindow( target, MONITOR_DEFAULTTOPRIMARY );
++            }
+         }
+ 
+         if (ctx->cfCompForm.dwStyle == CFS_RECT)

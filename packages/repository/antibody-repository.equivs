@@ -1,0 +1,15 @@
+Section: oldlibs
+Priority: optional
+Standards-Version: 4.6.2
+Package: antibody-repository
+Version: 0.3
+Maintainer: Masahito S <firelzrd@gmail.com>
+Architecture: all
+Depends: tract-repository (>= 0.3)
+Preinst: antibody-repository.preinst
+Postinst: antibody-repository.postinst
+Postrm: antibody-repository.postrm
+Description: transitional package: the repository is now tract-repository
+ The repository of the patched packages is now the TRACT repository
+ (tract-repository), at its public address and with its own key. This package
+ removes the settings of the old local test repository and can be removed.

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+# the settings of the local test repository, written by hand before antibody-repository existed: removed when they
+# are exactly those
+if [ "$1" = configure ]; then
+	l=/etc/apt/sources.list.d/mod.list
+	[ -f $l ] && grep -qx 'deb \[signed-by=/usr/share/keyrings/antibody-local.gpg\] http://10.0.2.2:8097/stable resolute main' $l && [ $(grep -c . $l) = 1 ] && rm -f $l
+	p=/etc/apt/preferences.d/mod
+	[ -f $p ] && printf 'Package: *\nPin: release o=Antibody\nPin-Priority: 1001\n' | cmp -s - $p && rm -f $p
+fi
+exit 0

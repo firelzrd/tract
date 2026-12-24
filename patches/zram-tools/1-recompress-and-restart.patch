@@ -1,0 +1,83 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: ISC, that of zram-tools
+diff -ruN a/conf/zramswap b/conf/zramswap
+--- a/conf/zramswap	2026-12-22 17:47:36.645192177 +0900
++++ b/conf/zramswap	2026-12-22 17:47:36.662395168 +0900
+@@ -5,6 +5,7 @@
+ # See /sys/block/zram0/comp_algorithm (when zram module is loaded) to see
+ # what is currently set and available for your kernel[1]
+ # [1]  https://www.kernel.org/doc/html/latest/admin-guide/blockdev/zram.html#select-compression-algorithm
++# A list: the first one compresses, the next ones recompress what it left large; ":N" sets the level.
+ ALGO=lz4
+ 
+ # Specifies the amount of RAM that should be used for zram
+diff -ruN a/zramswap b/zramswap
+--- a/zramswap	2026-12-22 17:47:36.645219097 +0900
++++ b/zramswap	2026-12-22 17:47:36.661271621 +0900
+@@ -50,8 +50,36 @@
+     fi
+ 
+     modprobe zram || elog "inserting the zram kernel module"
+-    echo -n "${ALGO}" > /sys/block/zram0/comp_algorithm || wlog "setting compression algo to ${ALGO}"
+-    echo -n "${SIZE}" > /sys/block/zram0/disksize || wlog "setting zram device size to ${SIZE}"
++    grep -q "^${SWAP_DEV} " /proc/swaps && elog "${SWAP_DEV} is in use already"
++    reset_dev || elog "${SWAP_DEV} is busy"
++
++    # ALGO is a list: the first algorithm compresses, the others recompress (ZRAM-IR does it at once).
++    # "name:N" sets the level. Those that the running kernel does not have are left out, so that the same
++    # setting also works with another kernel.
++    local ALGOS USE=() A NAME LEVEL i
++    IFS=',' read -ra ALGOS <<< "${ALGO}"
++    for A in "${ALGOS[@]}"; do
++        if tr -d '[]' < /sys/block/zram0/comp_algorithm | grep -qwF -- "${A%%:*}"; then USE+=("$A")
++        else wlog "no ${A%%:*} in this kernel: left out"; fi
++    done
++    [ ${#USE[@]} -le 4 ] || elog "Maximum of 4 algorithms allowed. Specified: ${#USE[@]}"
++
++    for i in "${!USE[@]}"; do
++        A=${USE[$i]}; NAME=${A%%:*}; LEVEL=; [[ "$A" == *:* ]] && LEVEL=${A#*:}
++        if [ "$i" -eq 0 ]; then
++            echo -n "${NAME}" > /sys/block/zram0/comp_algorithm || elog "setting compression algo to ${NAME}"
++        elif [ -e /sys/block/zram0/recomp_algorithm ]; then
++            echo -n "algo=${NAME} priority=$i" > /sys/block/zram0/recomp_algorithm || elog "setting recompression algo to ${NAME}"
++        else
++            wlog "this kernel does not recompress: ${NAME} left out"; continue
++        fi
++        # recomp_algorithm takes no level: algorithm_params sets it for every priority
++        if [ -n "${LEVEL}" ]; then
++            echo -n "priority=$i level=${LEVEL}" > /sys/block/zram0/algorithm_params || elog "setting level ${LEVEL} of ${NAME}"
++        fi
++    done
++
++    echo -n "${SIZE}" > /sys/block/zram0/disksize || elog "setting zram device size to ${SIZE}"
+     mkswap "${SWAP_DEV}" || elog "initialising swap device"
+     swapon -p "${PRIORITY}" "${SWAP_DEV}" || elog "enabling swap device"
+ }
+@@ -64,11 +92,26 @@
+     zramctl "${SWAP_DEV}"
+ }
+ 
++# A device that was set up takes no new settings until it is reset, and udev may hold it for a moment
++function reset_dev {
++    local n
++    for n in 1 2 3 4 5 6 7 8 9 10; do
++        [ "$(cat /sys/block/zram0/disksize)" = 0 ] && return 0
++        udevadm settle -t 5 2>/dev/null
++        echo 1 2>/dev/null > /sys/block/zram0/reset && return 0
++        sleep 0.2
++    done
++    return 1
++}
++
+ function stop {
+     wlog "Stopping Zram"
+     test -b "${SWAP_DEV}" || wlog "${SWAP_DEV} doesn't exist"
+     swapoff "${SWAP_DEV}" 2>/dev/null || wlog "disabling swap device: ${SWAP_DEV}"
+-    modprobe -r zram || elog "removing zram module from kernel"
++    if grep -q "^${SWAP_DEV} " /proc/swaps; then elog "${SWAP_DEV} is still in use"; fi
++    if [ -e /sys/block/zram0 ]; then reset_dev || elog "${SWAP_DEV} is busy"; fi
++    # start works with the module loaded, too
++    modprobe -r zram 2>/dev/null || wlog "the zram module stays loaded"
+ }
+ 
+ function usage {

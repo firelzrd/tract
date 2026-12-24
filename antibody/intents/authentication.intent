@@ -1,0 +1,14 @@
+[Intent]
+Program=Authentication
+Program[ja]=認証
+Title=No window that only flashes
+Title[ja]=一瞬で消える窓を出さない
+Antibodies=polkit-no-empty-dialog
+Restart=Log out and in
+Restart[ja]=ログインし直す
+
+[polkit-no-empty-dialog]
+Description=The authentication window comes up only when a password or an answer is asked
+Description[ja]=認証ウィンドウは、パスワードなどの入力が必要なときだけ出る
+Kind=patch
+Fix=patches/mate-polkit/polkit-no-empty-dialog.patch

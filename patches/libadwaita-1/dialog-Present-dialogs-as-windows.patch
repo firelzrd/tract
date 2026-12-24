@@ -1,0 +1,69 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of libadwaita-1
+--- a/src/adw-dialog.c	2026-12-18 04:29:47.073268695 +0900
++++ b/src/adw-dialog.c	2026-12-18 04:29:47.119546768 +0900
+@@ -2083,6 +2083,55 @@
+  *
+  * Since: 1.5
+  */
++/* Antibody adw-dialog-window: dialogs, such as the preferences of an application, are windows of their own, as on
++ * the other desktops, and not sheets inside the window of the application; off if the name is listed in
++ * ANTIBODY_DISABLE, /etc/antibody/disabled or ~/.config/antibody/disabled */
++static gboolean
++antibody_listed (const char *list,
++                 const char *name)
++{
++  char **words;
++  gboolean found = FALSE;
++
++  if (list == NULL)
++    return FALSE;
++  words = g_regex_split_simple ("[,\\n\\r]", list, 0, 0);
++  for (char **w = words; *w != NULL && !found; w++)
++    found = g_strcmp0 (g_strstrip (*w), name) == 0;
++  g_strfreev (words);
++  return found;
++}
++
++static gboolean
++antibody_file_lists (const char *path,
++                     const char *name)
++{
++  char *text = NULL;
++  gboolean found;
++
++  if (!g_file_get_contents (path, &text, NULL, NULL))
++    return FALSE;
++  found = antibody_listed (text, name);
++  g_free (text);
++  return found;
++}
++
++static gboolean
++antibody_dialog_window (void)
++{
++  static int on = -1;
++
++  if (on < 0) {
++    char *path = g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL);
++
++    on = !(antibody_listed (g_getenv ("ANTIBODY_DISABLE"), "adw-dialog-window") ||
++           antibody_file_lists ("/etc/antibody/disabled", "adw-dialog-window") ||
++           antibody_file_lists (path, "adw-dialog-window"));
++    g_free (path);
++  }
++  return on;
++}
++
+ void
+ adw_dialog_present (AdwDialog *self,
+                     GtkWidget *parent)
+@@ -2102,6 +2151,8 @@
+ 
+     if (GTK_IS_WINDOW (root) && !gtk_window_get_resizable (GTK_WINDOW (root)))
+       host = NULL;
++    else if (antibody_dialog_window ())
++      host = NULL;
+   }
+ 
+   if (host == NULL) {

@@ -1,0 +1,54 @@
+# One name for a setting, and every place where it is kept. Places that are not on this system are skipped.
+font.ui:
+  about: font of the desktop and applications
+  to:
+    - xfconf: xsettings /Gtk/FontName string
+    - gsettings: org.gnome.desktop.interface font-name
+font.document:
+  about: font of documents
+  to:
+    - gsettings: org.gnome.desktop.interface document-font-name
+font.monospace:
+  about: font with fixed widths
+  to:
+    - xfconf: xsettings /Gtk/MonospaceFontName string
+    - gsettings: org.gnome.desktop.interface monospace-font-name
+font.title:
+  about: font of window titles
+  to:
+    - xfconf: xfwm4 /general/title_font string
+    - gsettings: org.gnome.desktop.wm.preferences titlebar-font
+keyboard.repeat.delay:
+  about: milliseconds until a held key repeats
+  to:
+    - xfconf: keyboards /Default/KeyRepeat/Delay int
+    - gsettings: org.gnome.desktop.peripherals.keyboard delay
+    - ini: {file: ~/.config/kcminputrc, section: Keyboard, key: RepeatDelay, needs: plasmashell}
+keyboard.repeat.rate:
+  about: repeats a second
+  to:
+    - xfconf: keyboards /Default/KeyRepeat/Rate int
+    - gsettings: org.gnome.desktop.peripherals.keyboard repeat-interval
+      as: interval
+    - ini: {file: ~/.config/kcminputrc, section: Keyboard, key: RepeatRate, needs: plasmashell}
+ime.on:
+  about: keys which turn the input method on
+  to: [{ini: {file: ~/.config/fcitx5/config, section: Hotkey/ActivateKeys, list: true, needs: fcitx5, restart: fcitx5}}]
+ime.off:
+  about: keys which turn the input method off
+  to: [{ini: {file: ~/.config/fcitx5/config, section: Hotkey/DeactivateKeys, list: true, needs: fcitx5, restart: fcitx5}}]
+ime.toggle:
+  about: keys which switch the input method on and off
+  to: [{ini: {file: ~/.config/fcitx5/config, section: Hotkey/TriggerKeys, list: true, needs: fcitx5, restart: fcitx5}}]
+ime.share:
+  about: "where the on/off state is shared: All (every application), Program or No"
+  to: [{ini: {file: ~/.config/fcitx5/config, section: Behavior, key: ShareInputState, needs: fcitx5, restart: fcitx5}}]
+terminal.font:
+  about: font of the terminal
+  to: [{ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: font, needs: roxterm}}]
+terminal.columns:
+  about: width of a new terminal
+  to: [{ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: width, needs: roxterm}}]
+terminal.rows:
+  about: height of a new terminal
+  to: [{ini: {file: ~/.config/roxterm.sourceforge.net/Profiles/Default, section: roxterm profile, key: height, needs: roxterm}}]

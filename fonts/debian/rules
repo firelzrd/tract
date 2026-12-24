@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+override_dh_auto_install:
+	install -d debian/fonts-ud-gothic-tight/usr/share/fonts/truetype/ud-gothic-tight
+	install -m644 ttf/*.ttf debian/fonts-ud-gothic-tight/usr/share/fonts/truetype/ud-gothic-tight/
+	install -D -m644 62-japanese-ud.conf debian/fonts-ud-gothic-tight/etc/fonts/conf.d/62-japanese-ud.conf

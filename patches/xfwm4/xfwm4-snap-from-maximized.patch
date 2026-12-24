@@ -1,0 +1,49 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-snap-from-maximized: a maximized window with its own decorations fills the half it is tiled to.
+
+Such a window has no shadow while maximized; tiled from there, it was sized without the shadow and asked for a
+smaller size in answer, so it stayed narrower than the half of the screen. The shadow sizes it had before it
+was maximized are used again.
+
+--- a/src/client.c
++++ b/src/client.c
+@@ -3944,6 +3944,11 @@
+      * at once, instead of too large first and again when it says that they are gone */
+     if (FLAG_TEST_ALL (c->flags, CLIENT_FLAG_MAXIMIZED) && !antibody_disabled ("xfwm4-maximize-at-once"))
+     {
++        if (FLAG_TEST (c->flags, CLIENT_FLAG_HAS_FRAME_EXTENTS)
++            && (c->frame_extents[SIDE_LEFT] || c->frame_extents[SIDE_TOP]))
++        {
++            memcpy (c->shadow_extents, c->frame_extents, sizeof (c->shadow_extents));
++        }
+         FLAG_UNSET (c->flags, CLIENT_FLAG_HAS_FRAME_EXTENTS);
+     }
+ 
+@@ -4257,6 +4262,15 @@
+ 
+     old_flags = c->flags;
+     FLAG_UNSET (c->flags, CLIENT_FLAG_MAXIMIZED);
++    /* Antibody xfwm4-snap-from-maximized: a maximized window has no shadows, and gets them back when it is snapped.
++     * Count them from the start, so that the first size the application gets is the right one (a terminal answers a
++     * size without them by asking for one that leaves the window short of its half of the screen) */
++    if ((old_flags & CLIENT_FLAG_MAXIMIZED) && (c->shadow_extents[SIDE_LEFT] || c->shadow_extents[SIDE_TOP])
++        && !antibody_disabled ("xfwm4-snap-from-maximized"))
++    {
++        memcpy (c->frame_extents, c->shadow_extents, sizeof (c->frame_extents));
++        FLAG_SET (c->flags, CLIENT_FLAG_HAS_FRAME_EXTENTS);
++    }
+     if (!clientNewTileSize (c, &wc, rect, tile))
+     {
+         c->flags = old_flags;
+--- a/src/client.h
++++ b/src/client.h
+@@ -352,6 +352,8 @@
+     unsigned long xfwm_flags;
+     gint fullscreen_monitors[4];
+     gint frame_extents[SIDE_COUNT];
++    /* Antibody: the shadows of the window before it was maximized */
++    gint shadow_extents[SIDE_COUNT];
+     tilePositionType tile_mode;
+ 
+     /* Termination dialog */

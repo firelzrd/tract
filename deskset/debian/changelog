@@ -1,0 +1,17 @@
+deskset (0.3) resolute; urgency=medium
+
+  * Japanese: BIZ UDGothic is the font with fixed widths; the terminal keeps UD Gothic Tight JPDOC.
+
+ -- local <local@localhost>  Sun, 20 Dec 2026 17:00:00 +0900
+
+deskset (0.2) resolute; urgency=medium
+
+  * The key repeat window is now a part of the keyboard settings of Xfce.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 13:30:00 +0900
+
+deskset (0.1) resolute; urgency=medium
+
+  * First version.
+
+ -- local <local@localhost>  Thu, 17 Dec 2026 12:30:00 +0900

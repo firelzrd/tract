@@ -1,0 +1,140 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody xfwm4-drag-restore and xfwm4-snap-stays, and a fix of xfwm4-maximize-at-once: dragged and snapped windows.
+
+A window with its own shadows, dragged to the top, was sized for no shadows while it was not yet told that it is
+maximized, so it was shown smaller than the screen until the button was released (a fault of
+xfwm4-maximize-at-once). It is told at once now.
+Dragged off a maximized state, such a window was placed as if it had no shadows, and its title bar appeared below
+the pointer. Its shadows are counted from the start (xfwm4-drag-restore).
+The key of the side a window is already snapped to gave it its old size back. It stays there now; the restore key
+and dragging it off still do that (xfwm4-snap-stays).
+
+--- a/src/client.c
++++ b/src/client.c
+@@ -3986,7 +3986,11 @@
+         clientReconfigure (c, CFG_FORCE_REDRAW);
+     }
+     /* Do not update the state while moving/resizing, CSD windows may resize */
+-    if (!FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MOVING_RESIZING))
++    if (!FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MOVING_RESIZING)
++        /* Antibody xfwm4-maximize-at-once: a window maximized by a drag to the top is sized with no margins for its
++         * shadows, so it is told at once, to drop them; told only on the release, it was shown smaller than the screen */
++        || (FLAG_TEST_ALL (c->flags, CLIENT_FLAG_MAXIMIZED) && !screen_info->params->box_move
++            && !antibody_disabled ("xfwm4-maximize-at-once")))
+     {
+         clientSetNetState (c);
+     }
+--- a/src/events.c
++++ b/src/events.c
+@@ -291,6 +291,55 @@
+     return EVENT_FILTER_REMOVE;
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* Antibody xfwm4-snap-stays: the key of the side a window is already snapped to leaves it there (it gave the window its
++ * old size back, so a second Win+Left undid the first); the restore key and dragging it away do that */
++static void
++clientKeyTile (Client *c, tilePositionType tile)
++{
++    if ((c->tile_mode != tile) || antibody_disabled ("xfwm4-snap-stays"))
++    {
++        clientToggleTile (c, tile);
++    }
++}
++
+ static eventFilterStatus
+ handleKeyPress (DisplayInfo *display_info, XfwmEventKey *event)
+ {
+@@ -466,28 +515,28 @@
+                 clientFill (c, CLIENT_FILL_HORIZ);
+                 break;
+             case KEY_TILE_DOWN:
+-                clientToggleTile (c, TILE_DOWN);
++                clientKeyTile (c, TILE_DOWN);
+                 break;
+             case KEY_TILE_LEFT:
+-                clientToggleTile (c, TILE_LEFT);
++                clientKeyTile (c, TILE_LEFT);
+                 break;
+             case KEY_TILE_RIGHT:
+-                clientToggleTile (c, TILE_RIGHT);
++                clientKeyTile (c, TILE_RIGHT);
+                 break;
+             case KEY_TILE_UP:
+-                clientToggleTile (c, TILE_UP);
++                clientKeyTile (c, TILE_UP);
+                 break;
+             case KEY_TILE_DOWN_LEFT:
+-                clientToggleTile (c, TILE_DOWN_LEFT);
++                clientKeyTile (c, TILE_DOWN_LEFT);
+                 break;
+             case KEY_TILE_DOWN_RIGHT:
+-                clientToggleTile (c, TILE_DOWN_RIGHT);
++                clientKeyTile (c, TILE_DOWN_RIGHT);
+                 break;
+             case KEY_TILE_UP_LEFT:
+-                clientToggleTile (c, TILE_UP_LEFT);
++                clientKeyTile (c, TILE_UP_LEFT);
+                 break;
+             case KEY_TILE_UP_RIGHT:
+-                clientToggleTile (c, TILE_UP_RIGHT);
++                clientKeyTile (c, TILE_UP_RIGHT);
+                 break;
+             default:
+                 break;
+--- a/src/moveresize.c
++++ b/src/moveresize.c
+@@ -1325,6 +1325,15 @@
+             {
+                 passdata->move_resized = TRUE;
+                 clientUntile (c);
++                /* Antibody xfwm4-drag-restore: the window gets its shadows back when it is restored; counted from the
++                 * start, so that its title bar, not the edge of its shadow, stays under the pointer */
++                if (!FLAG_TEST (c->flags, CLIENT_FLAG_MAXIMIZED)
++                    && (c->shadow_extents[SIDE_LEFT] || c->shadow_extents[SIDE_TOP])
++                    && !antibody_disabled ("xfwm4-drag-restore"))
++                {
++                    memcpy (c->frame_extents, c->shadow_extents, sizeof (c->frame_extents));
++                    FLAG_SET (c->flags, CLIENT_FLAG_HAS_FRAME_EXTENTS);
++                }
+                 if (!screen_info->params->box_move)
+                 {
+                     clientSetNetState (c);

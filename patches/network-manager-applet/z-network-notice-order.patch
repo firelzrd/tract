@@ -1,0 +1,57 @@
+Description: "Disconnected" is not shown after "Connection Established"
+ The notice of the disconnection waits a second (Ubuntu), the one of the connection does not: after a
+ quick reconnection they came in the wrong order.
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+
+
+diff --git a/src/applet.c b/src/applet.c
+index cb906c4..472df3a 100644
+--- a/src/applet.c
++++ b/src/applet.c
+@@ -2304,6 +2304,32 @@ applet_common_device_state_changed (NMDevice *device,
+ 		clear_animation_timeout (applet);
+ }
+ 
++/* TRUE if the antibody is turned off: ANTIBODY_DISABLE, /etc/antibody/disabled or ~/.config/antibody/disabled */
++static gboolean
++antibody_disabled (const char *name)
++{
++	char *files[2] = { g_strdup ("/etc/antibody/disabled"),
++	                   g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++	GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++	char **names, *text;
++	gboolean off;
++	int i;
++
++	for (i = 0; i < 2; i++) {
++		if (g_file_get_contents (files[i], &text, NULL, NULL)) {
++			g_string_append_printf (all, ",%s", text);
++			g_free (text);
++		}
++		g_free (files[i]);
++	}
++	g_strdelimit (all->str, "\n \t", ',');
++	names = g_strsplit (all->str, ",", -1);
++	off = g_strv_contains ((const char *const *) names, name);
++	g_strfreev (names);
++	g_string_free (all, TRUE);
++	return off;
++}
++
+ static void
+ foo_device_state_changed_cb (NMDevice *device,
+                              NMDeviceState new_state,
+@@ -2333,6 +2359,13 @@ foo_device_state_changed_cb (NMDevice *device,
+ 			                       nm_connection_get_id (connection));
+ 		}
+ 
++		/* Antibody network-notice-order: "disconnected" waits a second before it is shown. If it is still
++		 * waiting, it goes out first: it must not follow and contradict "connected". */
++		if (applet->deferred_id && !antibody_disabled ("network-notice-order")) {
++			g_source_remove (applet->deferred_id);
++			foo_online_offline_deferred_notify (applet);
++		}
++
+ 		dclass->notify_connected (device, str, applet);
+ 		g_free (str);
+ 	}

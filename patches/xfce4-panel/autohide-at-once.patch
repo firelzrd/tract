@@ -1,0 +1,233 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ (LGPL-2.1+ under libxfce4panel/), that of xfce4-panel
+diff -u a/panel/panel-window.c b/panel/panel-window.c
+--- a/panel/panel-window.c
++++ b/panel/panel-window.c
+@@ -56,7 +56,9 @@
+ #define DEFAULT_POPDOWN_DELAY (350)
+ #define MIN_AUTOHIDE_SIZE (1)
+ #define DEFAULT_AUTOHIDE_SIZE (3)
+-#define DEFAULT_POPDOWN_SPEED (25)
++/* no slide: the panel goes as quickly as it comes */
++#define DEFAULT_POPDOWN_SPEED (AUTOHIDE_AT_ONCE ? 0 : 25)
++#define AUTOHIDE_AT_ONCE (!antibody_disabled ("panel-autohide-at-once"))
+ #define HANDLE_SPACING (4)
+ #define HANDLE_DOTS (2)
+ #define HANDLE_PIXELS (2)
+@@ -210,6 +212,11 @@
+ static gboolean
+ panel_window_autohide_ease_out (gpointer data);
+ static void
++panel_window_autohide_hide_now (PanelWindow *window);
++static void
++panel_window_check_overlap (PanelWindow *window,
++                            gboolean pointer_left);
++static void
+ panel_window_set_autohide_behavior (PanelWindow *window,
+                                     AutohideBehavior behavior);
+ static void
+@@ -247,6 +254,45 @@
+ 
+ 
+ 
++
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
+ enum
+ {
+   PROP_0,
+@@ -1207,7 +1253,7 @@
+     {
+       /* simulate a geometry change to check for overlapping windows with intelligent hiding */
+       if (window->autohide_behavior == AUTOHIDE_BEHAVIOR_INTELLIGENTLY)
+-        panel_window_active_window_geometry_changed (window->xfw_active_window, window);
++        panel_window_check_overlap (window, TRUE);
+       /* otherwise just hide the panel */
+       else
+         panel_window_autohide_queue (window, AUTOHIDE_POPDOWN_SLOW);
+@@ -1647,7 +1693,7 @@
+       gboolean autohide_running = window->autohide_timeout_id != 0 || window->popdown_progress != -G_MAXINT;
+ 
+       /* autohide timeout is already running, so let's wait with hiding the panel */
+-      if (autohide_running
++      if (autohide_running && (window->popdown_speed > 0 || !AUTOHIDE_AT_ONCE)
+           /* may be false on wayland where gtk_widget_queue_resize() does not
+            * always trigger size_allocate() */
+           && gtk_widget_get_visible (window->autohide_window))
+@@ -1717,7 +1763,7 @@
+         window->floating = TRUE;
+ 
+       /* make the panel invisible without animation */
+-      if (!autohide_running
++      if ((!autohide_running || (window->popdown_speed == 0 && AUTOHIDE_AT_ONCE))
+           && (window->floating || window->popdown_speed == 0))
+         {
+           /* cancel any pending animations */
+@@ -3012,17 +3058,30 @@
+ panel_window_active_window_geometry_changed (XfwWindow *active_window,
+                                              PanelWindow *window)
+ {
++  /* ignore if for some reason the active window does not match the one we know */
++  if (G_LIKELY (window->xfw_active_window == active_window))
++    panel_window_check_overlap (window, FALSE);
++}
++
++
++
++/*
++ * A window that comes over the panel hides it at once. Before, each move of the window
++ * started the timeout again, so the panel stayed while a window was dragged over it.
++ * When the pointer leaves the panel or a menu of the panel closes, it hides after the
++ * usual delay.
++ */
++static void
++panel_window_check_overlap (PanelWindow *window,
++                            gboolean pointer_left)
++{
++  XfwWindow *active_window = window->xfw_active_window;
+   GdkRectangle panel_area;
+   GdkRectangle window_area;
+   gint scale_factor;
+ 
+-  panel_return_if_fail (active_window == NULL || XFW_IS_WINDOW (active_window));
+   panel_return_if_fail (PANEL_IS_WINDOW (window));
+ 
+-  /* ignore if for some reason the active window does not match the one we know */
+-  if (G_UNLIKELY (window->xfw_active_window != active_window))
+-    return;
+-
+   /* only react to active window geometry changes if we are doing
+    * intelligent autohiding */
+   if (window->autohide_behavior == AUTOHIDE_BEHAVIOR_INTELLIGENTLY
+@@ -3121,7 +3180,19 @@
+             {
+               if (gdk_rectangle_intersect (&panel_area, &window_area, NULL)
+                   && panel_window_pointer_is_outside (window))
+-                panel_window_autohide_queue (window, AUTOHIDE_POPDOWN);
++                {
++                  if (!AUTOHIDE_AT_ONCE)
++                    panel_window_autohide_queue (window, AUTOHIDE_POPDOWN);
++                  else if (!pointer_left)
++                    panel_window_autohide_hide_now (window);
++                  else if (window->autohide_state != AUTOHIDE_POPDOWN)
++                    panel_window_autohide_queue (window, AUTOHIDE_POPDOWN);
++                }
++              /* nothing over the panel any more: a pending hide is cancelled. Before, a window
++               * dragged over the panel and away again hid it a moment later */
++              else if (AUTOHIDE_AT_ONCE && window->autohide_state == AUTOHIDE_POPDOWN
++                       && !gdk_rectangle_intersect (&panel_area, &window_area, NULL))
++                panel_window_autohide_queue (window, AUTOHIDE_VISIBLE);
+             }
+           else
+             {
+@@ -3330,7 +3401,8 @@
+   gtk_widget_queue_resize (GTK_WIDGET (window));
+ 
+   /* check whether the panel should be animated on autohide */
+-  if (!window->floating || window->popdown_speed > 0)
++  if (AUTOHIDE_AT_ONCE ? (!window->floating && window->popdown_speed > 0)
++                       : (!window->floating || window->popdown_speed > 0))
+     window->autohide_ease_out_id = g_timeout_add_full (G_PRIORITY_LOW, 25,
+                                                        panel_window_autohide_ease_out, window,
+                                                        panel_window_autohide_ease_out_timeout_destroy);
+@@ -3442,6 +3514,19 @@
+ 
+ 
+ static void
++panel_window_autohide_hide_now (PanelWindow *window)
++{
++  if (window->autohide_state == AUTOHIDE_HIDDEN)
++    return;
++  if (window->autohide_timeout_id != 0)
++    g_source_remove (window->autohide_timeout_id);
++  window->autohide_state = AUTOHIDE_POPDOWN;
++  panel_window_autohide_timeout (window);
++}
++
++
++
++static void
+ panel_window_autohide_queue (PanelWindow *window,
+                              AutohideState new_state)
+ {
+@@ -3590,6 +3675,25 @@
+ 
+ 
+ 
++/*
++ * The strip of a hidden panel only catches the pointer. Under a panel as long as the
++ * edge of the screen it is not drawn, when transparency is possible.
++ */
++static gboolean
++panel_window_autohide_draw (GtkWidget *widget,
++                            cairo_t *cr,
++                            PanelWindow *window)
++{
++  if (!AUTOHIDE_AT_ONCE || window->length < 1.00 || !panel_base_window_is_composited (PANEL_BASE_WINDOW (widget)))
++    return FALSE;
++
++  cairo_set_operator (cr, CAIRO_OPERATOR_CLEAR);
++  cairo_paint (cr);
++  return TRUE;
++}
++
++
++
+ static void
+ panel_window_set_autohide_behavior (PanelWindow *window,
+                                     AutohideBehavior behavior)
+@@ -3666,6 +3770,9 @@
+           /* respond to drag motion */
+           gtk_drag_dest_set_track_motion (GTK_WIDGET (window), TRUE);
+ 
++          g_signal_connect (G_OBJECT (popup), "draw",
++                            G_CALLBACK (panel_window_autohide_draw), window);
++
+           /* signals for pointer enter/leave events */
+           g_signal_connect (G_OBJECT (popup), "enter-notify-event",
+                             G_CALLBACK (panel_window_autohide_event), window);
+@@ -4324,7 +4431,7 @@
+     {
+       /* simulate a geometry change to check for overlapping windows with intelligent hiding */
+       if (window->autohide_behavior == AUTOHIDE_BEHAVIOR_INTELLIGENTLY)
+-        panel_window_active_window_geometry_changed (window->xfw_active_window, window);
++        panel_window_check_overlap (window, TRUE);
+       /* otherwise hide the panel if the pointer is outside */
+       else if (outside)
+         panel_window_autohide_queue (window, AUTOHIDE_POPDOWN);

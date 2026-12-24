@@ -1,0 +1,3 @@
+#!/bin/sh
+# Start the installer as root in the session of the live user
+exec sudo env DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" LANG="$LANG" QT_QPA_PLATFORM=xcb calamares -D6

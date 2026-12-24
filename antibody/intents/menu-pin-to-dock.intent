@@ -1,0 +1,13 @@
+[Intent]
+Program=Start menu
+Program[ja]=スタートメニュー
+Title=Pin an application to the dock from the start menu
+Title[ja]=スタートメニューからアプリをドックにピン留め
+Antibodies=menu-pin-to-dock
+Restart=xfce4-panel -r
+
+[menu-pin-to-dock]
+Description=The context menu of an application has "Pin to Dock", checked when it is pinned, as in the menu of a dock button; choosing it again unpins it
+Description[ja]=アプリの右クリックメニューに、ドックのボタンのメニューと同じ「ドックにピン留め」を出す。ピン留め済みならチェックが付き、もう一度選ぶと外れる
+Kind=patch
+Fix=patches/xfce4-zorinmenulite-plugin/pin-to-dock.patch;patches/xfce4-docklike-plugin/start-menu-pins.patch

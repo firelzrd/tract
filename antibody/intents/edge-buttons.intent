@@ -1,0 +1,13 @@
+[Intent]
+Program=GTK 3 / GTK 4
+Title=Press the buttons of a header bar between them, and from the edge of the screen when maximized
+Title[ja]=ヘッダーバーのボタンを、ボタンの間でも、最大化時は画面の端と角からも押せるように
+Antibodies=gtk-edge-buttons
+Restart=Restart the application
+Restart[ja]=アプリを起動し直す
+
+[gtk-edge-buttons]
+Description=In a window which draws its own title bar (a header bar), a press in the padding between two of its buttons goes to the nearer one (a gap wider than 16 pixels stays free, to move the window by it), and when the window is maximized, a press above a button up to the top edge of the screen goes to it, and the outermost button on each side reaches that edge of the screen and the corner, whatever the button layout, and also when it is a button the application put there. The pointer there shows the button as hovered. Also in the title bar GTK draws itself for a window which set none (with GTK_CSD=1). Only where nothing but the boxes around the buttons is, so no other widget loses a press. Before, a press there did nothing
+Description[ja]=自分でタイトルバーを描くウィンドウ (ヘッダーバー) で、ボタンとボタンのあいだの余白を押すと、近いほうのボタンが押される (16ピクセルより広いすき間は、ウィンドウをつかんで動かせるように空けておく)。最大化したときは、ボタンの上を画面の上端まで押してもそのボタンが押され、左右それぞれのいちばん外側のボタンは画面のその端と角まで届く。ボタンの配置の設定によらず、アプリが置いたボタンでも同じ。ボタンを包む入れ物しか無い所だけで、そこにポインターがあればボタンはホバーの見た目になる。アプリがタイトルバーを用意せず GTK が描く場合 (GTK_CSD=1 など) も同じ。ほかの部品へのクリックは横取りしない。元はそこを押しても何も起きなかった
+Kind=module;patch
+Fix=gtk3-module/edgebuttons.c;patches/gtk4/edge-buttons.patch

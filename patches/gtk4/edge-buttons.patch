@@ -1,0 +1,512 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of gtk4
+Antibody gtk-edge-buttons: the buttons of a header bar are pressed between them, and from the edge of the screen
+when the window is maximized.
+
+A window manager puts the buttons of a maximized window in the corner and against the top edge of the screen, so
+that the pointer thrown there, wherever it was, hits them: a click in the top right corner closes the window. A
+window which draws its own title bar (a header bar) keeps its padding when maximized, and a press there does
+nothing; nor does a press in the padding between two of its buttons, maximized or not. Here, in a header bar which
+holds the window controls, a press of the primary button in the padding between two buttons goes to the nearer
+one; a gap wider than 16 pixels stays free, to move the window by it. When the window is maximized, a press above a button, up to the top edge, goes to it too, and the outermost
+button on the right side of the window reaches the right edge and the corner, the outermost on the left side the
+left edge and the corner, whatever the button layout, and also when that button is one the application put there.
+A press counts only where gtk_widget_pick finds nothing but the boxes around the buttons (or a separator), and a
+button reaches only over such boxes: no other widget ever loses a press. The pointer there shows the button as
+hovered; a press shows it as pressed, and activates it if the press ends in the same place.
+
+Can be turned off at run time (antibody gtk-edge-buttons).
+
+diff -ru a/gtk/gtkwindow.c b/gtk/gtkwindow.c
+--- a/gtk/gtkwindow.c	2026-12-20 15:05:43.117942843 +0900
++++ b/gtk/gtkwindow.c	2026-12-20 15:05:43.178545708 +0900
+@@ -38,6 +38,11 @@
+ #include "gtkeventcontrollerkey.h"
+ #include "gtkeventcontrollermotion.h"
+ #include "gtkgestureclick.h"
++#include "gtkwindowcontrols.h"
++#include "gtkwindowhandle.h"
++#include "gtkseparator.h"
++#include <math.h>
++#include "gtkbutton.h"
+ #include "gtkheaderbar.h"
+ #include "gtkicontheme.h"
+ #include <glib/gi18n-lib.h>
+@@ -276,6 +281,11 @@
+   guint    in_present                : 1;
+ 
+   GtkGesture *click_gesture;
++  GtkGesture *edge_button_gesture;
++  GtkWidget  *edge_button;
++  GtkWidget  *edge_button_hover;
++  GPtrArray  *edge_button_bars;       /* the header bars with window controls, as last found */
++  gint64      edge_button_bars_time;
+   GtkEventController *application_shortcut_controller;
+ 
+   GdkSurface  *surface;
+@@ -1711,6 +1721,426 @@
+   gtk_event_controller_reset (GTK_EVENT_CONTROLLER (gesture));
+ }
+ 
++/* Antibody: a fix can be turned off at run time, to compare with the old behaviour, by naming it in
++ * ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const char *name)
++{
++  const char *files[] = { "/etc/antibody/disabled", NULL };
++  char *user_file = g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL);
++  const char *env = g_getenv ("ANTIBODY_DISABLE");
++  gboolean found = FALSE;
++  int i;
++
++  files[1] = user_file;
++  if (env)
++    {
++      char **names = g_strsplit (env, ",", -1);
++      for (i = 0; names[i] && !found; i++)
++        found = g_str_equal (g_strstrip (names[i]), name);
++      g_strfreev (names);
++    }
++  for (i = 0; i < 2 && !found; i++)
++    {
++      char *text, **lines;
++      int j;
++
++      if (!g_file_get_contents (files[i], &text, NULL, NULL))
++        continue;
++      lines = g_strsplit (text, "\n", -1);
++      for (j = 0; lines[j] && !found; j++)
++        found = g_str_equal (g_strstrip (lines[j]), name);
++      g_strfreev (lines);
++      g_free (text);
++    }
++  g_free (user_file);
++  return found;
++}
++
++/*
++ * Antibody gtk-edge-buttons: in a window which draws its own title bar, a press in the
++ * padding (up to 16 pixels) between two buttons of a header bar goes to the nearer one, so that no press
++ * between them is lost and none goes to the other one. When the window is maximized, a
++ * press above a button of the header bar, up to the top edge of the screen, goes to it too,
++ * and the outermost button on the right side reaches the right edge and the corner (on the
++ * left side, the left edge): the pointer thrown into the corner or against the top edge then
++ * hits the button there, wherever it came from, as with the frames of the window manager.
++ * The buttons are all those of a header bar which holds the window controls (close,
++ * maximize, minimize, where the button layout puts them), the buttons the application put
++ * there included: the button in the corner is the one outermost there. A press counts only
++ * where it finds nothing but the boxes around the buttons (and separators), and a button reaches only over
++ * such boxes: no other widget ever loses a press. The pointer there shows the button as
++ * hovered. Without this, the padding of the header
++ * bar lies there and the press does nothing.
++ */
++typedef struct
++{
++  GtkWidget *button;
++  GtkWidget *bar;
++  graphene_rect_t r;
++} EdgeButton;
++
++/* the header bar around the window controls: their nearest GtkWindowHandle */
++static GtkWidget *
++edge_buttons_bar (GtkWidget *controls)
++{
++  GtkWidget *w;
++
++  for (w = controls; w; w = gtk_widget_get_parent (w))
++    if (GTK_IS_WINDOW_HANDLE (w))
++      return w;
++  return gtk_widget_get_parent (controls);
++}
++
++static void
++edge_buttons_in_bar (GtkWidget *widget, GtkWidget *bar, GtkWidget *window, GArray *found)
++{
++  GtkWidget *child;
++
++  if (!gtk_widget_get_mapped (widget))
++    return;
++  if (GTK_IS_BUTTON (widget))
++    {
++      EdgeButton e = { widget, bar, GRAPHENE_RECT_INIT (0, 0, 0, 0) };
++
++      if (gtk_widget_is_sensitive (widget) && gtk_widget_compute_bounds (widget, window, &e.r))
++        g_array_append_val (found, e);
++      return;
++    }
++  for (child = gtk_widget_get_first_child (widget); child; child = gtk_widget_get_next_sibling (child))
++    edge_buttons_in_bar (child, bar, window, found);
++}
++
++static void
++edge_buttons_find_bars (GtkWidget *widget, GPtrArray *bars)
++{
++  GtkWidget *child;
++
++  if (!gtk_widget_get_mapped (widget))
++    return;
++  if (GTK_IS_WINDOW_CONTROLS (widget))
++    {
++      GtkWidget *bar = edge_buttons_bar (widget);
++
++      if (bar && !g_ptr_array_find (bars, bar, NULL))
++        g_ptr_array_add (bars, g_object_ref (bar));
++      return;
++    }
++  for (child = gtk_widget_get_first_child (widget); child; child = gtk_widget_get_next_sibling (child))
++    edge_buttons_find_bars (child, bars);
++}
++
++/*
++ * The buttons of the header bars with window controls. Looked at on every motion of the
++ * pointer, so the bars are looked for in the whole window only on a press, or when the
++ * last look is half a second old, or one of the bars found is gone.
++ */
++static void
++edge_buttons_collect (GtkWindow *window, gboolean fresh, GArray *found)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++  GtkWidget *widget = GTK_WIDGET (window);
++  gint64 now = g_get_monotonic_time ();
++  guint i;
++
++  if (priv->edge_button_bars && !fresh && now - priv->edge_button_bars_time < G_USEC_PER_SEC / 2)
++    for (i = 0; i < priv->edge_button_bars->len; i++)
++      {
++        GtkWidget *bar = g_ptr_array_index (priv->edge_button_bars, i);
++
++        if (!gtk_widget_get_mapped (bar) || !gtk_widget_is_ancestor (bar, widget))
++          {
++            fresh = TRUE;
++            break;
++          }
++      }
++  else
++    fresh = TRUE;
++
++  if (fresh)
++    {
++      g_clear_pointer (&priv->edge_button_bars, g_ptr_array_unref);
++      priv->edge_button_bars = g_ptr_array_new_with_free_func (g_object_unref);
++      priv->edge_button_bars_time = now;
++      edge_buttons_find_bars (widget, priv->edge_button_bars);
++    }
++  for (i = 0; i < priv->edge_button_bars->len; i++)
++    {
++      GtkWidget *bar = g_ptr_array_index (priv->edge_button_bars, i);
++
++      edge_buttons_in_bar (bar, bar, widget, found);
++    }
++}
++
++static int
++edge_button_compare (gconstpointer a, gconstpointer b)
++{
++  const EdgeButton *ea = a, *eb = b;
++
++  if (ea->bar != eb->bar)
++    return ea->bar < eb->bar ? -1 : 1;
++  return ea->r.origin.x < eb->r.origin.x ? -1 : ea->r.origin.x > eb->r.origin.x ? 1 : 0;
++}
++
++/* TRUE if a press at x, y finds only boxes around the buttons: it takes no other widget */
++static gboolean
++edge_button_free (GtkWidget *window, GArray *found, double x, double y)
++{
++  GtkWidget *under = gtk_widget_pick (window, x, y, GTK_PICK_DEFAULT);
++  guint i;
++
++  if (under == NULL || under == window || GTK_IS_SEPARATOR (under))   /* a separator is only drawn */
++    return under != NULL;
++  for (i = 0; i < found->len; i++)
++    if (gtk_widget_is_ancestor (g_array_index (found, EdgeButton, i).button, under))
++      return TRUE;
++  return FALSE;
++}
++
++/*
++ * The same for every pixel from x0 to x1 on the row at y, or from y0 to y1 in the column at
++ * x; the buttons a and b at the ends do not count (gtk_widget_pick finds a button on the
++ * pixel just past its bounds).
++ */
++static gboolean
++edge_button_free_row (GtkWidget *window, GArray *found, GtkWidget *a, GtkWidget *b,
++                      double x0, double x1, double y)
++{
++  double x;
++
++  for (x = floor (x0); x < x1; x++)
++    {
++      GtkWidget *under;
++
++      if (x < x0 || edge_button_free (window, found, x, y))
++        continue;
++      under = gtk_widget_pick (window, x, y, GTK_PICK_DEFAULT);
++      if (under && ((a && (under == a || gtk_widget_is_ancestor (under, a))) ||
++                    (b && (under == b || gtk_widget_is_ancestor (under, b)))))
++        continue;
++      return FALSE;
++    }
++  return TRUE;
++}
++
++static gboolean
++edge_button_free_column (GtkWidget *window, GArray *found, GtkWidget *a, double x, double y0, double y1)
++{
++  double y;
++
++  for (y = floor (y0); y < y1; y++)
++    {
++      GtkWidget *under;
++
++      if (y < y0 || edge_button_free (window, found, x, y))
++        continue;
++      under = gtk_widget_pick (window, x, y, GTK_PICK_DEFAULT);
++      if (under && (under == a || gtk_widget_is_ancestor (under, a)))
++        continue;
++      return FALSE;
++    }
++  return TRUE;
++}
++
++/* TRUE if a and b are side by side in one header bar */
++static gboolean
++edge_buttons_side_by_side (const EdgeButton *a, const EdgeButton *b)
++{
++  return a->bar == b->bar &&
++         a->r.origin.y < b->r.origin.y + b->r.size.height &&
++         b->r.origin.y < a->r.origin.y + a->r.size.height;
++}
++
++/* A wider gap between two buttons is not padding, but room to take the window by: it belongs to none of them */
++#define EDGE_BUTTON_MAX_GAP 16
++
++/* The button of a header bar which a press at x, y outside every button reaches, or NULL */
++static GtkWidget *
++edge_button_at (GtkWindow *window, double x, double y, gboolean fresh)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++  GtkWidget *widget = GTK_WIDGET (window);
++  GArray *found = g_array_new (FALSE, FALSE, sizeof (EdgeButton));
++  GtkWidget *result = NULL;
++  float width = gtk_widget_get_width (widget);
++  gboolean maximized = priv->maximized;
++  guint i;
++
++  edge_buttons_collect (window, fresh, found);
++  if (found->len == 0 || !edge_button_free (widget, found, x, y))
++    goto out;   /* on a button, or on another widget: as usual */
++  g_array_sort (found, edge_button_compare);
++
++  for (i = 0; i < found->len; i++)
++    {
++      EdgeButton *e = &g_array_index (found, EdgeButton, i);
++      EdgeButton *prev = i > 0 ? &g_array_index (found, EdgeButton, i - 1) : NULL;
++      EdgeButton *next = i + 1 < found->len ? &g_array_index (found, EdgeButton, i + 1) : NULL;
++      float right_edge = e->r.origin.x + e->r.size.width;
++      float middle = e->r.origin.y + e->r.size.height / 2;
++      float center = e->r.origin.x + e->r.size.width / 2;
++      float left, right, top;
++
++      if (prev && !edge_buttons_side_by_side (prev, e))
++        prev = NULL;
++      if (next && !edge_buttons_side_by_side (e, next))
++        next = NULL;
++      /* quick: the press must be on the row of the button, or above it when maximized */
++      if (y >= e->r.origin.y + e->r.size.height || (!maximized && y < e->r.origin.y))
++        continue;
++
++      /* sideways: half way to a near neighbour with only boxes between; when maximized, to the
++       * edge of the screen on the side of the window the button is on, with only boxes
++       * between (no other button, so the outermost one); else not beyond the button */
++      if (prev && e->r.origin.x - prev->r.origin.x - prev->r.size.width <= EDGE_BUTTON_MAX_GAP &&
++          edge_button_free_row (widget, found, prev->button, e->button, prev->r.origin.x + prev->r.size.width, e->r.origin.x, middle))
++        left = (prev->r.origin.x + prev->r.size.width + e->r.origin.x) / 2;
++      else if (maximized && center < width / 2 && edge_button_free_row (widget, found, e->button, NULL, 0, e->r.origin.x, middle))
++        left = 0;
++      else
++        left = e->r.origin.x;
++      if (next && next->r.origin.x - right_edge <= EDGE_BUTTON_MAX_GAP &&
++          edge_button_free_row (widget, found, e->button, next->button, right_edge, next->r.origin.x, middle))
++        right = (right_edge + next->r.origin.x) / 2;
++      else if (maximized && center >= width / 2 && edge_button_free_row (widget, found, e->button, NULL, right_edge, width, middle))
++        right = width;
++      else
++        right = right_edge;
++      if (x < left || x >= right)
++        continue;
++
++      /* upwards: when maximized, to the top edge of the screen over only boxes */
++      top = e->r.origin.y;
++      if (maximized && y < top && edge_button_free_column (widget, found, e->button, x, y, top))
++        top = 0;
++      if (y >= top)
++        {
++          result = e->button;
++          break;
++        }
++    }
++
++out:
++  g_array_unref (found);
++  return result;
++}
++
++static void
++edge_button_release (GtkWindow *window)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++
++  if (priv->edge_button)
++    {
++      gtk_widget_unset_state_flags (priv->edge_button, GTK_STATE_FLAG_ACTIVE);
++      g_clear_object (&priv->edge_button);
++    }
++}
++
++static void
++edge_button_pressed_cb (GtkGestureClick *gesture,
++                        int              n_press,
++                        double           x,
++                        double           y,
++                        GtkWindow       *window)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++  static int disabled = -1;
++  GtkWidget *button;
++
++  if (disabled < 0)
++    disabled = antibody_disabled ("gtk-edge-buttons");
++  if (disabled || priv->fullscreen || !priv->client_decorated)
++    return;
++
++  button = edge_button_at (window, x, y, TRUE);
++  if (!button)
++    {
++      gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_DENIED);
++      return;
++    }
++
++  edge_button_release (window);
++  priv->edge_button = g_object_ref (button);
++  gtk_widget_set_state_flags (button, GTK_STATE_FLAG_ACTIVE, FALSE);
++  gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
++}
++
++static void
++edge_button_released_cb (GtkGestureClick *gesture,
++                         int              n_press,
++                         double           x,
++                         double           y,
++                         GtkWindow       *window)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++  GtkWidget *button = priv->edge_button ? g_object_ref (priv->edge_button) : NULL;
++
++  edge_button_release (window);
++  if (button && edge_button_at (window, x, y, FALSE) == button)
++    gtk_widget_activate (button);
++  g_clear_object (&button);
++}
++
++static void
++edge_button_stopped_cb (GtkGesture *gesture,
++                        GtkWindow  *window)
++{
++  edge_button_release (window);
++}
++
++/*
++ * The pointer where a press would go to a button shows that button as hovered. The pointer
++ * on the button itself: the button does that itself.
++ */
++static void
++edge_button_hover (GtkWindow *window, GtkWidget *button, double x, double y)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++
++  if (button == priv->edge_button_hover)
++    return;
++  if (priv->edge_button_hover)
++    {
++      GtkWidget *under = button || x < 0 ? NULL : gtk_widget_pick (GTK_WIDGET (window), x, y, GTK_PICK_DEFAULT);
++
++      if (!under || (under != priv->edge_button_hover && !gtk_widget_is_ancestor (under, priv->edge_button_hover)))
++        gtk_widget_unset_state_flags (priv->edge_button_hover, GTK_STATE_FLAG_PRELIGHT);
++      g_clear_object (&priv->edge_button_hover);
++    }
++  if (button)
++    {
++      priv->edge_button_hover = g_object_ref (button);
++      gtk_widget_set_state_flags (button, GTK_STATE_FLAG_PRELIGHT, FALSE);
++    }
++}
++
++static void
++edge_button_motion_cb (GtkEventControllerMotion *controller,
++                       double                    x,
++                       double                    y,
++                       GtkWindow                *window)
++{
++  GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
++  GdkModifierType state = gtk_event_controller_get_current_event_state (GTK_EVENT_CONTROLLER (controller));
++  static int disabled = -1;
++
++  if (disabled < 0)
++    disabled = antibody_disabled ("gtk-edge-buttons");
++  if (disabled || priv->fullscreen || !priv->client_decorated ||
++      (state & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK)))
++    return;
++  edge_button_hover (window, edge_button_at (window, x, y, FALSE), x, y);
++}
++
++static void
++edge_button_leave_cb (GtkEventControllerMotion *controller,
++                      GtkWindow                *window)
++{
++  edge_button_hover (window, NULL, -1, -1);
++}
++
+ static void
+ device_removed_cb (GdkSeat   *seat,
+                    GdkDevice *device,
+@@ -1931,6 +2361,28 @@
+                     G_CALLBACK (click_gesture_pressed_cb), object);
+   gtk_widget_add_controller (GTK_WIDGET (object), GTK_EVENT_CONTROLLER (priv->click_gesture));
+ 
++  priv->edge_button_gesture = gtk_gesture_click_new ();
++  gtk_event_controller_set_static_name (GTK_EVENT_CONTROLLER (priv->edge_button_gesture), "gtk-window-edge-buttons");
++  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (priv->edge_button_gesture), GDK_BUTTON_PRIMARY);
++  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (priv->edge_button_gesture),
++                                              GTK_PHASE_CAPTURE);
++  g_signal_connect (priv->edge_button_gesture, "pressed",
++                    G_CALLBACK (edge_button_pressed_cb), object);
++  g_signal_connect (priv->edge_button_gesture, "released",
++                    G_CALLBACK (edge_button_released_cb), object);
++  g_signal_connect (priv->edge_button_gesture, "stopped",
++                    G_CALLBACK (edge_button_stopped_cb), object);
++  gtk_widget_add_controller (GTK_WIDGET (object), GTK_EVENT_CONTROLLER (priv->edge_button_gesture));
++  {
++    GtkEventController *motion = gtk_event_controller_motion_new ();
++
++    gtk_event_controller_set_static_name (motion, "gtk-window-edge-buttons-hover");
++    gtk_event_controller_set_propagation_phase (motion, GTK_PHASE_CAPTURE);
++    g_signal_connect (motion, "motion", G_CALLBACK (edge_button_motion_cb), object);
++    g_signal_connect (motion, "leave", G_CALLBACK (edge_button_leave_cb), object);
++    gtk_widget_add_controller (GTK_WIDGET (object), motion);
++  }
++
+   g_list_store_append (toplevel_list, window);
+ 
+   gtk_accessible_update_state (GTK_ACCESSIBLE (window),
+@@ -2719,6 +3171,9 @@
+   GtkWindow *window = GTK_WINDOW (object);
+   GtkWindowPrivate *priv = gtk_window_get_instance_private (window);
+ 
++  g_clear_object (&priv->edge_button);
++  g_clear_object (&priv->edge_button_hover);
++  g_clear_pointer (&priv->edge_button_bars, g_ptr_array_unref);
+   gtk_window_release_application (window);
+ 
+   if (priv->transient_parent)

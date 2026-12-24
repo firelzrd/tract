@@ -1,0 +1,14 @@
+[Intent]
+Program=Video player
+Program[ja]=動画プレイヤー
+Title=Moving the window by the video
+Title[ja]=映像を掴んでウィンドウを動かす
+Antibodies=celluloid-drag-anchor
+Restart=Close and open Celluloid
+Restart[ja]=Celluloidを開き直す
+
+[celluloid-drag-anchor]
+Description=A window dragged by its video stays under the pointer, a double click still toggles full screen, and every drag works
+Description[ja]=映像を掴んで動かしてもウィンドウがポインターからズレない。ダブルクリックの全画面切り替えが効き、ドラッグが毎回効く
+Kind=patch
+Fix=patches/celluloid/celluloid-drag-anchor.patch

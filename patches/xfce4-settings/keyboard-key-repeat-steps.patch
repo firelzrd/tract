@@ -1,0 +1,208 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-settings
+Description: Key repeat with the steps of Windows
+ The exact values appear with "Fine adjustment", which is off by default.
+Forwarded: no
+
+diff -u a/dialogs/keyboard-settings/xfce-keyboard-settings.c b/dialogs/keyboard-settings/xfce-keyboard-settings.c
+--- a/dialogs/keyboard-settings/xfce-keyboard-settings.c
++++ b/dialogs/keyboard-settings/xfce-keyboard-settings.c
+@@ -360,6 +360,134 @@
+ }
+ #endif /* HAVE_LIBXKLAVIER */
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* The steps of the Windows keyboard settings: a delay of 250 to 1000 ms, and
++ * about 2.5 to 30 repeats a second */
++#define DELAY_STEPS 4
++#define RATE_STEPS 32
++
++typedef struct
++{
++  GtkAdjustment *value; /* the real value, bound to Xfconf */
++  GtkRange *steps;
++  gboolean is_delay;
++  gboolean busy;
++} RepeatSteps;
++
++static gint
++xfce_keyboard_settings_step_value (RepeatSteps *rs,
++                                   gint step)
++{
++  if (rs->is_delay)
++    return 250 * (DELAY_STEPS - step); /* as in Windows, the short delay is at the right */
++  return (gint) (2.5 + 27.5 * step / (RATE_STEPS - 1) + 0.5);
++}
++
++/* Show the nearest step. The value itself only changes when the slider is moved */
++static void
++xfce_keyboard_settings_value_to_step (GtkAdjustment *value,
++                                      RepeatSteps *rs)
++{
++  gint i, best = 0;
++  gdouble now = gtk_adjustment_get_value (value);
++
++  if (rs->busy)
++    return;
++
++  for (i = 1; i < (rs->is_delay ? DELAY_STEPS : RATE_STEPS); i++)
++    if (ABS (xfce_keyboard_settings_step_value (rs, i) - now)
++        <= ABS (xfce_keyboard_settings_step_value (rs, best) - now))
++      best = i;
++
++  rs->busy = TRUE;
++  gtk_range_set_value (rs->steps, best);
++  rs->busy = FALSE;
++}
++
++static void
++xfce_keyboard_settings_step_to_value (GtkRange *steps,
++                                      RepeatSteps *rs)
++{
++  if (rs->busy)
++    return;
++
++  rs->busy = TRUE;
++  gtk_adjustment_set_value (rs->value, xfce_keyboard_settings_step_value (rs, (gint) (gtk_range_get_value (steps) + 0.5)));
++  rs->busy = FALSE;
++}
++
++static GtkWidget *
++xfce_keyboard_settings_add_steps (GObject *scale,
++                                  GObject *value,
++                                  GObject *label,
++                                  gboolean is_delay)
++{
++  GtkWidget *box = gtk_widget_get_parent (GTK_WIDGET (scale));
++  RepeatSteps *rs = g_new0 (RepeatSteps, 1);
++  GtkWidget *steps;
++  gint i, position, last = (is_delay ? DELAY_STEPS : RATE_STEPS) - 1;
++
++  steps = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, last, 1);
++  gtk_scale_set_draw_value (GTK_SCALE (steps), FALSE);
++  gtk_range_set_round_digits (GTK_RANGE (steps), 0);
++  for (i = 0; i <= last; i += is_delay ? 1 : last)
++    gtk_scale_add_mark (GTK_SCALE (steps), i, GTK_POS_BOTTOM,
++                        i == 0 ? (is_delay ? _("Long") : _("Slow"))
++                               : i == last ? (is_delay ? _("Short") : _("Fast")) : NULL);
++
++  gtk_container_child_get (GTK_CONTAINER (box), GTK_WIDGET (scale), "position", &position, NULL);
++  gtk_box_pack_start (GTK_BOX (box), steps, TRUE, TRUE, 0);
++  gtk_box_reorder_child (GTK_BOX (box), steps, position);
++  gtk_label_set_mnemonic_widget (GTK_LABEL (label), steps);
++
++  rs->value = GTK_ADJUSTMENT (value);
++  rs->steps = GTK_RANGE (steps);
++  rs->is_delay = is_delay;
++  xfce_keyboard_settings_value_to_step (rs->value, rs);
++  /* Both live as long as the dialog */
++  g_signal_connect (value, "value-changed", G_CALLBACK (xfce_keyboard_settings_value_to_step), rs);
++  g_signal_connect (steps, "value-changed", G_CALLBACK (xfce_keyboard_settings_step_to_value), rs);
++
++  return steps;
++}
++
+ static void
+ xfce_keyboard_settings_constructed (GObject *object)
+ {
+@@ -376,6 +504,10 @@
+   GObject *net_cursor_blink_box;
+   GObject *kbd_shortcuts_view;
+   GObject *xkb_numlock;
++  GObject *scale;
++  GtkWidget *fine;
++  GtkWidget *steps;
++  guint i;
+   GObject *button;
+ #ifdef HAVE_LIBXKLAVIER
+   GObject *xkb_use_system_default_switch;
+@@ -404,6 +536,25 @@
+   xkb_key_repeat_delay = gtk_builder_get_object (GTK_BUILDER (settings), "xkb_key_repeat_delay");
+   xfconf_g_property_bind (settings->priv->keyboards_channel, "/Default/KeyRepeat/Delay", G_TYPE_INT, xkb_key_repeat_delay, "value");
+ 
++  /* Steps as in Windows, or with fine adjustment the exact values */
++  fine = gtk_check_button_new_with_mnemonic (_("_Fine adjustment"));
++  for (i = 0; i < 2 && !antibody_disabled ("settings-key-repeat-steps"); i++)
++    {
++      scale = gtk_builder_get_object (GTK_BUILDER (settings), i == 0 ? "xkb_key_repeat_delay_scale" : "xkb_key_repeat_rate_scale");
++      steps = xfce_keyboard_settings_add_steps (scale, i == 0 ? xkb_key_repeat_delay : xkb_key_repeat_rate,
++                                                gtk_builder_get_object (GTK_BUILDER (settings), i == 0 ? "label7" : "label10"), i == 0);
++      g_object_bind_property (fine, "active", scale, "visible", G_BINDING_SYNC_CREATE);
++      g_object_bind_property (fine, "active", steps, "visible", G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
++    }
++  if (antibody_disabled ("settings-key-repeat-steps"))
++    gtk_widget_destroy (fine);
++  else
++    {
++  gtk_box_pack_start (GTK_BOX (gtk_builder_get_object (GTK_BUILDER (settings), "vbox6")), fine, FALSE, FALSE, 0);
++  gtk_widget_show (fine);
++  xfconf_g_property_bind (settings->priv->keyboards_channel, "/FineKeyRepeat", G_TYPE_BOOLEAN, G_OBJECT (fine), "active");
++    }
++
+   xkb_numlock = gtk_builder_get_object (GTK_BUILDER (settings), "restore_numlock");
+   xfconf_g_property_bind (settings->priv->keyboards_channel, "/Default/RestoreNumlock", G_TYPE_BOOLEAN, xkb_numlock, "active");
+ 
+diff -u a/po/ja.po b/po/ja.po
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -2813,3 +2813,23 @@
+ #: xfsettingsd/xfsettingsd.desktop.in:13
+ msgid "settings;daemon;xfce;configuration;preferences;system;manage;"
+ msgstr "設定;デーモン;xfce;環境設定;システム;管理;"
++
++#: dialogs/keyboard-settings/xfce-keyboard-settings.c
++msgid "_Fine adjustment"
++msgstr "詳細な調節(_F)"
++
++#: dialogs/keyboard-settings/xfce-keyboard-settings.c
++msgid "Long"
++msgstr "長く"
++
++#: dialogs/keyboard-settings/xfce-keyboard-settings.c
++msgid "Short"
++msgstr "短く"
++
++#: dialogs/keyboard-settings/xfce-keyboard-settings.c
++msgid "Slow"
++msgstr "遅く"
++
++#: dialogs/keyboard-settings/xfce-keyboard-settings.c
++msgid "Fast"
++msgstr "速く"

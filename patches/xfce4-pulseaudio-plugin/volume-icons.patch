@@ -1,0 +1,19 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-pulseaudio-plugin
+Antibody volume-icons: the sliders of the speaker and of the microphone have their icons.
+
+The menu of the volume button showed two sliders without anything to tell them apart, as icons in menus are
+switched off in the settings. The icons of these two are always shown.
+
+--- a/panel-plugin/scalemenuitem.c
++++ b/panel-plugin/scalemenuitem.c
+@@ -109,6 +109,9 @@
+   scale_item->image = gtk_image_new ();
+ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+   gtk_image_menu_item_set_image (GTK_IMAGE_MENU_ITEM (scale_item), scale_item->image);
++  /* Antibody: the icon is what tells the speaker slider from the microphone slider; show it even where icons in menus
++   * are turned off */
++  gtk_image_menu_item_set_always_show_image (GTK_IMAGE_MENU_ITEM (scale_item), TRUE);
+ G_GNUC_END_IGNORE_DEPRECATIONS
+ 
+   /* Configure the menu item scale */

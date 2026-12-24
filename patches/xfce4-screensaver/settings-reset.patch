@@ -1,0 +1,694 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-screensaver
+Description: Antibody settings-reset for the screensaver preferences
+ The two tabs of the screensaver preferences get a button at their end that puts the settings of the open tab back
+ to the defaults of the system, and a menu (▼) for both tabs; both ask first. The screensaver tab takes the arguments
+ of the themes too. The dialog no longer writes back what it shows when a value comes from xfconf: a setting taken
+ away was written again at once with its default, as a value of the user, and opening the dialog wrote the
+ mode of the screensaver.
+ Turned off at run time by naming settings-reset in ANTIBODY_DISABLE, /etc/antibody/disabled or
+ ~/.config/antibody/disabled.
+Forwarded: no
+
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2025-08-15 23:02:14.000000000 +0900
++++ b/po/ja.po	2026-12-18 17:25:12.581386808 +0900
+@@ -641,3 +641,34 @@
+ #: src/xfcekbd-indicator.c:408
+ msgid "XKB initialization error"
+ msgstr "XKB初期化エラー"
++
++msgid "Reset This Tab…"
++msgstr "このタブを既定値に戻す…"
++
++msgid "Reset All Tabs…"
++msgstr "すべてのタブを既定値に戻す…"
++
++msgid "Put the settings of this tab back to the defaults of the system"
++msgstr "このタブの設定を、システムの既定値に戻します"
++
++msgid "More ways to reset"
++msgstr "ほかの戻し方"
++
++msgid "Reset"
++msgstr "既定値に戻す"
++
++msgid "Reset this tab to the defaults?"
++msgstr "このタブを既定値に戻しますか?"
++
++msgid "Reset all tabs to the defaults?"
++msgstr "すべてのタブを既定値に戻しますか?"
++
++#, c-format
++msgid "The settings of the tab “%s” go back to the defaults of the system."
++msgstr "「%s」タブの設定がシステムの既定値に戻ります。"
++
++msgid "The settings of this tab go back to the defaults of the system."
++msgstr "このタブの設定がシステムの既定値に戻ります。"
++
++msgid "The settings of every tab go back to the defaults of the system."
++msgstr "すべてのタブの設定がシステムの既定値に戻ります。"
+diff -ruN a/src/antibody-disabled.h b/src/antibody-disabled.h
+--- a/src/antibody-disabled.h	1970-01-01 09:00:00.000000000 +0900
++++ b/src/antibody-disabled.h	2026-12-18 17:24:30.929617921 +0900
+@@ -0,0 +1,46 @@
++/*
++ * Antibody: whether the antibody settings-reset is turned off, by naming settings-reset in ANTIBODY_DISABLE (separated
++ * by commas), or on a line of /etc/antibody/disabled or ~/.config/antibody/disabled. Needs GLib only, so that
++ * xfsettingsd can ask too.
++ */
++#ifndef ANTIBODY_DISABLED_H
++#define ANTIBODY_DISABLED_H
++
++#include <glib.h>
++
++static G_GNUC_UNUSED gboolean
++antibody_reset_disabled (void)
++{
++  static gint disabled = -1;
++
++  if (disabled < 0)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                            g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++      gchar  **names;
++      gint     i;
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      names = g_strsplit (all->str, ",", -1);
++      disabled = 0;
++      for (i = 0; names[i] != NULL; i++)
++        if (g_strcmp0 (g_strstrip (names[i]), "settings-reset") == 0)
++          disabled = 1;
++      g_strfreev (names);
++      g_string_free (all, TRUE);
++    }
++  return disabled == 1;
++}
++
++#endif /* ANTIBODY_DISABLED_H */
+diff -ruN a/src/antibody-reset.h b/src/antibody-reset.h
+--- a/src/antibody-reset.h	1970-01-01 09:00:00.000000000 +0900
++++ b/src/antibody-reset.h	2026-12-18 17:24:53.862947172 +0900
+@@ -0,0 +1,456 @@
++/*
++ * Antibody settings-reset for settings dialogs of Xfce: a button at the end of the tabs puts the settings of
++ * the open tab back to the defaults of the system, and its menu (▼) those of every tab; both ask first. The value of
++ * the user is taken away, so that the value of the system (/etc/xdg) applies again; nothing else is touched.
++ *
++ * Which settings belong to a tab is noted while the dialog is built: every xfconf_g_property_bind notes its
++ * property with the object it binds, and the tab is the one that holds the widget (for an adjustment, the widget that
++ * shows it). When the system has no value either, the object is shown as it was just before it was bound (the value
++ * the dialog shows when nothing is set), or else as the dialog file of the dialog has it, without writing it back.
++ * A tab with no setting has its button turned off. For a short while after a reset, antibody_settling is TRUE, so that a
++ * dialog does not take the values that come back for changes of the user (as one slider that moves another). A dialog may give a tab its own reset
++ * (antibody_reset_page_custom, for the devices of the mouse settings) and a function that shows again what it handles
++ * by hand (antibody_reset_attach).
++ *
++ * Included after the other headers of the dialog. Turned off by naming settings-reset in ANTIBODY_DISABLE,
++ * /etc/antibody/disabled or ~/.config/antibody/disabled.
++ */
++#ifndef ANTIBODY_RESET_H
++#define ANTIBODY_RESET_H
++
++#include <string.h>
++#include <gtk/gtk.h>
++#include <libxfce4ui/libxfce4ui.h>
++#include <xfconf/xfconf.h>
++
++#include "antibody-disabled.h"
++
++typedef struct
++{
++  XfconfChannel *channel;
++  gchar         *property;
++  GType          type;
++  GObject       *object;
++  gchar         *object_property;
++  GValue         pristine;        /* the value of the object just before it was bound, when it had one */
++} AntibodyEntry;
++
++typedef struct
++{
++  GtkWidget  *page;
++  gchar      *label;              /* of the button on this tab */
++  gchar      *question;
++  gchar    *(*text) (gpointer);   /* the text of the dialog that asks first, newly allocated */
++  void      (*reset) (gpointer);  /* in place of the noted settings of the tab */
++  gpointer    data;
++} AntibodyPage;
++
++static GPtrArray   *antibody_entries = NULL;
++static GPtrArray   *antibody_pages = NULL;
++static void       (*antibody_refresh) (gpointer data) = NULL;
++static gpointer     antibody_refresh_data = NULL;
++static const gchar *antibody_ui = NULL;
++static gsize        antibody_ui_length = 0;
++static GtkBuilder  *antibody_pristine = NULL;
++static GtkWidget   *antibody_button = NULL;
++static gchar       *antibody_all_text = NULL;     /* what resetting all tabs does, when it does more */
++static gboolean     antibody_resetting_all = FALSE;  /* while every tab is reset, for the resets of the dialog */
++static gboolean     antibody_settling = FALSE;    /* while the values of a reset come back */
++static guint        antibody_settling_id = 0;
++
++/* Show `e` again after the value of the user was taken away, which the binding shows as the default of the type
++ * (0 for a slider, so its lowest value): the binding is made again, which reads the value of the system; when the system
++ * has no value either, the value is the one of the dialog file (the value a dialog shows when nothing is set), set
++ * while there is no binding, so that it is not written back as the value of the user */
++static void
++antibody_show_again (AntibodyEntry *e)
++{
++  const gchar *name;
++  GObject     *fresh = NULL;
++  GParamSpec  *spec;
++  GValue       value = G_VALUE_INIT;
++
++  if (e->object_property == NULL)
++    return;
++  xfconf_g_property_unbind_by_property (e->channel, e->property, e->object, e->object_property);
++  if (!xfconf_channel_has_property (e->channel, e->property) && G_IS_VALUE (&e->pristine))
++    g_object_set_property (e->object, e->object_property, &e->pristine);
++  else if (!xfconf_channel_has_property (e->channel, e->property) && antibody_ui != NULL)
++    {
++      if (antibody_pristine == NULL)
++        {
++          antibody_pristine = gtk_builder_new ();
++          if (gtk_builder_add_from_string (antibody_pristine, antibody_ui, antibody_ui_length, NULL) == 0)
++            g_clear_object (&antibody_pristine);
++        }
++      name = GTK_IS_BUILDABLE (e->object) ? gtk_buildable_get_name (GTK_BUILDABLE (e->object))
++                                          : g_object_get_data (e->object, "gtk-builder-name");
++      if (antibody_pristine != NULL && name != NULL)
++        fresh = gtk_builder_get_object (antibody_pristine, name);
++      spec = g_object_class_find_property (G_OBJECT_GET_CLASS (e->object), e->object_property);
++      if (fresh != NULL && spec != NULL && G_OBJECT_TYPE (fresh) == G_OBJECT_TYPE (e->object))
++        {
++          g_value_init (&value, spec->value_type);
++          g_object_get_property (fresh, e->object_property, &value);
++          g_object_set_property (e->object, e->object_property, &value);
++          g_value_unset (&value);
++        }
++    }
++  (xfconf_g_property_bind) (e->channel, e->property, e->type, e->object, e->object_property);
++}
++
++static gboolean
++antibody_show_again_idle (gpointer data)
++{
++  antibody_show_again (data);
++  return G_SOURCE_REMOVE;
++}
++
++/* After the binding has taken the removal, which xfconf tells after the reset returned */
++static void
++antibody_property_changed (XfconfChannel *channel,
++                           const gchar   *property,
++                           const GValue  *value,
++                           gpointer       data)
++{
++  if (value == NULL || G_VALUE_TYPE (value) == G_TYPE_INVALID)
++    g_idle_add (antibody_show_again_idle, data);
++}
++
++static G_GNUC_UNUSED gulong
++antibody_bind (XfconfChannel *channel,
++               const gchar   *property,
++               GType          type,
++               gpointer       object,
++               const gchar   *object_property)
++{
++  if (object != NULL)
++    {
++      AntibodyEntry *e = g_new0 (AntibodyEntry, 1);
++
++      if (antibody_entries == NULL)
++        antibody_entries = g_ptr_array_new ();
++      e->channel = channel;
++      e->property = g_strdup (property);
++      e->type = type;
++      e->object = G_OBJECT (object);
++      e->object_property = g_strdup (object_property);
++      if (object_property != NULL)
++        {
++          GParamSpec *spec = g_object_class_find_property (G_OBJECT_GET_CLASS (object), object_property);
++
++          if (spec != NULL && (spec->flags & G_PARAM_READABLE))
++            {
++              g_value_init (&e->pristine, spec->value_type);
++              g_object_get_property (G_OBJECT (object), object_property, &e->pristine);
++            }
++        }
++      g_ptr_array_add (antibody_entries, e);
++      if (!antibody_reset_disabled ())
++        {
++          gchar *signal = g_strconcat ("property-changed::", property, NULL);
++          g_signal_connect (channel, signal, G_CALLBACK (antibody_property_changed), e);
++          g_free (signal);
++        }
++    }
++  return (xfconf_g_property_bind) (channel, property, type, object, object_property);
++}
++#define xfconf_g_property_bind(channel, property, type, object, object_property) \
++  antibody_bind ((channel), (property), (type), (object), (object_property))
++
++/* Note `property`, which the dialog writes by hand, as a setting of the tab that holds `object` */
++static G_GNUC_UNUSED void
++antibody_note (XfconfChannel *channel,
++               const gchar   *property,
++               gpointer       object)
++{
++  AntibodyEntry *e = g_new0 (AntibodyEntry, 1);
++
++  if (antibody_entries == NULL)
++    antibody_entries = g_ptr_array_new ();
++  e->channel = channel;
++  e->property = g_strdup (property);
++  e->object = G_OBJECT (object);
++  g_ptr_array_add (antibody_entries, e);
++}
++
++/* The widget below `widget` (itself included) that shows `adjustment`, or NULL */
++static GtkWidget *
++antibody_widget_of_adjustment (GtkWidget     *widget,
++                               GtkAdjustment *adjustment)
++{
++  GtkWidget *found = NULL;
++
++  if ((GTK_IS_RANGE (widget) && gtk_range_get_adjustment (GTK_RANGE (widget)) == adjustment)
++      || (GTK_IS_SPIN_BUTTON (widget) && gtk_spin_button_get_adjustment (GTK_SPIN_BUTTON (widget)) == adjustment))
++    return widget;
++  if (GTK_IS_CONTAINER (widget))
++    {
++      GList *children = gtk_container_get_children (GTK_CONTAINER (widget)), *l;
++
++      for (l = children; l != NULL && found == NULL; l = l->next)
++        found = antibody_widget_of_adjustment (l->data, adjustment);
++      g_list_free (children);
++    }
++  return found;
++}
++
++/* The number of the tab of `notebook` that holds `object` (or shows it, for an adjustment), or -1 */
++static gint
++antibody_page_of (GtkNotebook *notebook,
++                  GObject     *object)
++{
++  GtkWidget *w = GTK_IS_WIDGET (object) ? GTK_WIDGET (object) : NULL;
++  GtkWidget *parent;
++
++  if (w == NULL && GTK_IS_ADJUSTMENT (object))
++    w = antibody_widget_of_adjustment (GTK_WIDGET (notebook), GTK_ADJUSTMENT (object));
++  for (; w != NULL; w = parent)
++    {
++      parent = gtk_widget_get_parent (w);
++      if (parent == GTK_WIDGET (notebook))
++        return gtk_notebook_page_num (notebook, w);
++    }
++  return -1;
++}
++
++static AntibodyPage *
++antibody_page_find (GtkNotebook *notebook,
++                    gint         page)
++{
++  GtkWidget *child = gtk_notebook_get_nth_page (notebook, page);
++  guint      i;
++
++  for (i = 0; antibody_pages != NULL && i < antibody_pages->len; i++)
++    if (((AntibodyPage *) g_ptr_array_index (antibody_pages, i))->page == child)
++      return g_ptr_array_index (antibody_pages, i);
++  return NULL;
++}
++
++/* The widget that holds or shows `object`, or NULL */
++static GtkWidget *
++antibody_widget_of (GtkNotebook *notebook,
++                    GObject     *object)
++{
++  if (GTK_IS_WIDGET (object))
++    return GTK_WIDGET (object);
++  if (GTK_IS_ADJUSTMENT (object))
++    return antibody_widget_of_adjustment (GTK_WIDGET (notebook), GTK_ADJUSTMENT (object));
++  return NULL;
++}
++
++/* Reset the noted settings of the tab `page`; with `visible_only`, only those whose widget is shown */
++static void
++antibody_reset_noted (GtkNotebook *notebook,
++                      gint         page,
++                      gboolean     visible_only)
++{
++  guint i;
++
++  for (i = 0; antibody_entries != NULL && i < antibody_entries->len; i++)
++    {
++      AntibodyEntry *e = g_ptr_array_index (antibody_entries, i);
++      GtkWidget     *w;
++
++      if (antibody_page_of (notebook, e->object) != page)
++        continue;
++      w = antibody_widget_of (notebook, e->object);
++      if (visible_only && (w == NULL || !gtk_widget_is_visible (w)))
++        continue;
++      xfconf_channel_reset_property (e->channel, e->property, FALSE);
++    }
++}
++
++static gboolean
++antibody_settled (gpointer data)
++{
++  antibody_settling = FALSE;
++  antibody_settling_id = 0;
++  return G_SOURCE_REMOVE;
++}
++
++/* Reset the tab `page` of `notebook`, or every tab (-1) */
++static void
++antibody_reset_pages (GtkNotebook *notebook,
++                      gint         page)
++{
++  gint n = gtk_notebook_get_n_pages (notebook), p;
++
++  antibody_resetting_all = page < 0;
++  antibody_settling = TRUE;
++  if (antibody_settling_id != 0)
++    g_source_remove (antibody_settling_id);
++  antibody_settling_id = g_timeout_add (500, antibody_settled, NULL);
++  for (p = 0; p < n; p++)
++    {
++      AntibodyPage *custom = antibody_page_find (notebook, p);
++
++      if (page >= 0 && p != page)
++        continue;
++      if (custom != NULL && custom->reset != NULL)
++        {
++          custom->reset (custom->data);
++          continue;
++        }
++      antibody_reset_noted (notebook, p, FALSE);
++    }
++  if (antibody_refresh != NULL)
++    antibody_refresh (antibody_refresh_data);
++  antibody_resetting_all = FALSE;
++}
++
++/* The name of a tab, without the mnemonic that translations put in parentheses at the end, as "キーボード(R)" */
++static gchar *
++antibody_page_name (GtkNotebook *notebook,
++                    gint         page)
++{
++  GtkWidget   *child = gtk_notebook_get_nth_page (notebook, page);
++  const gchar *name = child != NULL ? gtk_notebook_get_tab_label_text (notebook, child) : NULL;
++  gchar       *bare = g_strdup (name);
++  gsize        n = bare != NULL ? strlen (bare) : 0;
++
++  if (n >= 3 && bare[n - 1] == ')' && bare[n - 3] == '(' && g_ascii_isalnum (bare[n - 2]))
++    bare[n - 3] = '\0';
++  return bare != NULL ? g_strstrip (bare) : NULL;
++}
++
++static GtkWindow *
++antibody_window_of (GtkWidget *widget)
++{
++  GtkWidget *toplevel = gtk_widget_get_toplevel (widget);
++
++  return GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL;
++}
++
++static void
++antibody_reset_page_clicked (GtkButton   *button,
++                             GtkNotebook *notebook)
++{
++  gint          page = gtk_notebook_get_current_page (notebook);
++  AntibodyPage *custom = antibody_page_find (notebook, page);
++  gchar        *name = antibody_page_name (notebook, page);
++  gchar        *text;
++  gboolean      yes;
++
++  if (custom != NULL && custom->text != NULL && (text = custom->text (custom->data)) != NULL)
++    ;
++  else if (name != NULL)
++    text = g_strdup_printf (_("The settings of the tab “%s” go back to the defaults of the system."), name);
++  else
++    text = g_strdup (_("The settings of this tab go back to the defaults of the system."));
++  yes = xfce_dialog_confirm (antibody_window_of (GTK_WIDGET (notebook)), NULL, _("Reset"), text,
++                             "%s", custom != NULL && custom->question != NULL ? custom->question
++                                                                             : _("Reset this tab to the defaults?"));
++  g_free (text);
++  g_free (name);
++  if (yes)
++    antibody_reset_pages (notebook, page);
++}
++
++static void
++antibody_reset_all_activated (GtkMenuItem *item,
++                              GtkNotebook *notebook)
++{
++  if (xfce_dialog_confirm (antibody_window_of (GTK_WIDGET (notebook)), NULL, _("Reset"),
++                           antibody_all_text != NULL ? antibody_all_text
++                                                     : _("The settings of every tab go back to the defaults of the system."),
++                           "%s", _("Reset all tabs to the defaults?")))
++    antibody_reset_pages (notebook, -1);
++}
++
++static void
++antibody_switch_page (GtkNotebook *notebook,
++                      GtkWidget   *child,
++                      guint        page,
++                      gpointer     data)
++{
++  AntibodyPage *custom = antibody_page_find (notebook, page);
++  gboolean      any = custom != NULL && custom->reset != NULL;
++  guint         i;
++
++  for (i = 0; !any && antibody_entries != NULL && i < antibody_entries->len; i++)
++    any = antibody_page_of (notebook, ((AntibodyEntry *) g_ptr_array_index (antibody_entries, i))->object) == (gint) page;
++  if (antibody_button != NULL)
++    gtk_widget_set_sensitive (antibody_button, any);
++  if (antibody_button != NULL)
++    gtk_button_set_label (GTK_BUTTON (antibody_button),
++                          custom != NULL && custom->label != NULL ? custom->label : _("Reset This Tab…"));
++}
++
++/* Give the tab that holds `page` its own reset: `label` on the button, `question` and `text (data)` in the dialog that
++ * asks first, and `reset (data)` in place of resetting the noted settings of the tab; NULL keeps what other tabs have */
++static G_GNUC_UNUSED void
++antibody_reset_page_custom (GtkWidget   *page,
++                            const gchar *label,
++                            const gchar *question,
++                            gchar     *(*text) (gpointer),
++                            void       (*reset) (gpointer),
++                            gpointer     data)
++{
++  AntibodyPage *p = g_new0 (AntibodyPage, 1);
++
++  if (antibody_pages == NULL)
++    antibody_pages = g_ptr_array_new ();
++  p->page = page;
++  p->label = g_strdup (label);
++  p->question = g_strdup (question);
++  p->text = text;
++  p->reset = reset;
++  p->data = data;
++  g_ptr_array_add (antibody_pages, p);
++}
++
++/* Say what resetting all tabs does when it does more than the tabs show, as resetting every device */
++static G_GNUC_UNUSED void
++antibody_reset_all_text (const gchar *text)
++{
++  g_free (antibody_all_text);
++  antibody_all_text = g_strdup (text);
++}
++
++/* The button and its menu at the end of the tabs of `notebook`; `ui` is the dialog file the dialog was built from,
++ * `refresh` shows again what the dialog handles by hand */
++static void
++antibody_reset_attach (GtkNotebook *notebook,
++                       const gchar *ui,
++                       gsize        ui_length,
++                       void       (*refresh) (gpointer),
++                       gpointer     data)
++{
++  GtkWidget *box, *menu_button, *menu, *item;
++
++  if (notebook == NULL || antibody_reset_disabled ())
++    return;
++  antibody_ui = ui;
++  antibody_ui_length = ui_length;
++  antibody_refresh = refresh;
++  antibody_refresh_data = data;
++
++  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++  gtk_style_context_add_class (gtk_widget_get_style_context (box), "linked");
++  gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
++  gtk_widget_set_margin_end (box, 4);
++
++  antibody_button = gtk_button_new_with_label (_("Reset This Tab…"));
++  gtk_widget_set_tooltip_text (antibody_button, _("Put the settings of this tab back to the defaults of the system"));
++  g_signal_connect (antibody_button, "clicked", G_CALLBACK (antibody_reset_page_clicked), notebook);
++  gtk_box_pack_start (GTK_BOX (box), antibody_button, FALSE, FALSE, 0);
++
++  menu = gtk_menu_new ();
++  item = gtk_menu_item_new_with_label (_("Reset All Tabs…"));
++  g_signal_connect (item, "activate", G_CALLBACK (antibody_reset_all_activated), notebook);
++  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++  gtk_widget_show_all (menu);
++
++  menu_button = gtk_menu_button_new ();
++  gtk_menu_button_set_popup (GTK_MENU_BUTTON (menu_button), menu);
++  gtk_widget_set_tooltip_text (menu_button, _("More ways to reset"));
++  gtk_box_pack_start (GTK_BOX (box), menu_button, FALSE, FALSE, 0);
++
++  gtk_widget_show_all (box);
++  gtk_notebook_set_action_widget (notebook, box, GTK_PACK_END);
++  g_signal_connect (notebook, "switch-page", G_CALLBACK (antibody_switch_page), NULL);
++  antibody_switch_page (notebook, NULL, gtk_notebook_get_current_page (notebook), NULL);
++}
++
++#endif /* ANTIBODY_RESET_H */
+diff -ruN a/src/xfce4-screensaver-preferences.c b/src/xfce4-screensaver-preferences.c
+--- a/src/xfce4-screensaver-preferences.c	2025-08-15 23:02:14.000000000 +0900
++++ b/src/xfce4-screensaver-preferences.c	2026-12-18 17:29:45.078253873 +0900
+@@ -50,6 +50,17 @@
+ #include "gs-prefs.h" /* for GS_MODE enum */
+ #include "gs-theme-manager.h"
+ #include "xfce-desktop-utils.h"
++#include "antibody-reset.h"
++
++/* Antibody settings-reset: while the dialog shows a value that came from xfconf (one that was taken away included),
++ * what the widgets report is not written back as a value of the user */
++static gboolean showing_xfconf = FALSE;
++#define ANTIBODY_QUIET(set) (showing_xfconf && !antibody_reset_disabled () ? FALSE : (set))
++#define xfconf_channel_set_int(c, p, v) ANTIBODY_QUIET ((xfconf_channel_set_int) ((c), (p), (v)))
++#define xfconf_channel_set_bool(c, p, v) ANTIBODY_QUIET ((xfconf_channel_set_bool) ((c), (p), (v)))
++#define xfconf_channel_set_string(c, p, v) ANTIBODY_QUIET ((xfconf_channel_set_string) ((c), (p), (v)))
++#define xfconf_channel_set_string_list(c, p, v) ANTIBODY_QUIET ((xfconf_channel_set_string_list) ((c), (p), (v)))
++static void antibody_reset_settings (void);
+ 
+ #define GPM_COMMAND "xfce4-power-manager-settings"
+ 
+@@ -1106,10 +1117,14 @@
+     }
+ 
+     if (path) {
++        /* the theme that xfconf has is shown, not written again */
++        gboolean showing = showing_xfconf;
++        showing_xfconf = TRUE;
+         gtk_tree_view_set_cursor (GTK_TREE_VIEW (tree),
+                                   path,
+                                   NULL,
+                                   FALSE);
++        showing_xfconf = showing;
+ 
+         gtk_tree_path_free (path);
+     }
+@@ -1473,7 +1488,17 @@
+ }
+ 
+ static void
++key_changed_cb_real (XfconfChannel *channel, const gchar *key, gpointer data);
++
++static void
+ key_changed_cb (XfconfChannel *channel, const gchar *key, gpointer data) {
++    showing_xfconf = TRUE;
++    key_changed_cb_real (channel, key, data);
++    showing_xfconf = FALSE;
++}
++
++static void
++key_changed_cb_real (XfconfChannel *channel, const gchar *key, gpointer data) {
+     if (strcmp (key, KEY_IDLE_DELAY) == 0) {
+         int delay;
+         delay = xfconf_channel_get_int (channel, key, DEFAULT_KEY_IDLE_DELAY);
+@@ -1538,7 +1563,7 @@
+         gboolean enabled;
+         enabled = xfconf_channel_get_bool (channel, key, DEFAULT_KEY_USER_SWITCH_ENABLED);
+         ui_set_user_switch_enabled (enabled);
+-    } else if (strcmp (key, KEY_THEMES) == 0) {
++    } else if (strcmp (key, KEY_THEMES) == 0 || (strcmp (key, KEY_MODE) == 0 && !antibody_reset_disabled ())) {
+         GtkWidget *treeview;
+         treeview = GTK_WIDGET (gtk_builder_get_object (builder, "saver_themes_treeview"));
+         if (gtk_tree_view_get_model (GTK_TREE_VIEW (treeview)) != NULL) {
+@@ -1986,6 +2011,8 @@
+     g_signal_connect (widget, "notify::active",
+                       G_CALLBACK (user_switch_toggled_cb), NULL);
+ 
++    antibody_reset_settings ();
++
+     setup_list_size_constraint (list_scroller, treeview);
+     gtk_window_set_default_size (GTK_WINDOW (dialog), 640, 640);
+     gtk_window_set_icon_name (GTK_WINDOW (dialog), "org.xfce.ScreenSaver");
+@@ -2031,6 +2058,61 @@
+     g_idle_add (setup_treeview_idle, NULL);
+ }
+ 
++/* Antibody settings-reset: the settings of each tab, and a reset of the screensaver tab that takes the arguments of
++ * the themes too (/screensavers/<theme>/arguments, written by the configure button) */
++static void
++antibody_reset_saver_tab (gpointer data) {
++    GtkNotebook *notebook = GTK_NOTEBOOK (gtk_builder_get_object (builder, "notebook"));
++    GtkWidget *page = data;
++
++    antibody_reset_noted (notebook, gtk_notebook_page_num (notebook, page), FALSE);
++    xfconf_channel_reset_property (screensaver_channel, "/screensavers", TRUE);
++}
++
++static void
++antibody_reset_settings (void) {
++    static const struct {
++        const gchar *key;
++        const gchar *widget;
++    } settings[] = {
++        { KEY_SAVER_ENABLED, "saver_enabled" },
++        { KEY_MODE, "saver_themes_treeview" },
++        { KEY_THEMES, "saver_themes_treeview" },
++        { KEY_IDLE_ACTIVATION_ENABLED, "saver_idle_activation_enabled" },
++        { KEY_IDLE_DELAY, "saver_idle_activation_delay" },
++        { KEY_FULLSCREEN_INHIBIT, "saver_fullscreen_inhibit_enabled" },
++        { KEY_CYCLE_DELAY, "saver_themes_cycle_delay" },
++        { KEY_LOCK_ENABLED, "lock_enabled" },
++        { KEY_LOCK_WITH_SAVER_ENABLED, "lock_saver_activation_enabled" },
++        { KEY_LOCK_WITH_SAVER_DELAY, "lock_saver_activation_delay" },
++        { KEY_LOCK_ON_SLEEP, "lock_suspend_hibernate_enabled" },
++        { KEY_KEYBOARD_ENABLED, "lock_embedded_keyboard_enabled" },
++        { KEY_KEYBOARD_COMMAND, "lock_embedded_keyboard_command" },
++        { KEY_STATUS_MESSAGE_ENABLED, "lock_status_messages_enabled" },
++        { KEY_LOGOUT_ENABLED, "lock_logout_enabled" },
++        { KEY_LOGOUT_DELAY, "lock_logout_delay" },
++        { KEY_LOGOUT_COMMAND, "lock_logout_command" },
++        { KEY_USER_SWITCH_ENABLED, "lock_user_switching_enabled" },
++    };
++    GtkNotebook *notebook = GTK_NOTEBOOK (gtk_builder_get_object (builder, "notebook"));
++    GObject *treeview = gtk_builder_get_object (builder, "saver_themes_treeview");
++    guint i;
++    gint page;
++
++    if (notebook == NULL || antibody_reset_disabled ())
++        return;
++    for (i = 0; i < G_N_ELEMENTS (settings); i++) {
++        GObject *widget = gtk_builder_get_object (builder, settings[i].widget);
++        if (widget != NULL)
++            antibody_note (screensaver_channel, settings[i].key, widget);
++    }
++    page = antibody_page_of (notebook, treeview);
++    if (page >= 0)
++        antibody_reset_page_custom (gtk_notebook_get_nth_page (notebook, page), NULL, NULL, NULL,
++                                    antibody_reset_saver_tab, gtk_notebook_get_nth_page (notebook, page));
++    antibody_reset_attach (notebook, NULL, 0, NULL, NULL);
++}
++
+ static void
+ finalize_capplet (void) {
+     if (screensaver_channel)

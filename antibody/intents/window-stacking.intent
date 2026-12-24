@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=Keep the panel within reach, and full screen windows covering their monitor
+Title[ja]=パネルはいつでも手が届き、全画面表示はそのモニターを覆い続ける
+Antibodies=xfwm4-layers
+Restart=xfwm4 --replace
+
+[xfwm4-layers]
+Description=Windows kept above stay below the panel and full screen windows (before, they covered both); a full screen window stays over the panel while another monitor is in use; what the panel pops up is in front of notifications
+Description[ja]=「常に手前」のウィンドウはパネルと全画面表示の下になる(元は両方を覆った)。別のモニターを操作しても全画面表示の上にパネルが出ない。パネルから開く窓は通知より手前
+Kind=patch
+Fix=patches/xfwm4/xfwm4-stacking-layers.patch

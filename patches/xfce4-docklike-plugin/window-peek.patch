@@ -1,0 +1,278 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of xfce4-docklike-plugin
+Antibody dock-peek-window and the switch delay of the window list.
+
+dock-peek-window: while the pointer is on a window in the window list, that window is shown in front and every
+other window almost transparent, at once, so that it is seen in full at its place before it is chosen; the pointer
+leaving the list, a click or the list closing ends it. The dock asks the window manager with a client message
+_ANTIBODY_PEEK to the root window (the window to show, or None for the end; and the window of the list, whose
+unmapping ends it too); xfwm4 of Antibody does the drawing. Minimized windows are not shown.
+
+dock-peek-delay: while a list is open, the list of another button replaces it only when the pointer stays on that
+button for a while (menuSwitchDelay, 150 ms, set in the dock settings), instead of at once: a pointer which only
+passes over a neighbouring button on its way keeps the open list.
+
+Each can be turned off at run time (antibodies dock-peek-window, dock-peek-delay).
+
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2026-12-19 14:58:35.647500081 +0900
++++ b/po/ja.po	2026-12-19 15:02:08.756219207 +0900
+@@ -244,5 +244,8 @@
+ msgid "_Delay before the window list appears (milliseconds):"
+ msgstr "ウィンドウ一覧を出すまでの時間 (ミリ秒)(_D):"
+ 
+-msgid "While the list of another button is open, the list follows the pointer at once."
+-msgstr "ほかのボタンの一覧が開いているときは、待たずにポインターの先の一覧に切り替わります。"
++msgid "Delay before the list of another button replaces the open one (_milliseconds):"
++msgstr "ほかのボタンの一覧に切り替えるまでの時間 (ミリ秒)(_M):"
++
++msgid "A pointer which only passes over another button keeps the open list."
++msgstr "ほかのボタンの上を通り過ぎるだけなら、開いている一覧はそのまま残ります。"
+diff -ruN a/src/Group.cpp b/src/Group.cpp
+--- a/src/Group.cpp	2026-12-19 14:58:35.647603452 +0900
++++ b/src/Group.cpp	2026-12-19 15:02:03.839001122 +0900
+@@ -209,12 +209,13 @@
+ 				me->mMenuShowTimeout.mDuration = 90;
+ 			else
+ 			{
+-				// the list of another button is open: follow the pointer at once
++				// the list of another button is open: switch to this one only when the pointer stays on it
++				// for a while, so that passing over it keeps the open list
+ 				bool shown = false;
+ 				Dock::mGroups.forEach([&shown](std::pair<std::shared_ptr<AppInfo>, std::shared_ptr<Group>> g) -> void {
+ 					shown = shown || g.second->mGroupMenu.mVisible;
+ 				});
+-				me->mMenuShowTimeout.mDuration = shown ? 0 : (uint)Settings::menuShowDelay;
++				me->mMenuShowTimeout.mDuration = (uint)(shown ? Settings::menuSwitchDelay : Settings::menuShowDelay);
+ 			}
+ 			me->mMenuShowTimeout.start();
+ 
+diff -ruN a/src/GroupMenu.cpp b/src/GroupMenu.cpp
+--- a/src/GroupMenu.cpp	2026-03-02 21:11:41.000000000 +0900
++++ b/src/GroupMenu.cpp	2026-12-19 15:02:25.753312145 +0900
+@@ -231,6 +231,8 @@
+ 
+ void GroupMenu::hide()
+ {
++	if (mVisible)
++		peekWindowEnd();
+ 	mVisible = false;
+ 	gtk_widget_hide(mWindow);
+ }
+diff -ruN a/src/GroupMenuItem.cpp b/src/GroupMenuItem.cpp
+--- a/src/GroupMenuItem.cpp	2026-12-19 14:58:35.647707214 +0900
++++ b/src/GroupMenuItem.cpp	2026-12-19 15:04:30.305567509 +0900
+@@ -26,6 +26,91 @@
+ 
+ static GtkTargetEntry entries[1] = {{(gchar*)"any", 0, 0}};
+ 
++/*
++ * Antibody dock-peek-window: while the pointer is on a window of the list, the window manager
++ * (xfwm4 of Antibody) shows that window in front and the others almost transparent, at once.
++ * The request is a client message _ANTIBODY_PEEK to the root window, with the window to show
++ * (None: the end) and the window of the list, whose unmapping ends it too.
++ */
++namespace
++{
++	guint sPeekEndSource = 0;
++
++	void peekSend(Window target, GtkWidget* list)
++	{
++#ifdef ENABLE_X11
++		GdkDisplay* display = gdk_display_get_default();
++		GdkWindow* gdkList = list != nullptr ? gtk_widget_get_window(gtk_widget_get_toplevel(list)) : nullptr;
++		Display* dpy;
++		XEvent ev = {};
++
++		if (!GDK_IS_X11_DISPLAY(display))
++			return;
++		dpy = GDK_DISPLAY_XDISPLAY(display);
++		ev.xclient.type = ClientMessage;
++		ev.xclient.window = DefaultRootWindow(dpy);
++		ev.xclient.message_type = gdk_x11_get_xatom_by_name_for_display(display, "_ANTIBODY_PEEK");
++		ev.xclient.format = 32;
++		ev.xclient.data.l[0] = (long)target;
++		ev.xclient.data.l[1] = (long)(target != None && gdkList != nullptr && GDK_IS_X11_WINDOW(gdkList) ? GDK_WINDOW_XID(gdkList) : None);
++		gdk_x11_display_error_trap_push(display);
++		XSendEvent(dpy, DefaultRootWindow(dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
++		XFlush(dpy);
++		gdk_x11_display_error_trap_pop_ignored(display);
++#endif
++	}
++
++	bool peekDisabled()
++	{
++		static int disabled = -1;
++
++		if (disabled < 0)
++			disabled = antibody_disabled("dock-peek-window");
++		return disabled;
++	}
++} // namespace
++
++void peekWindowEnd()
++{
++	if (sPeekEndSource != 0)
++	{
++		g_source_remove(sPeekEndSource);
++		sPeekEndSource = 0;
++	}
++	if (!peekDisabled())
++		peekSend(None, nullptr);
++}
++
++static void peekWindow(GroupMenuItem* item)
++{
++	if (peekDisabled())
++		return;
++	if (sPeekEndSource != 0)
++	{
++		g_source_remove(sPeekEndSource);
++		sPeekEndSource = 0;
++	}
++#ifdef ENABLE_X11
++	if (item->mGroupWindow->getState(XFW_WINDOW_STATE_MINIMIZED) || !GDK_IS_X11_DISPLAY(gdk_display_get_default()))
++		peekSend(None, nullptr);
++	else
++		peekSend(xfw_window_x11_get_xid(item->mGroupWindow->mXfwWindow), GTK_WIDGET(item->mItem));
++#endif
++}
++
++// the pointer left a window of the list: the end, unless it enters another one right away
++static void peekWindowEndSoon()
++{
++	if (peekDisabled() || sPeekEndSource != 0)
++		return;
++	sPeekEndSource = g_timeout_add(30, +[](gpointer) -> gboolean {
++		sPeekEndSource = 0;
++		peekSend(None, nullptr);
++		return G_SOURCE_REMOVE;
++	},
++		nullptr);
++}
++
+ GroupMenuItem::GroupMenuItem(GroupWindow* groupWindow)
+ {
+ 	mGroupWindow = groupWindow;
+@@ -84,7 +169,10 @@
+ 	g_signal_connect(G_OBJECT(mItem), "button-press-event",
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* event, GroupMenuItem* me) {
+ 			if (event->button == GDK_BUTTON_PRIMARY)
++			{
++				peekWindowEnd();
+ 				me->mGroupWindow->activate((event)->time);
++			}
+ 			else if (event->button == GDK_BUTTON_SECONDARY)
+ 			{
+ 				GtkWidget* menu = GTK_WIDGET(g_object_ref_sink(xfw_window_action_menu_new(me->mGroupWindow->mXfwWindow)));
+@@ -126,6 +214,8 @@
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventCrossing* event, GroupMenuItem* me) {
+ 			if (event->state & GDK_BUTTON1_MASK)
+ 				me->mGroupWindow->activate(event->time);
++			else
++				peekWindow(me);
+ 			Help::Gtk::cssClassAdd(widget, "hover_menu_item");
+ 			gtk_widget_queue_draw(widget);
+ 			return true;
+@@ -134,6 +224,9 @@
+ 
+ 	g_signal_connect(G_OBJECT(mItem), "leave-notify-event",
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEvent* event, GroupMenuItem* me) {
++			// not when it goes into a child (the close button): it is still on the item
++			if (event->crossing.detail != GDK_NOTIFY_INFERIOR)
++				peekWindowEndSoon();
+ 			Help::Gtk::cssClassRemove(widget, "hover_menu_item");
+ 			gtk_widget_queue_draw(widget);
+ 			gtk_widget_queue_draw(me->mGroupWindow->mGroup->mButton);
+diff -ruN a/src/GroupMenuItem.hpp b/src/GroupMenuItem.hpp
+--- a/src/GroupMenuItem.hpp	2026-03-02 21:11:41.000000000 +0900
++++ b/src/GroupMenuItem.hpp	2026-12-19 15:02:25.753248618 +0900
+@@ -29,6 +29,8 @@
+ 
+ class GroupWindow;
+ 
++void peekWindowEnd(); // Antibody dock-peek-window
++
+ class GroupMenuItem
+ {
+ public:
+diff -ruN a/src/Settings.cpp b/src/Settings.cpp
+--- a/src/Settings.cpp	2026-12-19 14:58:35.647758308 +0900
++++ b/src/Settings.cpp	2026-12-19 15:02:03.838751001 +0900
+@@ -53,6 +53,7 @@
+ 	State<double> previewScale;
+ 	State<int> previewSleep;
+ 	State<int> menuShowDelay;
++	State<int> menuSwitchDelay;
+ 
+ 	void init()
+ 	{
+@@ -298,6 +299,16 @@
+ 				g_key_file_set_integer(mFile.get(), "user", "menuShowDelay", _menuShowDelay);
+ 				saveFile();
+ 			});
++
++		// while a list is open, the time the pointer stays on another button before its list replaces it, so
++		// that a pointer which only passes over a button on its way keeps the list it is going to
++		menuSwitchDelay.setup(g_key_file_has_key(file, "user", "menuSwitchDelay", nullptr)
++				? CLAMP(g_key_file_get_integer(file, "user", "menuSwitchDelay", nullptr), 0, 2000)
++				: 150,
++			[](int _menuSwitchDelay) -> void {
++				g_key_file_set_integer(mFile.get(), "user", "menuSwitchDelay", _menuSwitchDelay);
++				saveFile();
++			});
+ 	}
+ 
+ 	void finalize()
+diff -ruN a/src/Settings.hpp b/src/Settings.hpp
+--- a/src/Settings.hpp	2026-12-19 14:58:35.647810124 +0900
++++ b/src/Settings.hpp	2026-12-19 15:02:03.838876903 +0900
+@@ -70,6 +70,7 @@
+ 	extern State<int> previewSleep;
+ 	// Antibody dock-peek-delay: milliseconds before the window list of a hovered button appears
+ 	extern State<int> menuShowDelay;
++	extern State<int> menuSwitchDelay;
+ }; // namespace Settings
+ 
+ #endif // SETTINGS_HPP
+diff -ruN a/src/SettingsDialog.cpp b/src/SettingsDialog.cpp
+--- a/src/SettingsDialog.cpp	2026-12-19 14:58:35.647865947 +0900
++++ b/src/SettingsDialog.cpp	2026-12-19 15:02:08.754458358 +0900
+@@ -136,7 +136,7 @@
+ 			GtkWidget* label = gtk_label_new_with_mnemonic(_("_Delay before the window list appears (milliseconds):"));
+ 			GtkWidget* spin = gtk_spin_button_new_with_range(0, 2000, 50);
+ 
+-			gtk_widget_set_tooltip_text(row, _("While the list of another button is open, the list follows the pointer at once."));
++
+ 			gtk_label_set_mnemonic_widget(GTK_LABEL(label), spin);
+ 			gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), Settings::menuShowDelay);
+ 			g_signal_connect(spin, "value-changed",
+@@ -147,10 +147,28 @@
+ 			gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+ 			gtk_box_pack_start(GTK_BOX(row), spin, FALSE, FALSE, 0);
+ 			gtk_widget_show_all(row);
++
++			GtkWidget* row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
++			GtkWidget* label2 = gtk_label_new_with_mnemonic(_("Delay before the list of another button replaces the open one (_milliseconds):"));
++			GtkWidget* spin2 = gtk_spin_button_new_with_range(0, 2000, 10);
++
++			gtk_widget_set_tooltip_text(row2, _("A pointer which only passes over another button keeps the open list."));
++			gtk_label_set_mnemonic_widget(GTK_LABEL(label2), spin2);
++			gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin2), Settings::menuSwitchDelay);
++			g_signal_connect(spin2, "value-changed",
++				G_CALLBACK(+[](GtkSpinButton* _spin) {
++					Settings::menuSwitchDelay.set(gtk_spin_button_get_value_as_int(_spin));
++				}),
++				nullptr);
++			gtk_box_pack_start(GTK_BOX(row2), label2, FALSE, FALSE, 0);
++			gtk_box_pack_start(GTK_BOX(row2), spin2, FALSE, FALSE, 0);
++			gtk_widget_show_all(row2);
+ 			if (GTK_IS_GRID(grid))
+ 			{
+ 				gtk_grid_insert_next_to(GTK_GRID(grid), GTK_WIDGET(showPreviews), GTK_POS_BOTTOM);
+ 				gtk_grid_attach_next_to(GTK_GRID(grid), row, GTK_WIDGET(showPreviews), GTK_POS_BOTTOM, 1, 1);
++				gtk_grid_insert_next_to(GTK_GRID(grid), row, GTK_POS_BOTTOM);
++				gtk_grid_attach_next_to(GTK_GRID(grid), row2, row, GTK_POS_BOTTOM, 1, 1);
+ 			}
+ 		}
+ 

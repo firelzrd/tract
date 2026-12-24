@@ -1,0 +1,4 @@
+name: 標準設定
+settings:
+  # The same as the usual setting of Windows: 500 ms, about 30 a second
+  keyboard.repeat.windows: {delay: 1, speed: 31}

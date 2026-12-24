@@ -1,0 +1,20 @@
+Section: misc
+Priority: optional
+Standards-Version: 4.6.2
+Package: tract-repository
+Version: 0.5
+Maintainer: Masahito S <firelzrd@gmail.com>
+Architecture: all
+Breaks: antibody-repository (<< 0.3)
+Replaces: antibody-repository (<< 0.3)
+Postinst: tract-repository.postinst
+Files: tract-archive.gpg /usr/share/keyrings/
+ tract.sources /etc/apt/sources.list.d/
+ tract.pref /etc/apt/preferences.d/
+ 52tract-unattended-upgrades /etc/apt/apt.conf.d/
+Description: The TRACT package repository, and its priority over Ubuntu
+ Adds the repository of the patched packages and of TRACT itself, with its
+ key, and keeps its packages even when Ubuntu has a higher version of them, so
+ that an update of Ubuntu cannot replace a patched package and take its fixes
+ away. Its updates are installed automatically, like the security updates of
+ Ubuntu.
