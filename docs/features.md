@@ -163,6 +163,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 ## Kernel, memory and system
 
 - **Linux 7.3 tuned for the desktop:** BORE scheduler, full preemption, 500 Hz timer, ADIOS I/O scheduler, BBR3 and more. Ubuntu's kernel is kept as a fallback, and is the one used with Secure Boot.
+- **Sound after a restart from Windows:** on computers with the Realtek ALC285 audio chip, the speaker could stay silent or give a siren-like noise when Linux was started by a restart from Windows. The driver now wakes the chip up properly.
 - **Compressed swap in memory** that can recompress, instead of a swap file.
 - **Updates that keep up:** when Ubuntu updates a package TRACT changes, it is rebuilt, tested and released, and installed like any security update.
 

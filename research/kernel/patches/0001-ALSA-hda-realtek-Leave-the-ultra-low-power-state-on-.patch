@@ -1,0 +1,79 @@
+From 77e04505f01578498ef90c9c03d5210c559939eb Mon Sep 17 00:00:00 2001
+From: Masahito Suzuki <firelzrd@gmail.com>
+Date: Sat, 26 Dec 2026 02:44:15 +0900
+Subject: [PATCH] ALSA: hda/realtek: Leave the ultra low power state on ALC285
+ at init
+
+When Windows has run before a warm reboot, the ALC285 codec can still be
+in its ultra low power state when Linux starts: COEF 0x0e has bits 6-8
+cleared and COEF 0x33 has bit 11 set, as alc225_shutup() leaves them when
+spec->ultra_low_power is set. That flag is only set for some Chromebooks,
+so on other machines nothing leaves the state again. The speaker then
+stays silent although the stream runs, or gives a siren-like noise while
+the codec is powered. Only a full power-off cures it.
+
+Check for the state in alc225_init() and leave it with the sequence that
+is already there. Also clear bit 15 of COEF 0x3b, which is set after
+Windows has run but not after a power-off. This has to happen before the
+rest of the init: writing COEFs 0x08, 0x0e and 0x33 after the driver had
+started stopped the siren, but the playback had pops and dropouts until
+the next reboot.
+
+A codec that is not in that state is only read, not written, and the state
+is still not entered on machines without spec->ultra_low_power.
+
+Tested on a laptop with an ALC285 (Intel Comet Lake) by restarting from
+Windows into Linux: siren before the change, normal playback after it.
+---
+ sound/hda/codecs/realtek/alc269.c | 26 +++++++++++++++++++++++++-
+ 1 file changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/sound/hda/codecs/realtek/alc269.c b/sound/hda/codecs/realtek/alc269.c
+index da982cd188f2..26b207c2cfee 100644
+--- a/sound/hda/codecs/realtek/alc269.c
++++ b/sound/hda/codecs/realtek/alc269.c
+@@ -605,16 +605,40 @@ static void alc285_hp_init(struct hda_codec *codec)
+ 	alc_update_coef_idx(codec, 0x4a, 1<<15, 0);
+ }
+ 
++/*
++ * Another OS can leave the codec in its ultra low power state, which survives a
++ * warm reboot: the supplies of the DACs and ADCs are off, the speaker is silent
++ * or gives a siren-like noise. alc225_shutup() enters this state only when
++ * spec->ultra_low_power is set, so nothing would leave it either.
++ */
++static bool alc285_left_in_ultra_low_power(struct hda_codec *codec)
++{
++	int coef0e, coef33;
++
++	if (codec->core.vendor_id != 0x10ec0285)
++		return false;
++
++	coef0e = alc_read_coef_idx(codec, 0x0e);
++	coef33 = alc_read_coef_idx(codec, 0x33);
++	if (coef0e == -1 || coef33 == -1)
++		return false;
++
++	return !(coef0e & (7 << 6)) && (coef33 & (1 << 11));
++}
++
+ static void alc225_init(struct hda_codec *codec)
+ {
+ 	struct alc_spec *spec = codec->spec;
+ 	hda_nid_t hp_pin = alc_get_hp_pin(spec);
++	bool left_in_ulp = alc285_left_in_ultra_low_power(codec);
+ 	bool hp1_pin_sense, hp2_pin_sense;
+ 
+-	if (spec->ultra_low_power) {
++	if (spec->ultra_low_power || left_in_ulp) {
+ 		alc_update_coef_idx(codec, 0x08, 0x0f << 2, 3<<2);
+ 		alc_update_coef_idx(codec, 0x0e, 7<<6, 7<<6);
+ 		alc_update_coef_idx(codec, 0x33, 1<<11, 0);
++		if (left_in_ulp) /* set by the other OS, not by alc225_shutup() */
++			alc_update_coef_idx(codec, 0x3b, 1<<15, 0);
+ 		msleep(30);
+ 	}
+ 
+-- 
+2.34.1
+
