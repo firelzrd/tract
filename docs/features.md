@@ -136,7 +136,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Wine (64 and 32 bit) is included**, and `.exe` and `.msi` files open by double click.
 - **Input method candidates appear at the text cursor** instead of covering the line you type.
 - **Japanese fonts of Windows are substituted**, so Japanese text does not show as boxes.
-- **A newer winetricks** than Ubuntu's.
+- **A newer winetricks** than Ubuntu's. It is not in the start menu; run `winetricks --gui` in a terminal to open it.
 
 ## Video and discs
 
