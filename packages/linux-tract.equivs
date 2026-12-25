@@ -6,10 +6,10 @@ Package: linux-tract
 Provides: linux-antibody
 Conflicts: linux-antibody
 Replaces: linux-antibody
-Version: 7.3.11.1
+Version: 7.3.11.2
 Maintainer: local <local@localhost>
 Architecture: amd64
-Depends: linux-image-7.3.11-tract (>= 7.3.11-1), linux-headers-7.3.11-tract (>= 7.3.11-1)
+Depends: linux-image-7.3.11-tract (>= 7.3.11-2), linux-headers-7.3.11-tract (>= 7.3.11-2)
 Description: Linux kernel of TRACT (complete)
  The newest TRACT kernel and its headers, as linux-generic is for Ubuntu:
  Linux 7.3 with BORE, poc-selector, cambyses, ADIOS, nap, reflex, lru_cast,
