@@ -1,0 +1,12 @@
+#!/bin/sh
+# Writes choices of @NAME@ into /etc/default/grub, where they are seen and changed: once, by the installer or by the
+# update that brings them. A line that is there already stays as it is. grub.d/50-@ID@.cfg does the rest.
+set -e
+F=${1:-/etc/default/grub}; [ -f "$F" ] || exit 0
+sed -i 's/^# *GRUB_DISABLE_OS_PROBER=false *$/GRUB_DISABLE_OS_PROBER=false/' "$F"
+if ! grep -q '^[# ]*GRUB_SAVEDEFAULT=' "$F"; then
+    grep -q '^GRUB_DEFAULT=' "$F" || echo 'GRUB_DEFAULT=0' >> "$F"
+    sed -i '/^GRUB_DEFAULT=/a\
+# Start what was chosen last (not from "Advanced options"). false: always start GRUB_DEFAULT.\
+GRUB_SAVEDEFAULT=true' "$F"
+fi

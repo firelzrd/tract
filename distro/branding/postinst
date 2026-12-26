@@ -3,6 +3,8 @@
 set -e
 if [ "$1" = configure ]; then
     T=/usr/share/plymouth/themes
+    # once; what the user changes or deletes afterwards stays so
+    if [ -z "$2" ] || dpkg --compare-versions "$2" lt 0.1.2; then sh /usr/share/@ID@/grub-defaults; fi
     if command -v update-grub >/dev/null && [ -e /boot/grub/grub.cfg ]; then update-grub; fi
     update-alternatives --install $T/default.plymouth default.plymouth $T/@ID@/@ID@.plymouth 250
     if command -v update-initramfs >/dev/null; then update-initramfs -u -k all; fi

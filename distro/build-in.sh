@@ -39,6 +39,8 @@ make_pkgs(){
     install -Dm644 /d/branding/grub.cfg $b/etc/default/grub.d/50-$ID.cfg
     install -Dm644 -t $b/usr/share/$ID/grub-theme /d/branding/grub-theme/*
     install -Dm755 /d/branding/09_secureboot $b/etc/grub.d/09_$ID-secureboot
+    install -Dm755 /d/branding/31_timeout $b/etc/grub.d/31_$ID-timeout
+    install -Dm755 /d/branding/grub-defaults $b/usr/share/$ID/grub-defaults
     install -Dm644 /d/branding/60_greeter.conf $b/usr/share/lightdm/lightdm-gtk-greeter.conf.d/60_$ID.conf
     install -Dm644 /d/branding/session.desktop $b/usr/share/xsessions/zorin-os-lite.desktop   # its ID is read by the session scripts
     install -Dm600 /d/branding/01-network-manager-all.yaml $b/etc/netplan/01-network-manager-all.yaml

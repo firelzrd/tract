@@ -12,6 +12,8 @@ install -Dm644 $B/issue $b/etc/issue; install -Dm644 $B/issue.net $b/etc/issue.n
 install -Dm644 $B/grub.cfg $b/etc/default/grub.d/50-$ID.cfg
 install -Dm644 -t $b/usr/share/$ID/grub-theme $B/grub-theme/*
 install -Dm755 $B/09_secureboot $b/etc/grub.d/09_$ID-secureboot
+install -Dm755 $B/31_timeout $b/etc/grub.d/31_$ID-timeout
+install -Dm755 $B/grub-defaults $b/usr/share/$ID/grub-defaults
 install -Dm644 $B/60_greeter.conf $b/usr/share/lightdm/lightdm-gtk-greeter.conf.d/60_$ID.conf
 install -Dm644 $B/session.desktop $b/usr/share/xsessions/zorin-os-lite.desktop   # its ID is read by the session scripts
 install -Dm600 $B/01-network-manager-all.yaml $b/etc/netplan/01-network-manager-all.yaml
