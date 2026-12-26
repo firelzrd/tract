@@ -2,6 +2,12 @@
 # The fonts are Inter (SIL Open Font License), made with grub-mkfont.
 title-text: ""
 desktop-image: "background.jpg"
+# the text screen covers all of it, black: it comes when a system was chosen, and stays until that system draws
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
 + boot_menu {
   left = 8%  width = 52%  top = 39%  height = 45%
   item_font = "TractMenu Regular 32"

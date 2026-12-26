@@ -2,10 +2,13 @@
 # @NAME@: the Antibody kernel is not signed. Where Secure Boot is on, GRUB would refuse it and the PC would not
 # start: choose the newest kernel of Ubuntu there instead, unless another system was chosen last. (GRUB sets "lockdown" itself when Secure Boot is on.)
 set -e
+# plain colors where the theme cannot be shown (05_debian_theme sets cyan on blue)
+echo 'set menu_color_normal=light-gray/black'; echo 'set menu_color_highlight=black/light-gray'
 # Remember the first entry and other systems, not an entry of "Advanced options": an old kernel would start for good.
 if [ "$BRANDING_SAVEDEFAULT" = true ]; then
 cat <<'E'
 function savedefault {
+  clear
   if [ -z "${boot_once}" ]; then
     if regexp '^gnulinux-advanced-' "${chosen}"; then
       true

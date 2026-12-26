@@ -131,8 +131,8 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Tux sleeps on a pillow** while the system boots.
 - **A quiet boot menu** with the same style.
 - **Programs open at once after logging out and in again**, instead of after more than a minute.
-- **Windows in the boot menu:** other systems on the computer are found and offered for 5 seconds, without editing a file. The one you chose last is offered first the next time, so a restart in the middle of a Windows update comes back to Windows.
-- **No 30 seconds of waiting** at every start from a btrfs disk: 5 seconds. The menu uses the resolution of the screen where the firmware would offer 800x600.
+- **Windows in the boot menu:** other systems on the computer are found and offered for 4 seconds, without editing a file. The one you chose last is offered first the next time, so a restart in the middle of a Windows update comes back to Windows.
+- **No 30 seconds of waiting** at every start from a btrfs disk: 4 seconds. Once a system is chosen, the screen turns black until it appears. The menu uses the resolution of the screen where the firmware would offer 800x600.
 
 ## Windows programs
 
