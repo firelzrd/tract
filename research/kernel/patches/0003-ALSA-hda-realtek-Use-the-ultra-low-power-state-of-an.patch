@@ -1,0 +1,150 @@
+From 9b2b33c4f7dc792297aa76770cb7614858af04d1 Mon Sep 17 00:00:00 2001
+From: Masahito Suzuki <firelzrd@gmail.com>
+Date: Sat, 26 Dec 2026 12:06:22 +0900
+Subject: [PATCH 3/3] ALSA: hda/realtek: Use the ultra low power state of an
+ idle ALC285 on 17aa:60f2
+
+After 5 seconds without sound, Windows puts the codec of this laptop into
+its ultra low power state, in which the supplies of the DACs and ADCs are
+off. Linux has code for this state, but uses it only on Chromebooks, and
+there also at system suspend and shutdown.
+
+Use it at runtime suspend, with the same 5 seconds. Leaving it adds about
+30 ms to the resume. The jack detection still works in this state. The
+codec leaves it before a reboot, because an OS that does not know the state
+gets a silent speaker or a siren-like noise.
+---
+ sound/hda/codecs/realtek/alc269.c  | 62 +++++++++++++++++++++++++++++-
+ sound/hda/codecs/realtek/realtek.h |  2 +
+ 2 files changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/sound/hda/codecs/realtek/alc269.c b/sound/hda/codecs/realtek/alc269.c
+index 26b207c2cfee..cca8701098c5 100644
+--- a/sound/hda/codecs/realtek/alc269.c
++++ b/sound/hda/codecs/realtek/alc269.c
+@@ -626,13 +626,50 @@ static bool alc285_left_in_ultra_low_power(struct hda_codec *codec)
+ 	return !(coef0e & (7 << 6)) && (coef33 & (1 << 11));
+ }
+ 
++/*
++ * The ultra low power state for an idle codec: as in alc225_shutup() for
++ * spec->ultra_low_power, but the class D amp is included and the supplies come
++ * back before the rest. Only at runtime suspend, not at system suspend or
++ * shutdown.
++ */
++static void alc285_enter_idle_ultra_low_power(struct hda_codec *codec)
++{
++	struct alc_spec *spec = codec->spec;
++
++	if (hda_codec_dev(codec)->power.runtime_status != RPM_SUSPENDING)
++		return;
++
++	msleep(150);
++	alc_update_coef_idx(codec, 0x08, 3<<2, 0);
++	alc_update_coef_idx(codec, 0x3b, 1<<15, 1<<15);
++	alc_update_coef_idx(codec, 0x0e, 7<<6, 0);
++	alc_update_coef_idx(codec, 0x33, 1<<11, 1<<11);
++	spec->in_idle_ultra_low_power = 1;
++}
++
++static void alc285_leave_idle_ultra_low_power(struct hda_codec *codec)
++{
++	struct alc_spec *spec = codec->spec;
++
++	alc_update_coef_idx(codec, 0x33, 1<<11, 0);
++	alc_update_coef_idx(codec, 0x0e, 7<<6, 7<<6);
++	msleep(30);
++	alc_update_coef_idx(codec, 0x08, 3<<2, 3<<2);
++	alc_update_coef_idx(codec, 0x3b, 1<<15, 0);
++	spec->in_idle_ultra_low_power = 0;
++}
++
+ static void alc225_init(struct hda_codec *codec)
+ {
+ 	struct alc_spec *spec = codec->spec;
+ 	hda_nid_t hp_pin = alc_get_hp_pin(spec);
+-	bool left_in_ulp = alc285_left_in_ultra_low_power(codec);
+ 	bool hp1_pin_sense, hp2_pin_sense;
++	bool left_in_ulp;
++
++	if (spec->in_idle_ultra_low_power)
++		alc285_leave_idle_ultra_low_power(codec);
+ 
++	left_in_ulp = alc285_left_in_ultra_low_power(codec);
+ 	if (spec->ultra_low_power || left_in_ulp) {
+ 		alc_update_coef_idx(codec, 0x08, 0x0f << 2, 3<<2);
+ 		alc_update_coef_idx(codec, 0x0e, 7<<6, 7<<6);
+@@ -732,6 +769,8 @@ static void alc225_shutup(struct hda_codec *codec)
+ 		alc_update_coef_idx(codec, 0x4a, 3<<4, 2<<4);
+ 		msleep(30);
+ 	}
++	if (spec->idle_ultra_low_power)
++		alc285_enter_idle_ultra_low_power(codec);
+ }
+ 
+ static void alc222_init(struct hda_codec *codec)
+@@ -2941,6 +2980,19 @@ static void alc295_fixup_chromebook(struct hda_codec *codec,
+ 	}
+ }
+ 
++static void alc285_fixup_idle_ultra_low_power(struct hda_codec *codec,
++					      const struct hda_fixup *fix, int action)
++{
++	struct alc_spec *spec = codec->spec;
++
++	if (action != HDA_FIXUP_ACT_PRE_PROBE || codec->core.vendor_id != 0x10ec0285)
++		return;
++
++	spec->idle_ultra_low_power = 1;
++	codec->power_save_min = 5000;
++	codec->resume_at_shutdown = 1;
++}
++
+ static void alc256_fixup_chromebook(struct hda_codec *codec,
+ 				    const struct hda_fixup *fix, int action)
+ {
+@@ -4174,6 +4226,7 @@ enum {
+ 	ALC295_FIXUP_HP_MUTE_LED_COEFBIT11,
+ 	ALC295_FIXUP_HP_PAVILION_MUTE_LED_1B,
+ 	ALC269_FIXUP_THINKPAD_ACPI,
++	ALC285_FIXUP_LENOVO_IDLE_ULTRA_LOW_POWER,
+ 	ALC269_FIXUP_LENOVO_XPAD_ACPI,
+ 	ALC269_FIXUP_DMIC_THINKPAD_ACPI,
+ 	ALC269VB_FIXUP_INFINIX_ZERO_BOOK_13,
+@@ -5142,6 +5195,12 @@ static const struct hda_fixup alc269_fixups[] = {
+ 		.chained = true,
+ 		.chain_id = ALC269_FIXUP_SKU_IGNORE,
+ 	},
++	[ALC285_FIXUP_LENOVO_IDLE_ULTRA_LOW_POWER] = {
++		.type = HDA_FIXUP_FUNC,
++		.v.func = alc285_fixup_idle_ultra_low_power,
++		.chained = true,
++		.chain_id = ALC269_FIXUP_LENOVO_XPAD_ACPI,
++	},
+ 	[ALC269_FIXUP_LENOVO_XPAD_ACPI] = {
+ 		.type = HDA_FIXUP_FUNC,
+ 		.v.func = alc_fixup_ideapad_acpi,
+@@ -8519,6 +8578,7 @@ static const struct hda_quirk alc269_fixup_tbl[] = {
+ 	SND_PCI_QUIRK(0x17aa, 0x5109, "Thinkpad", ALC269_FIXUP_THINKPAD_LIMIT_INT_MIC_BOOST),
+ 	SND_PCI_QUIRK(0x17aa, 0x511e, "Thinkpad", ALC298_FIXUP_TPT470_DOCK),
+ 	SND_PCI_QUIRK(0x17aa, 0x511f, "Thinkpad", ALC298_FIXUP_TPT470_DOCK),
++	SND_PCI_QUIRK(0x17aa, 0x60f2, "Lenovo", ALC285_FIXUP_LENOVO_IDLE_ULTRA_LOW_POWER),
+ 	SND_PCI_QUIRK(0x17aa, 0x9e54, "LENOVO NB", ALC269_FIXUP_LENOVO_EAPD),
+ 	SND_PCI_QUIRK(0x17aa, 0x9e56, "Lenovo ZhaoYang CF4620Z", ALC286_FIXUP_SONY_MIC_NO_PRESENCE),
+ 	SND_PCI_QUIRK(0x1849, 0x0269, "Positivo Master C6400", ALC269VB_FIXUP_ASUS_ZENBOOK),
+diff --git a/sound/hda/codecs/realtek/realtek.h b/sound/hda/codecs/realtek/realtek.h
+index de95642bb648..bacfeb08f23d 100644
+--- a/sound/hda/codecs/realtek/realtek.h
++++ b/sound/hda/codecs/realtek/realtek.h
+@@ -116,6 +116,8 @@ struct alc_spec {
+ 	unsigned int done_hp_init:1;
+ 	unsigned int no_shutup_pins:1;
+ 	unsigned int ultra_low_power:1;
++	unsigned int idle_ultra_low_power:1;	/* only at runtime suspend */
++	unsigned int in_idle_ultra_low_power:1;
+ 	unsigned int has_hs_key:1;
+ 	unsigned int no_internal_mic_pin:1;
+ 	unsigned int en_3kpull_low:1;
+-- 
+2.34.1
+

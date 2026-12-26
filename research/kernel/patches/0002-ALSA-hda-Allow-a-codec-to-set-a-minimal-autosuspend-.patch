@@ -1,0 +1,61 @@
+From 2aad4b31c5a458230ec057b4b58647c77baf27dd Mon Sep 17 00:00:00 2001
+From: Masahito Suzuki <firelzrd@gmail.com>
+Date: Sat, 26 Dec 2026 12:06:22 +0900
+Subject: [PATCH 2/3] ALSA: hda: Allow a codec to set a minimal autosuspend
+ delay and to resume at shutdown
+
+A codec driver may put the codec into a deeper low power state when it is
+runtime suspended. Two things are needed for that:
+
+- The way in and out takes longer, so it should not happen in every short
+  pause. power_save_min is the shortest autosuspend delay of the codec;
+  power saving can still be switched off with power_save=0.
+
+- The state can survive a warm reboot, and the next OS may not know how to
+  leave it. With resume_at_shutdown the codec is resumed at shutdown, so
+  that the suspend after it is a normal one.
+---
+ include/sound/hda_codec.h | 3 +++
+ sound/hda/common/codec.c  | 5 +++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/include/sound/hda_codec.h b/include/sound/hda_codec.h
+index c7f29ad64e02..df130b62f0c8 100644
+--- a/include/sound/hda_codec.h
++++ b/include/sound/hda_codec.h
+@@ -261,6 +261,9 @@ struct hda_codec {
+ 	unsigned int no_stream_clean_at_suspend:1; /* do not clean streams at suspend */
+ 	unsigned int ctl_dev_id:1; /* old control element id build behaviour */
+ 	unsigned int eld_jack_detect:1;	/* Machine jack-detection by ELD */
++	unsigned int resume_at_shutdown:1; /* resume before the final suspend */
++
++	int power_save_min;	/* shortest autosuspend delay in ms, 0 = any */
+ 
+ 	unsigned long power_on_acct;
+ 	unsigned long power_off_acct;
+diff --git a/sound/hda/common/codec.c b/sound/hda/common/codec.c
+index 27cb6419e64b..f0166e817c6c 100644
+--- a/sound/hda/common/codec.c
++++ b/sound/hda/common/codec.c
+@@ -3049,6 +3049,9 @@ void snd_hda_codec_shutdown(struct hda_codec *codec)
+ 	list_for_each_entry(cpcm, &codec->pcm_list_head, list)
+ 		snd_pcm_suspend_all(cpcm->pcm);
+ 
++	/* leave a state that is only for runtime suspend, see the flag's users */
++	if (codec->resume_at_shutdown)
++		pm_runtime_get_sync(hda_codec_dev(codec));
+ 	pm_runtime_force_suspend(hda_codec_dev(codec));
+ 	pm_runtime_disable(hda_codec_dev(codec));
+ }
+@@ -3437,6 +3440,8 @@ void snd_hda_codec_set_power_save(struct hda_codec *codec, int delay)
+ 
+ 	if (delay == 0 && codec->auto_runtime_pm)
+ 		delay = 3000;
++	if (delay > 0)
++		delay = max(delay, codec->power_save_min);
+ 
+ 	if (delay > 0) {
+ 		pm_runtime_set_autosuspend_delay(dev, delay);
+-- 
+2.34.1
+

@@ -18,6 +18,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Applications](#applications)
 - [Languages and fonts](#languages-and-fonts)
 - [Kernel, memory and system](#kernel-memory-and-system)
+- [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
 - [All antibodies](#all-antibodies-76)
 
@@ -163,9 +164,15 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 ## Kernel, memory and system
 
 - **Linux 7.3 tuned for the desktop:** BORE scheduler, full preemption, 500 Hz timer, ADIOS I/O scheduler, BBR3 and more. Ubuntu's kernel is kept as a fallback, and is the one used with Secure Boot.
-- **Sound after a restart from Windows:** on computers with the Realtek ALC285 audio chip, the speaker could stay silent or give a siren-like noise when Linux was started by a restart from Windows. The driver now wakes the chip up properly.
 - **Compressed swap in memory** that can recompress, instead of a swap file.
 - **Updates that keep up:** when Ubuntu updates a package TRACT changes, it is rebuilt, tested and released, and installed like any security update.
+
+## Hardware support
+
+What TRACT's kernel does for certain hardware, on top of Linux itself. It is part of the drivers, so it cannot be switched off like an antibody.
+
+- **Sound after a restart from Windows:** on computers with the Realtek ALC285 audio chip, the speaker could stay silent or give a siren-like noise when Linux was started by a restart from Windows. The driver now wakes the chip up properly.
+- **Less power for the audio chip:** on a Lenovo laptop with the Realtek ALC285 (17aa:60f2), the chip goes into its deepest low power state 5 seconds after the last sound, as in Windows. From there, sound starts about 30 ms later.
 
 ## The ISO and the installer
 
