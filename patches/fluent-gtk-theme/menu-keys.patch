@@ -1,0 +1,20 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of the theme
+Antibody gtk4-menu-keys: in the menus of GTK 4 applications such as Files, the item chosen with the arrow keys has
+the background of the one under the pointer. The theme takes the focus ring away there and gave nothing instead, so
+that only the color of the text changed a little.
+
+--- a/src/_sass/gtk/_common-4.0.scss
++++ b/src/_sass/gtk/_common-4.0.scss
+@@ -2883,6 +2883,11 @@
+       outline: none;
+     }
+ 
++    // Antibody: the item chosen with the arrow keys looks as the one under the pointer (only its text changed)
++    &:selected {
++      background-color: $overlay-hover;
++    }
++
+     arrow {
+       &.left {
+         -gtk-icon-source: -gtk-icontheme("go-previous-symbolic");

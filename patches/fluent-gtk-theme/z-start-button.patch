@@ -1,0 +1,19 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3, that of fluent-gtk-theme
+Description: The start button gets lighter under the pointer and while its menu is open
+ In the same steps as the task buttons beside it; it got darker. Needs task-buttons.patch.
+Forwarded: no
+
+--- a/src/_sass/gtk/apps/_xfce.scss
++++ b/src/_sass/gtk/apps/_xfce.scss
+@@ -230,3 +230,10 @@
+ #docklike-plugin button.hover_group { background-color: rgba(white, $task-hover); }
+ #docklike-plugin button.active_group { background-color: rgba(white, $task-active); }
+ #docklike-plugin button.active_group.hover_group { background-color: rgba(white, $task-both); }
++
++// Antibody: the start button gets lighter in the same steps as a task button; :checked while its menu is open
++#zorinmenulite-button, #zorinmenulite-button:hover, #zorinmenulite-button:active,
++#zorinmenulite-button:checked { background-image: none; box-shadow: none; }
++#zorinmenulite-button:hover { background-color: rgba(white, $task-hover); }
++#zorinmenulite-button:active, #zorinmenulite-button:checked { background-color: rgba(white, $task-active); }
++#zorinmenulite-button:checked:hover { background-color: rgba(white, $task-both); }
