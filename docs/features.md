@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-79)
+- [All antibodies](#all-antibodies-80)
 
 ## Menus and clicks
 
@@ -183,7 +183,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (79)
+## All antibodies (80)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -392,6 +392,10 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 **Moving the window by the video**
 
 - `celluloid-drag-anchor`: A window dragged by its video stays under the pointer, a double click still toggles full screen, and every drag works
+
+**A window that answers while a film loads**
+
+- `celluloid-no-waiting`: The window is closed at once, also while a film on a slow network is loading, and does not wait for the player to answer. It stayed for seconds
 
 ### Window manager
 

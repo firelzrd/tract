@@ -1,0 +1,14 @@
+[Intent]
+Program=Video player
+Program[ja]=動画プレイヤー
+Title=A window that answers while a film loads
+Title[ja]=動画の読み込み中も操作できるウィンドウ
+Antibodies=celluloid-no-waiting
+Restart=Close and open Celluloid
+Restart[ja]=Celluloidを開き直す
+
+[celluloid-no-waiting]
+Description=The window is closed at once and does not wait for the player to answer
+Description[ja]=ウィンドウをすぐ閉じ、再生エンジンの返事を待って固まらない
+Kind=patch
+Fix=patches/celluloid/z-celluloid-no-waiting.patch

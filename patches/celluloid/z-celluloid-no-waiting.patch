@@ -1,0 +1,440 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of Celluloid
+The window answers while a film is loading, and is closed at once.
+
+The window stayed, without answering, until mpv had ended, and mpv ends only when the read that is on its way is
+done: seconds on a slow network. Now mpv ends in a thread, and the program waits for it after the window is gone.
+The lists of the tracks, the chapters, the tags and the files are taken as mpv tells them, not asked for again,
+which took seconds, too (antibody celluloid-no-waiting).
+
+diff -u a/src/celluloid-main.c b/src/celluloid-main.c
+--- a/src/celluloid-main.c
++++ b/src/celluloid-main.c
+@@ -23,6 +23,7 @@
+ 
+ #include "celluloid-application.h"
+ #include "celluloid-def.h"
++#include "celluloid-mpv.h"
+ 
+ int
+ main(int argc, char **argv)
+@@ -36,6 +37,7 @@
+ 	status = g_application_run(G_APPLICATION(app), argc, argv);
+ 
+ 	g_object_unref(app);
++	celluloid_mpv_wait_for_end();
+ 
+ 	return status;
+ }
+diff -u a/src/celluloid-model.c b/src/celluloid-model.c
+--- a/src/celluloid-model.c
++++ b/src/celluloid-model.c
+@@ -1177,7 +1177,8 @@
+ {
+ 	gdouble time_pos = 0.0;
+ 
+-	if(!model->idle_active)
++	if(	!model->idle_active &&
++		!celluloid_mpv_is_loading(CELLULOID_MPV(model)) )
+ 	{
+ 		celluloid_mpv_get_property(	CELLULOID_MPV(model),
+ 						"time-pos",
+diff -u a/src/celluloid-mpv.c b/src/celluloid-mpv.c
+--- a/src/celluloid-mpv.c
++++ b/src/celluloid-mpv.c
+@@ -70,6 +70,7 @@
+ 	gboolean init_vo_config;
+ 	gboolean force_opengl;
+ 	gboolean use_opengl;
++	gboolean loading;
+ 	gint64 wid;
+ 	void *render_update_callback_data;
+ 	void (*render_update_callback)(void *data);
+@@ -200,6 +201,104 @@
+ 	}
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++gboolean
++celluloid_mpv_antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* While a file is loading, mpv may take seconds to answer, and there is no
++ * position to ask for.
++ */
++gboolean
++celluloid_mpv_is_loading(CelluloidMpv *mpv)
++{
++	return	get_private(mpv)->loading &&
++		!celluloid_mpv_antibody_disabled("celluloid-no-waiting");
++}
++
++/* Threads in which a player ends */
++static GSList *ending = NULL;
++
++static gpointer
++end_player(gpointer data)
++{
++	mpv_terminate_destroy(data);
++
++	return NULL;
++}
++
++/* mpv ends only when the read that is on its way is done, which takes seconds
++ * on a slow network. The window must not wait for that.
++ */
++static void
++quit_in_thread(CelluloidMpv *mpv)
++{
++	CelluloidMpvPrivate *priv = get_private(mpv);
++
++	g_info("Terminating mpv in a thread");
++	mpv_set_wakeup_callback(priv->mpv_ctx, NULL, NULL);
++	celluloid_mpv_command_string(mpv, "quit");
++
++	if(priv->render_ctx)
++	{
++		mpv_render_context_free(priv->render_ctx);
++		priv->render_ctx = NULL;
++	}
++
++	ending =	g_slist_prepend
++			(ending, g_thread_new("end", end_player, priv->mpv_ctx));
++	priv->mpv_ctx = NULL;
++}
++
++void
++celluloid_mpv_wait_for_end(void)
++{
++	/* The windows are closed, but nothing has told the display yet */
++	if(ending && gdk_display_get_default())
++	{
++		gdk_display_sync(gdk_display_get_default());
++	}
++
++	while(ending)
++	{
++		g_thread_join(ending->data);
++		ending = g_slist_delete_link(ending, ending);
++	}
++}
++
+ static void
+ dispose(GObject *object)
+ {
+@@ -207,7 +306,14 @@
+ 
+ 	if(get_private(mpv)->mpv_ctx)
+ 	{
+-		celluloid_mpv_quit(mpv);
++		if(celluloid_mpv_antibody_disabled("celluloid-no-waiting"))
++		{
++			celluloid_mpv_quit(mpv);
++		}
++		else
++		{
++			quit_in_thread(mpv);
++		}
+ 		while(g_source_remove_by_user_data(object));
+ 	}
+ 
+@@ -235,6 +341,16 @@
+ static void
+ mpv_event_notify(CelluloidMpv *mpv, gint event_id, gpointer event_data)
+ {
++	if(event_id == MPV_EVENT_START_FILE)
++	{
++		get_private(mpv)->loading = TRUE;
++	}
++	else if(	event_id == MPV_EVENT_FILE_LOADED ||
++			event_id == MPV_EVENT_END_FILE )
++	{
++		get_private(mpv)->loading = FALSE;
++	}
++
+ 	if(event_id == MPV_EVENT_PROPERTY_CHANGE)
+ 	{
+ 		mpv_event_property *prop = event_data;
+diff -u a/src/celluloid-mpv.h b/src/celluloid-mpv.h
+--- a/src/celluloid-mpv.h
++++ b/src/celluloid-mpv.h
+@@ -72,6 +72,16 @@
+ void
+ celluloid_mpv_quit(CelluloidMpv *mpv);
+ 
++gboolean
++celluloid_mpv_antibody_disabled(const gchar *name);
++
++gboolean
++celluloid_mpv_is_loading(CelluloidMpv *mpv);
++
++/* Waits until the players of the closed windows have ended */
++void
++celluloid_mpv_wait_for_end(void);
++
+ void
+ celluloid_mpv_load_track(CelluloidMpv *mpv, const gchar *uri, TrackType type);
+ 
+diff -u a/src/celluloid-player.c b/src/celluloid-player.c
+--- a/src/celluloid-player.c
++++ b/src/celluloid-player.c
+@@ -161,16 +161,16 @@
+ parse_playlist_entry(mpv_node_list *node);
+ 
+ static void
+-update_playlist(CelluloidPlayer *player);
++update_playlist(CelluloidPlayer *player, const mpv_node *told);
+ 
+ static void
+-update_metadata(CelluloidPlayer *player);
++update_metadata(CelluloidPlayer *player, const mpv_node *told);
+ 
+ static void
+-update_chapter_list(CelluloidPlayer *player);
++update_chapter_list(CelluloidPlayer *player, const mpv_node *told);
+ 
+ static void
+-update_track_list(CelluloidPlayer *player);
++update_track_list(CelluloidPlayer *player, const mpv_node *told);
+ 
+ static void
+ cache_update_handler(	CelluloidMetadataCache *cache,
+@@ -321,7 +321,7 @@
+ 		 */
+ 		if(!vo_configured)
+ 		{
+-			update_playlist(CELLULOID_PLAYER(mpv));
++			update_playlist(CELLULOID_PLAYER(mpv), NULL);
+ 		}
+ 	}
+ 	else if(event_id == MPV_EVENT_END_FILE)
+@@ -447,7 +447,7 @@
+ 
+ 		if(!idle_active && !priv->init_vo_config)
+ 		{
+-			update_playlist(player);
++			update_playlist(player, value);
+ 		}
+ 
+ 		/* Check if we're transitioning from empty playlist to non-empty
+@@ -460,15 +460,15 @@
+ 	}
+ 	else if(g_strcmp0(name, "metadata") == 0)
+ 	{
+-		update_metadata(player);
++		update_metadata(player, value);
+ 	}
+ 	else if(g_strcmp0(name, "chapter-list") == 0)
+ 	{
+-		update_chapter_list(player);
++		update_chapter_list(player, value);
+ 	}
+ 	else if(g_strcmp0(name, "track-list") == 0)
+ 	{
+-		update_track_list(player);
++		update_track_list(player, value);
+ 	}
+ 	else if(g_strcmp0(name, "vo-configured") == 0)
+ 	{
+@@ -1138,8 +1138,25 @@
+ 	return celluloid_playlist_entry_new(filename, title);
+ }
+ 
++/* mpv tells the new value with the change. To ask for it again means to wait
++ * until mpv has time to answer, seconds while a film on a slow network is
++ * loading, and the window does not answer for that time.
++ */
++static gboolean
++use_told_node(const mpv_node *told, mpv_node *node)
++{
++	if(!told || celluloid_mpv_antibody_disabled("celluloid-no-waiting"))
++	{
++		return FALSE;
++	}
++
++	*node = *told;
++
++	return TRUE;
++}
++
+ static void
+-update_playlist(CelluloidPlayer *player)
++update_playlist(CelluloidPlayer *player, const mpv_node *told)
+ {
+ 	CelluloidPlayerPrivate *priv;
+ 	GSettings *settings;
+@@ -1153,8 +1170,12 @@
+ 
+ 	g_ptr_array_set_size(priv->playlist, 0);
+ 
+-	celluloid_mpv_get_property
+-		(CELLULOID_MPV(player), "playlist", MPV_FORMAT_NODE, &playlist);
++	if(!use_told_node(told, &playlist))
++	{
++		told = NULL;
++		celluloid_mpv_get_property
++			(CELLULOID_MPV(player), "playlist", MPV_FORMAT_NODE, &playlist);
++	}
+ 
+ 	org_list = playlist.u.list;
+ 
+@@ -1180,7 +1201,11 @@
+ 			g_ptr_array_add(priv->playlist, entry);
+ 		}
+ 
+-		mpv_free_node_contents(&playlist);
++		if(!told)
++		{
++			mpv_free_node_contents(&playlist);
++		}
++
+ 		g_object_notify(G_OBJECT(player), "playlist");
+ 	}
+ 
+@@ -1195,7 +1220,7 @@
+ }
+ 
+ static void
+-update_metadata(CelluloidPlayer *player)
++update_metadata(CelluloidPlayer *player, const mpv_node *told)
+ {
+ 	CelluloidPlayerPrivate *priv = get_private(player);
+ 	mpv_node_list *org_list = NULL;
+@@ -1203,8 +1228,12 @@
+ 
+ 	g_ptr_array_set_size(priv->metadata, 0);
+ 
+-	celluloid_mpv_get_property
+-		(CELLULOID_MPV(player), "metadata", MPV_FORMAT_NODE, &metadata);
++	if(!use_told_node(told, &metadata))
++	{
++		told = NULL;
++		celluloid_mpv_get_property
++			(CELLULOID_MPV(player), "metadata", MPV_FORMAT_NODE, &metadata);
++	}
+ 
+ 	org_list = metadata.u.list;
+ 
+@@ -1236,23 +1265,31 @@
+ 			}
+ 		}
+ 
+-		mpv_free_node_contents(&metadata);
++		if(!told)
++		{
++			mpv_free_node_contents(&metadata);
++		}
++
+ 		g_object_notify(G_OBJECT(player), "metadata");
+ 	}
+ }
+ 
+ static void
+-update_chapter_list(CelluloidPlayer *player)
++update_chapter_list(CelluloidPlayer *player, const mpv_node *told)
+ {
+ 	CelluloidPlayerPrivate *priv = get_private(player);
+ 	mpv_node_list *org_list = NULL;
+ 	mpv_node chapter_list;
+ 
+ 	g_ptr_array_set_size(priv->chapter_list, 0);
+-	celluloid_mpv_get_property(	CELLULOID_MPV(player),
+-					"chapter-list",
+-					MPV_FORMAT_NODE,
+-					&chapter_list );
++	if(!use_told_node(told, &chapter_list))
++	{
++		told = NULL;
++		celluloid_mpv_get_property(	CELLULOID_MPV(player),
++						"chapter-list",
++						MPV_FORMAT_NODE,
++						&chapter_list );
++	}
+ 
+ 	org_list = chapter_list.u.list;
+ 
+@@ -1267,24 +1304,32 @@
+ 			g_ptr_array_add(priv->chapter_list, chapter);
+ 		}
+ 
+-		mpv_free_node_contents(&chapter_list);
++		if(!told)
++		{
++			mpv_free_node_contents(&chapter_list);
++		}
++
+ 
+ 		g_object_notify(G_OBJECT(player), "chapter-list");
+ 	}
+ }
+ 
+ static void
+-update_track_list(CelluloidPlayer *player)
++update_track_list(CelluloidPlayer *player, const mpv_node *told)
+ {
+ 	CelluloidPlayerPrivate *priv = get_private(player);
+ 	mpv_node_list *org_list = NULL;
+ 	mpv_node track_list;
+ 
+ 	g_ptr_array_set_size(priv->track_list, 0);
+-	celluloid_mpv_get_property(	CELLULOID_MPV(player),
+-					"track-list",
+-					MPV_FORMAT_NODE,
+-					&track_list );
++	if(!use_told_node(told, &track_list))
++	{
++		told = NULL;
++		celluloid_mpv_get_property(	CELLULOID_MPV(player),
++						"track-list",
++						MPV_FORMAT_NODE,
++						&track_list );
++	}
+ 
+ 	org_list = track_list.u.list;
+ 
+@@ -1298,7 +1343,11 @@
+ 			g_ptr_array_add(priv->track_list, entry);
+ 		}
+ 
+-		mpv_free_node_contents(&track_list);
++		if(!told)
++		{
++			mpv_free_node_contents(&track_list);
++		}
++
+ 		g_object_notify(G_OBJECT(player), "track-list");
+ 	}
+ }
