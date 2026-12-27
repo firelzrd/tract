@@ -39,6 +39,7 @@ Files: antibodies /usr/bin/
  intents/settings.intent /usr/share/antibody/intents/
  intents/gtk-click-stays.intent /usr/share/antibody/intents/
  intents/super-tap.intent /usr/share/antibody/intents/
+ intents/thunar-remote.intent /usr/share/antibody/intents/
  intents/power-slider.intent /usr/share/antibody/intents/
  intents/window-maximize.intent /usr/share/antibody/intents/
  intents/window-stacking.intent /usr/share/antibody/intents/

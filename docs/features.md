@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-76)
+- [All antibodies](#all-antibodies-77)
 
 ## Menus and clicks
 
@@ -183,7 +183,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (76)
+## All antibodies (77)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -216,6 +216,10 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 **Folders open in the preferred file manager**
 
 - `thunar-leave-filemanager1`: Thunar leaves "show in file manager" and the desktop's folders to the preferred one
+
+**Folders on a file server without asking again for each file**
+
+- `thunar-remote-ask-once`: Thunar listed a folder on the network, then asked the server for every file again, for its type and for the total size. Now it uses what came with the list, as Files does: a folder of 900 files sorted by type is there in half a second instead of four
 
 ### Files
 

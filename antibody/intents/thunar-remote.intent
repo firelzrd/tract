@@ -1,0 +1,14 @@
+[Intent]
+Program=File managers
+Program[ja]=ファイルマネージャー
+Title=Folders on a file server without asking again for each file
+Title[ja]=ファイルサーバーのフォルダーを、1ファイルずつ問い合わせ直さずに表示
+Antibodies=thunar-remote-ask-once
+Restart=Log in again
+Restart[ja]=ログインし直す
+
+[thunar-remote-ask-once]
+Description=Thunar takes the types and sizes of files on the network from the list of the folder
+Description[ja]=Thunarが、ネットワーク上のファイルの種類とサイズを、フォルダーの一覧から受け取る
+Kind=patch
+Fix=patches/thunar/remote-ask-once.patch

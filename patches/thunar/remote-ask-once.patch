@@ -1,0 +1,308 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+ (LGPL-2+ under thunarx/ and tdb/), that of thunar
+Description: Ask a file server once for the files of a folder, not again for each file
+ After the list, Thunar asked for the type of every file one by one, and once more
+ for the sizes added up in the status bar. Each is a round trip on the network.
+Forwarded: no
+
+diff -u a/thunar/thunar-file.c b/thunar/thunar-file.c
+--- a/thunar/thunar-file.c
++++ b/thunar/thunar-file.c
+@@ -2499,6 +2499,28 @@
+ 
+ 
+ /**
++ * thunar_file_has_content_type:
++ * @file : a #ThunarFile.
++ *
++ * Whether the content type of @file is known already. Does not load it.
++ **/
++gboolean
++thunar_file_has_content_type (ThunarFile *file)
++{
++  gboolean known;
++
++  _thunar_return_val_if_fail (THUNAR_IS_FILE (file), FALSE);
++
++  g_mutex_lock (&file->content_type_mutex);
++  known = file->content_type != NULL;
++  g_mutex_unlock (&file->content_type_mutex);
++
++  return known;
++}
++
++
++
++/**
+  * thunar_file_set_content_type:
+  * @file : a #ThunarFile.
+  * @content_type : The content type
+diff -u a/thunar/thunar-file.h b/thunar/thunar-file.h
+--- a/thunar/thunar-file.h
++++ b/thunar/thunar-file.h
+@@ -228,6 +228,8 @@
+ 
+ const gchar *
+ thunar_file_get_content_type (ThunarFile *file);
++gboolean
++thunar_file_has_content_type (ThunarFile *file);
+ void
+ thunar_file_set_content_type (ThunarFile  *file,
+                               const gchar *content_type);
+diff -u a/thunar/thunar-io-jobs.c b/thunar/thunar-io-jobs.c
+--- a/thunar/thunar-io-jobs.c
++++ b/thunar/thunar-io-jobs.c
+@@ -1925,7 +1925,8 @@
+ 
+   g_hash_table_iter_init (&iter, files);
+   while (g_hash_table_iter_next (&iter, &key, NULL))
+-    g_hash_table_add (g_files, g_object_ref (thunar_file_get_file (THUNAR_FILE (key))));
++    if (!thunar_file_has_content_type (THUNAR_FILE (key)))
++      g_hash_table_add (g_files, g_object_ref (thunar_file_get_file (THUNAR_FILE (key))));
+ 
+   ThunarJob *job = thunar_simple_job_new (_thunar_job_load_content_types, 1,
+                                           THUNAR_TYPE_G_FILE_HASH_TABLE, g_files);
+@@ -2007,6 +2008,39 @@
+ 
+ 
+ 
++/* The GFile of @file for thunar_util_get_statusbar_text_for_files(), along with what is known of
++ * it already, if it is on the network. This is a copy that no one changes, as it is read in the
++ * threads of the jobs, and several of them may run at a time. */
++GFile *
++thunar_io_jobs_get_g_file_with_info (ThunarFile *file)
++{
++  static const gchar *const attributes[] = { G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_ATTRIBUTE_STANDARD_SIZE,
++                                             G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP, G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN,
++                                             G_FILE_ATTRIBUTE_TIME_MODIFIED };
++  GFile             *g_file = thunar_file_get_file (file);
++  GFileInfo         *info = thunar_file_get_info (file);
++  GFileInfo         *known = NULL;
++  GFileAttributeType type;
++  gpointer           value;
++  guint              i;
++
++  if (!thunar_io_ask_once (g_file))
++    return g_file;
++
++  if (info != NULL)
++    {
++      known = g_file_info_new ();
++      for (i = 0; i < G_N_ELEMENTS (attributes); i++)
++        if (g_file_info_get_attribute_data (info, attributes[i], &type, &value, NULL))
++          g_file_info_set_attribute (known, attributes[i], type, value);
++    }
++  g_object_set_data_full (G_OBJECT (g_file), "thunar-known-info", known, g_object_unref);
++
++  return g_file;
++}
++
++
++
+ ThunarJob *
+ thunar_io_jobs_load_statusbar_text_for_folder (ThunarStandardView *standard_view,
+                                                ThunarFolder       *folder)
+@@ -2034,7 +2068,7 @@
+ 
+   g_hash_table_iter_init (&iter, thunar_files);
+   while (g_hash_table_iter_next (&iter, &key, NULL))
+-    g_hash_table_add (g_files, thunar_file_get_file (THUNAR_FILE (key)));
++    g_hash_table_add (g_files, thunar_io_jobs_get_g_file_with_info (THUNAR_FILE (key)));
+ 
+   file = thunar_folder_get_corresponding_file (folder);
+ 
+diff -u a/thunar/thunar-io-jobs.h b/thunar/thunar-io-jobs.h
+--- a/thunar/thunar-io-jobs.h
++++ b/thunar/thunar-io-jobs.h
+@@ -81,6 +81,8 @@
+                                        ...);
+ ThunarJob *
+ thunar_io_jobs_load_content_types (GHashTable *files) G_GNUC_MALLOC G_GNUC_WARN_UNUSED_RESULT;
++GFile *
++thunar_io_jobs_get_g_file_with_info (ThunarFile *file);
+ ThunarJob *
+ thunar_io_jobs_load_statusbar_text_for_folder (ThunarStandardView *standard_view,
+                                                ThunarFolder       *folder);
+diff -u a/thunar/thunar-io-scan-directory.c b/thunar/thunar-io-scan-directory.c
+--- a/thunar/thunar-io-scan-directory.c
++++ b/thunar/thunar-io-scan-directory.c
+@@ -31,6 +31,70 @@
+ #include <gio/gio.h>
+ 
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. This runs in the threads of the jobs. */
++static gpointer
++antibody_read_disabled (gpointer unused)
++{
++  GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++  gchar   *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                        g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++  gchar  **disabled;
++  gint     i;
++
++  for (i = 0; i < 2; i++)
++    {
++      gchar *text;
++      if (g_file_get_contents (files[i], &text, NULL, NULL))
++        {
++          g_string_append_printf (all, ",%s", text);
++          g_free (text);
++        }
++      g_free (files[i]);
++    }
++  g_strdelimit (all->str, "\n", ',');
++  disabled = g_strsplit (all->str, ",", -1);
++  for (i = 0; disabled[i] != NULL; i++)
++    g_strstrip (disabled[i]);
++  g_string_free (all, TRUE);
++  return disabled;
++}
++
++
++
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static GOnce once = G_ONCE_INIT;
++
++  g_once (&once, antibody_read_disabled, NULL);
++  return g_strv_contains ((const gchar *const *) once.retval, name);
++}
++
++
++
++/**
++ * thunar_io_ask_once:
++ * @file : a #GFile, a folder or something in it.
++ *
++ * Whether all that is needed about the files of a folder is asked for along with its list, and
++ * not again file by file: on the network, that costs a round trip each.
++ * Local files stay as they are: their content type may be read from the contents, which would
++ * hold up the list. The other places excluded here show local files too.
++ **/
++gboolean
++thunar_io_ask_once (GFile *file)
++{
++  return !g_file_is_native (file)
++         && !g_file_has_uri_scheme (file, "trash")
++         && !g_file_has_uri_scheme (file, "recent")
++         && !g_file_has_uri_scheme (file, "admin")
++         && !antibody_disabled ("thunar-remote-ask-once");
++}
++
++
++
+ /**
+  * thunar_io_scan_directory:
+  * @job                 : a #ThunarJob instance
+@@ -68,6 +132,8 @@
+   ThunarFile   *thunar_file;
+   gboolean      is_mounted;
+   GCancellable *cancellable = NULL;
++  gboolean      with_content_types;
++  gchar        *content_type;
+ 
+   _thunar_return_val_if_fail (G_IS_FILE (file), NULL);
+   _thunar_return_val_if_fail (error == NULL || *error == NULL, NULL);
+@@ -103,7 +169,10 @@
+     return NULL;
+ 
+   /* determine the namespace */
+-  if (return_thunar_files)
++  with_content_types = return_thunar_files && thunar_io_ask_once (file);
++  if (with_content_types)
++  namespace = THUNARX_FILE_INFO_NAMESPACE "," G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE;
++  else if (return_thunar_files)
+   namespace = THUNARX_FILE_INFO_NAMESPACE;
+   else namespace = G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_NAME ", recent::*";
+ 
+@@ -191,8 +260,31 @@
+ 
+       if (return_thunar_files)
+         {
++          /* take the content type out of the info: ThunarFile keeps it on its own. That of a
++           * symlink is found out later, from its target */
++          content_type = NULL;
++          if (with_content_types)
++            {
++              if (is_mounted && !g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK))
++                {
++                  if (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY)
++                    content_type = g_strdup ("inode/directory");
++                  else
++                    {
++                      content_type = g_strdup (g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE));
++                      if (content_type == NULL)
++                        content_type = g_strdup (g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE));
++                    }
++                }
++              g_file_info_remove_attribute (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
++              g_file_info_remove_attribute (info, G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE);
++            }
++
+           /* Prepend the ThunarFile */
+           thunar_file = thunar_file_get_with_info (child_file, info, recent_info, !is_mounted);
++          if (content_type != NULL)
++            thunar_file_set_content_type (thunar_file, content_type);
++          g_free (content_type);
+           files = thunar_g_list_prepend_deep (files, thunar_file);
+           g_object_unref (G_OBJECT (thunar_file));
+         }
+diff -u a/thunar/thunar-io-scan-directory.h b/thunar/thunar-io-scan-directory.h
+--- a/thunar/thunar-io-scan-directory.h
++++ b/thunar/thunar-io-scan-directory.h
+@@ -28,6 +28,9 @@
+ 
+ G_BEGIN_DECLS
+ 
++gboolean
++thunar_io_ask_once (GFile *file);
++
+ GList *
+ thunar_io_scan_directory (ThunarJob          *job,
+                           GFile              *file,
+diff -u a/thunar/thunar-standard-view.c b/thunar/thunar-standard-view.c
+--- a/thunar/thunar-standard-view.c
++++ b/thunar/thunar-standard-view.c
+@@ -2538,7 +2538,7 @@
+           file = thunar_standard_view_model_get_file (standard_view->model, &iter);
+           if (file != NULL)
+             {
+-              g_hash_table_add (selected_g_files, thunar_file_get_file (file));
++              g_hash_table_add (selected_g_files, thunar_io_jobs_get_g_file_with_info (file));
+               g_object_unref (file);
+             }
+         }
+diff -u a/thunar/thunar-util.c b/thunar/thunar-util.c
+--- a/thunar/thunar-util.c
++++ b/thunar/thunar-util.c
+@@ -1238,6 +1238,15 @@
+ 
+ 
+ 
++static gpointer
++thunar_util_ref_known_info (gpointer info,
++                            gpointer unused)
++{
++  return info != NULL ? g_object_ref (info) : NULL;
++}
++
++
++
+ /**
+  * thunar_util_get_statusbar_text_for_files:
+  * @files                        : list of #GFile's for which a text is requested
+@@ -1285,7 +1294,10 @@
+   g_hash_table_iter_init (&iter, files);
+   while (g_hash_table_iter_next (&iter, &key, NULL))
+     {
+-      GFileInfo *file_info = g_file_query_info (G_FILE (key),
++      /* what the list told already is not asked for again (see thunar_io_ask_once) */
++      GFileInfo *file_info = g_object_dup_data (G_OBJECT (key), "thunar-known-info", thunar_util_ref_known_info, NULL);
++      if (file_info == NULL)
++        file_info = g_file_query_info (G_FILE (key),
+                                                 G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE "," G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP "," G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN "," G_FILE_ATTRIBUTE_TIME_MODIFIED,
+                                                 G_FILE_QUERY_INFO_NONE,
+                                                 NULL,
