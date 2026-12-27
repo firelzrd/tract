@@ -19,6 +19,7 @@ Package                     License
 fluent-gtk-theme            GPL-3
 gtk+3.0                     LGPL-2+
 gtk4                        LGPL-2.1+
+gvfs                        LGPL-2+
 libadwaita-1                LGPL-2.1+
 libxfce4ui                  LGPL-2+
 nautilus                    GPL-3+

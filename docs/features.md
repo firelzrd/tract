@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-77)
+- [All antibodies](#all-antibodies-78)
 
 ## Menus and clicks
 
@@ -183,7 +183,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (77)
+## All antibodies (78)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -220,6 +220,10 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 **Folders on a file server without asking again for each file**
 
 - `thunar-remote-ask-once`: Thunar listed a folder on the network, then asked the server for every file again, for its type and for the total size. Now it uses what came with the list, as Files does: a folder of 900 files sorted by type is there in half a second instead of four
+
+**Films and copies from a file server that takes long to answer**
+
+- `gvfs-larger-reads`: Files on `smb://` were read 128 kB at a time, each piece asked for only after the last had come, so films stopped and copies crawled on a fast network with a long delay. Now a piece is as much as comes in 0.3 seconds, up to 4 MB. In a test with a delay of 20 ms, about 5 times faster. A slow line such as Bluetooth stays as slow as it is
 
 ### Files
 

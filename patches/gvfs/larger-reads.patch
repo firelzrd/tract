@@ -1,0 +1,168 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2+, that of gvfs
+Description: Read a file from one end to the other in pieces that fit the network
+ One piece of 128 kB at a time was asked for, so a server that takes long to answer
+ made films stop and copies crawl, whatever the speed of the network. Now a piece is
+ what comes in 0.3 seconds, up to 4 MB.
+Forwarded: no
+
+diff -u a/daemon/gvfsjobread.c b/daemon/gvfsjobread.c
+--- a/daemon/gvfsjobread.c
++++ b/daemon/gvfsjobread.c
+@@ -105,6 +105,8 @@
+     g_vfs_channel_send_error (G_VFS_CHANNEL (op_job->channel), job->error);
+   else
+     {
++      g_vfs_read_channel_note_speed (op_job->channel, op_job->data_count,
++                                     g_get_monotonic_time () - op_job->started);
+       g_vfs_read_channel_send_data (op_job->channel,
+ 				    op_job->buffer,
+ 				    op_job->data_count);
+@@ -124,6 +126,7 @@
+       return;
+     }
+       
++  op_job->started = g_get_monotonic_time ();
+   class->read (op_job->backend,
+ 	       op_job,
+ 	       op_job->handle,
+@@ -140,6 +143,7 @@
+   if (class->try_read == NULL)
+     return FALSE;
+ 
++  op_job->started = g_get_monotonic_time ();
+   return class->try_read (op_job->backend,
+ 			  op_job,
+ 			  op_job->handle,
+diff -u a/daemon/gvfsjobread.h b/daemon/gvfsjobread.h
+--- a/daemon/gvfsjobread.h
++++ b/daemon/gvfsjobread.h
+@@ -48,6 +48,7 @@
+   gsize bytes_requested;
+   char *buffer;
+   gsize data_count;
++  gint64 started; /* when the backend was asked */
+ };
+ 
+ struct _GVfsJobReadClass
+diff -u a/daemon/gvfsreadchannel.c b/daemon/gvfsreadchannel.c
+--- a/daemon/gvfsreadchannel.c
++++ b/daemon/gvfsreadchannel.c
+@@ -47,8 +47,15 @@
+ 
+   guint read_count;
+   int seek_generation;
++  gint fitting_size; /* atomic: how much comes in FITTING_TIME, 0 if not known */
+ };
+ 
++/* When a file is read from one end to the other, a request is for as much as comes in this
++ * time (in microseconds), within these limits */
++#define FITTING_TIME (G_USEC_PER_SEC * 3 / 10)
++#define FITTING_SIZE_MIN (128 * 1024)
++#define FITTING_SIZE_MAX (4 * 1024 * 1024)
++
+ G_DEFINE_TYPE (GVfsReadChannel, g_vfs_read_channel, G_VFS_TYPE_CHANNEL)
+ 
+ static GVfsJob *read_channel_close          (GVfsChannel  *channel);
+@@ -104,6 +111,45 @@
+  * (one page) on the first read. It should not affect
+  * long-file copy performance anyway.
+  */
++/* Antibody: this fix can be turned off, to compare with the old behaviour, by
++ * naming it in ANTIBODY_DISABLE (separated by commas) or on a line of
++ * /etc/antibody/disabled or ~/.config/antibody/disabled. */
++static gpointer
++antibody_read_disabled (gpointer unused)
++{
++  GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++  gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                      g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++  gchar **disabled;
++  gint i;
++
++  for (i = 0; i < 2; i++)
++    {
++      gchar *text;
++      if (g_file_get_contents (files[i], &text, NULL, NULL))
++        {
++          g_string_append_printf (all, ",%s", text);
++          g_free (text);
++        }
++      g_free (files[i]);
++    }
++  g_strdelimit (all->str, "\n", ',');
++  disabled = g_strsplit (all->str, ",", -1);
++  for (i = 0; disabled[i] != NULL; i++)
++    g_strstrip (disabled[i]);
++  g_string_free (all, TRUE);
++  return disabled;
++}
++
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static GOnce once = G_ONCE_INIT;
++
++  g_once (&once, antibody_read_disabled, NULL);
++  return g_strv_contains ((const gchar * const *) once.retval, name);
++}
++
+ static guint32
+ modify_read_size (GVfsReadChannel *channel,
+ 		  guint32 requested_size)
+@@ -131,6 +177,12 @@
+   if (real_size > 256 * 1024)
+     real_size = 256 * 1024;
+ 
++  /* One request is on its way at a time, so on a network that takes long to
++     answer, its size limits the speed. Ask for more when this is read from one
++     end to the other, without a seek for a while, as a film or for a copy. */
++  if (channel->read_count > 8 && !antibody_disabled ("gvfs-larger-reads"))
++    real_size = MAX (real_size, (guint32) g_atomic_int_get (&channel->fitting_size));
++
+   return real_size;
+ }
+ 
+@@ -287,6 +339,29 @@
+ }
+ 
+ /* Might be called on an i/o thread
++ *
++ * The backend took @usec for @count bytes: find out how much the next request may be for.
++ * The size doubles at most, as the time to answer is a part of @usec, and it goes down at once
++ * where the network is slow, so that a seek never waits long for a request on its way.
++ */
++void
++g_vfs_read_channel_note_speed (GVfsReadChannel *read_channel,
++                               gsize            count,
++                               gint64           usec)
++{
++  gint64 size;
++
++  /* small pieces, and the end of the file, tell little */
++  if (count < 64 * 1024)
++    return;
++
++  size = (gint64) count * FITTING_TIME / MAX (usec, 1);
++  size = MIN (size, (gint64) count * 2);
++  size = CLAMP (size, FITTING_SIZE_MIN, FITTING_SIZE_MAX);
++  g_atomic_int_set (&read_channel->fitting_size, (gint) (size & ~(gint64) 4095));
++}
++
++/* Might be called on an i/o thread
+  */
+ void
+ g_vfs_read_channel_send_data (GVfsReadChannel  *read_channel,
+diff -u a/daemon/gvfsreadchannel.h b/daemon/gvfsreadchannel.h
+--- a/daemon/gvfsreadchannel.h
++++ b/daemon/gvfsreadchannel.h
+@@ -49,6 +49,9 @@
+ 
+ GVfsReadChannel *g_vfs_read_channel_new                (GVfsBackend        *backend,
+                                                         GPid                actual_consumer);
++void             g_vfs_read_channel_note_speed        (GVfsReadChannel  *read_channel,
++                                                       gsize             count,
++                                                       gint64            usec);
+ void            g_vfs_read_channel_send_data          (GVfsReadChannel     *read_channel,
+ 						       char               *buffer,
+ 						       gsize               count);

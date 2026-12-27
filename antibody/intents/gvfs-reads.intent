@@ -1,0 +1,14 @@
+[Intent]
+Program=File managers
+Program[ja]=ファイルマネージャー
+Title=Films and copies from a file server that takes long to answer
+Title[ja]=応答の遅いファイルサーバーからの、動画の再生とコピー
+Antibodies=gvfs-larger-reads
+Restart=Log in again
+Restart[ja]=ログインし直す
+
+[gvfs-larger-reads]
+Description=Files on smb:// are read in pieces that fit the network, not 128 kB at a time
+Description[ja]=smb:// のファイルを、128 kBずつではなく、回線の速さに合わせた量ずつ読む
+Kind=patch
+Fix=patches/gvfs/larger-reads.patch
