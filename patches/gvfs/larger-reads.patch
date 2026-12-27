@@ -3,7 +3,7 @@ License: LGPL-2+, that of gvfs
 Description: Read a file from one end to the other in pieces that fit the network
  One piece of 128 kB at a time was asked for, so a server that takes long to answer
  made films stop and copies crawl, whatever the speed of the network. Now a piece is
- what comes in 0.3 seconds, up to 4 MB.
+ what comes in 0.15 seconds, up to 4 MB.
 Forwarded: no
 
 diff -u a/daemon/gvfsjobread.c b/daemon/gvfsjobread.c
@@ -57,7 +57,7 @@ diff -u a/daemon/gvfsreadchannel.c b/daemon/gvfsreadchannel.c
  
 +/* When a file is read from one end to the other, a request is for as much as comes in this
 + * time (in microseconds), within these limits */
-+#define FITTING_TIME (G_USEC_PER_SEC * 3 / 10)
++#define FITTING_TIME (G_USEC_PER_SEC * 15 / 100)
 +#define FITTING_SIZE_MIN (128 * 1024)
 +#define FITTING_SIZE_MAX (4 * 1024 * 1024)
 +

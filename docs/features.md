@@ -223,7 +223,7 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 
 **Films and copies from a file server that takes long to answer**
 
-- `gvfs-larger-reads`: Files on `smb://` were read 128 kB at a time, each piece asked for only after the last had come, so films stopped and copies crawled on a fast network with a long delay. Now a piece is as much as comes in 0.3 seconds, up to 4 MB. In a test with a delay of 20 ms, about 5 times faster. A slow line such as Bluetooth stays as slow as it is
+- `gvfs-larger-reads`: Files on `smb://` were read 128 kB at a time, each piece asked for only after the last had come, so films stopped and copies crawled on a fast network with a long delay. Now a piece is as much as comes in 0.15 seconds, up to 4 MB. In a test at 1 Gbit/s with a delay of 5 ms, more than 4 times faster. A slow line such as Bluetooth stays as slow as it is
 
 ### Files
 
