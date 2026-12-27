@@ -1,5 +1,5 @@
 # in a container: /s = git clone of Fluent-gtk-theme, /p = patches, /out. The revision is the one the VM used before
-set -e; export DEBIAN_FRONTEND=noninteractive; REV=9fc5291; V=2025.12.10+mod4
+set -e; export DEBIAN_FRONTEND=noninteractive; REV=9fc5291; V=2025.12.10+mod5
 apt-get update -qq 2>/dev/null; apt-get install -y -qq sassc git dpkg-dev >/dev/null 2>&1
 git config --global --add safe.directory '*'; git clone -q /s /b; cd /b; git checkout -qf $REV
 for p in /p/*.patch; do patch -p1 < $p; done
