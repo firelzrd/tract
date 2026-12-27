@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=No pointer in the way on a touch screen
+Title[ja]=タッチ画面でポインターが邪魔にならない
+Antibodies=touch-hide-cursor
+Restart=xfwm4 --replace
+
+[touch-hide-cursor]
+Description=The pointer is hidden when the screen is touched, and comes back when a mouse, a touchpad or a pen moves or a button is pressed; it stayed where the finger had been
+Description[ja]=画面に触れるとポインターを隠し、マウス、タッチパッド、ペンを動かすかボタンを押すと戻す。元は指で触れた場所に残った
+Kind=patch
+Fix=patches/xfwm4/zzz-touch-hide-cursor.patch

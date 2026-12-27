@@ -53,11 +53,16 @@ Files: antibodies /usr/bin/
  intents/task-buttons.intent /usr/share/antibody/intents/
  intents/volume-icons.intent /usr/share/antibody/intents/
  session/wait-for-display /usr/libexec/antibody/
+ session/first-login /usr/libexec/antibody/
+ session/antibody-first-login.desktop /etc/xdg/autostart/
  disc/play-disc /usr/libexec/antibody/
  session/antibody-wait-for-display.conf /usr/lib/systemd/user/xdg-desktop-portal-gtk.service.d/
  intents/wine-ime.intent /usr/share/antibody/intents/
  intents/xfwm4.intent /usr/share/antibody/intents/
  intents/window-snap.intent /usr/share/antibody/intents/
+ intents/window-overview.intent /usr/share/antibody/intents/
+ intents/touch-cursor.intent /usr/share/antibody/intents/
+ intents/menu-keys.intent /usr/share/antibody/intents/
  intents/settings-reset.intent /usr/share/antibody/intents/
  intents/tray-width.intent /usr/share/antibody/intents/
  intents/window-list.intent /usr/share/antibody/intents/

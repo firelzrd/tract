@@ -1,0 +1,19 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=See the windows themselves while choosing one
+Title[ja]=ウィンドウの中身を見ながら選ぶ
+Antibodies=alt-tab-peek;window-overview
+Restart=xfwm4 --replace
+
+[alt-tab-peek]
+Description=While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window still gets the frame. Needs the compositor
+Description[ja]=Alt+Tab を押している間、選択中のウィンドウをその場所で手前に出し、ほかをほとんど透明にする (タスクバーのウィンドウ一覧と同じ見せ方)。元は青い枠だけだった。素早い Alt+Tab では途中の画面は変わらない。最小化中のウィンドウには枠を出す。コンポジターが必要
+Kind=patch
+Fix=patches/xfwm4/z-alt-tab-peek.patch
+
+[window-overview]
+Description=Win+S shows the windows of the workspace side by side, each on the monitor it is on; the arrow keys and Enter or the mouse choose one, Esc, Win+S or a click beside them closes it. It begins at the active window, or on the monitor with the pointer. The key can be changed in the settings. Needs the compositor
+Description[ja]=Win+S で、ワークスペースのウィンドウを、それぞれのあるディスプレイに重ねずに並べる。矢印キーと Enter、またはマウスで選び、Esc、Win+S、何もない所のクリックで閉じる。アクティブなウィンドウか、ポインターのあるディスプレイから始まる。キーは設定で変えられる。コンポジターが必要
+Kind=patch
+Fix=patches/xfwm4/zz-window-overview.patch

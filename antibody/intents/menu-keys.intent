@@ -1,0 +1,12 @@
+[Intent]
+Program=GTK 4
+Title=See which item of a menu the arrow keys have chosen
+Title[ja]=矢印キーで選んだメニュー項目が分かる
+Antibodies=gtk4-menu-keys
+
+[gtk4-menu-keys]
+Description=In the menus of GTK 4 applications such as Files, the item chosen with the arrow keys has the background of the one under the pointer; only the color of its text changed a little. In the Fluent theme
+Description[ja]=ファイルなど GTK 4 アプリのメニューで、矢印キーで選んだ項目に、ポインターを乗せたときと同じ背景を付ける。元は文字色が少し変わるだけだった。Fluent テーマの中の修正
+Kind=patch
+Fix=patches/fluent-gtk-theme/menu-keys.patch
+Switch=none

@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-80)
+- [All antibodies](#all-antibodies-85)
 
 ## Menus and clicks
 
@@ -38,6 +38,10 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Dialogs come up on their window**, near the pointer.
 - **A window that waits for a dialog points to it:** pressing it raises the dialog and flashes its title bar.
 - **Settings and other dialogs of GNOME applications are windows of their own**, not sheets inside the application.
+
+**Choosing a window**
+- **Alt+Tab shows the window itself:** the selected one in front, the others almost transparent, instead of a blue frame.
+- **Win+S shows all windows side by side**, each on its monitor; choose with the arrow keys or the mouse.
 
 **Moving and snapping**
 - **Snap only when you mean it.** A window snaps to screen borders and other windows while you move it slowly; move it fast and it passes freely. The timing and speed can be set.
@@ -63,7 +67,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Reorder pinned buttons by a plain drag.**
 - **Middle click or Shift+click opens a new window**, also in Files.
 - **Pins of applications that are not installed are kept** instead of silently disappearing.
-- **Buttons get lighter** under the pointer and for the active window, in the light and dark theme.
+- **Buttons get lighter** under the pointer and for the active window, in the light and dark theme; so does the start button.
 
 **Window list**
 - Appears after a short delay you can set.
@@ -117,6 +121,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Win alone opens the menu only when pressed and released by itself**, so Win+arrows reach the windows.
 - **All shortcuts of an action work** when it has several, and more window actions can be given keys.
 - **Keyboard Remapper:** pick a key on a picture of your keyboard and choose what it does: another key or shortcut, a sequence, or nothing.
+- **The pointer hides while you use a touch screen**, and comes back when you move the mouse.
 - **Tap to click** on touchpads, also on the login screen.
 - **Tab in the terminal ignores upper and lower case:** `cd dow` + Tab finds Downloads.
 
@@ -183,7 +188,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (80)
+## All antibodies (85)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -265,6 +270,10 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `gtk-unmaximize-size`: A window which was maximized when it was last closed (Files, Text Editor) gets the size it had back when it is unmaximized; it lost the width of its shadow at each round of maximize, close, open and unmaximize
 - `gtk-shadow-after-wm-restart`: After the window manager was restarted (as after an update), windows opened later keep their shadow and the invisible borders to resize them; before, they had neither until the application was restarted
 
+**See which item of a menu the arrow keys have chosen**
+
+- `gtk4-menu-keys`: In the menus of GTK 4 applications such as Files, the item chosen with the arrow keys has the background of the one under the pointer; only the color of its text changed a little. In the Fluent theme
+
 ### GTK 4 / libadwaita
 
 **GTK 4 applications follow the desktop**
@@ -333,9 +342,10 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `panel-show-without-active-window`: When the active window was closed and no other became active, the panel stayed hidden
 - `panel-strip-click`: A click on the strip of a hidden panel shows the panel and clicks what is under the pointer there, so that the pointer thrown into the corner opens the start menu with one click even while the panel hides; before, the click only brought the panel back
 
-**Task buttons that get lighter under the pointer and when active**
+**Task buttons and a start button that get lighter under the pointer and when active**
 
 - `task-buttons-lighter`: One step lighter under the pointer and one for the active window, in the light and in the dark theme; they got darker, and blue for the active window under the pointer. In the Fluent theme
+- `start-button-lighter`: The start button gets lighter under the pointer and while its menu is open, in the same steps as the task buttons; it got darker. In the Fluent theme
 
 **Items of the notification area as wide as you set**
 
@@ -446,6 +456,15 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `xfwm4-cut-client-shadow`: Cut the own shadow of self-decorated windows when it would be black or is not wanted
 - `xfwm4-expose-on-compositing`: Windows draw themselves again when the compositor is turned on
 - `xfwm4-last-resize-step`: The last step of a resize is applied
+
+**See the windows themselves while choosing one**
+
+- `alt-tab-peek`: While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window still gets the frame. Needs the compositor
+- `window-overview`: Win+S shows the windows of the workspace side by side, each on the monitor it is on; the arrow keys and Enter or the mouse choose one, Esc, Win+S or a click beside them closes it. It begins at the active window, or on the monitor with the pointer. The key can be changed in the settings. Needs the compositor
+
+**No pointer in the way on a touch screen**
+
+- `touch-hide-cursor`: The pointer is hidden when the screen is touched, and comes back when a mouse, a touchpad or a pen moves or a button is pressed; it stayed where the finger had been
 
 ### Windows
 
