@@ -14,4 +14,18 @@ disabled(){
 done_already(){ [ -f "$done_file" ] && grep -qx "$1" "$done_file"; }
 mark(){ mkdir -p "$conf" && echo "$1" >> "$done_file"; }
 
+# window-overview: Super+S shows all windows side by side. The system default does not reach a user who has an own copy
+# of the shortcuts, which the session makes at the first login; it is added there if neither the key nor the action is used.
+if ! disabled window-overview && ! done_already window-overview-key && command -v xfconf-query >/dev/null; then
+	keys=$(xfconf-query -c xfce4-keyboard-shortcuts -lv 2>/dev/null)
+	if [ -n "$keys" ]; then
+		if printf '%s\n' "$keys" | grep -Eq '^/xfwm4/custom/override +true$' &&
+		   ! printf '%s\n' "$keys" | grep -Eiq '^/(xfwm4|commands)/custom/<Super>s ' &&
+		   ! printf '%s\n' "$keys" | grep -Eq '^/xfwm4/custom/.* window_overview_key$'; then
+			xfconf-query -c xfce4-keyboard-shortcuts -p '/xfwm4/custom/<Super>s' -n -t string -s window_overview_key
+		fi
+		mark window-overview-key
+	fi
+fi
+
 exit 0
