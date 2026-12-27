@@ -1,0 +1,1153 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody window-overview: a new action, window_overview_key, shows the windows of the workspace side by side on the
+monitor each is on, scaled down, to choose one with the arrow keys and Enter or the pointer. See src/overview.c.
+Needs the compositor. Needs z-alt-tab-peek.patch.
+
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -38,6 +38,8 @@
+ 	mywindow.h							\
+ 	netwm.c								\
+ 	netwm.h								\
++	overview.c							\
++	overview.h							\
+ 	parserc.c							\
+ 	parserc.h							\
+ 	placement.c							\
+--- a/src/client.c
++++ b/src/client.c
+@@ -4543,6 +4543,30 @@
+     clientPeekShow (screen_info, target, None);
+ }
+ 
++/* Antibody window-overview: while it is shown, the windows are not drawn at their places */
++gboolean
++clientOverviewWanted (ScreenInfo *screen_info)
++{
++    return !antibody_disabled ("window-overview") && compositorIsUsable (screen_info->display_info);
++}
++
++void
++clientOverviewHide (ScreenInfo *screen_info, gboolean hide)
++{
++    GList *list;
++
++    for (list = screen_info->windows_stack; list; list = g_list_next (list))
++    {
++        Client *c = (Client *) list->data;
++        guint32 flag = hide && !(c->type & (WINDOW_DESKTOP | WINDOW_DOCK)) ? OPACITY_OVERVIEW : 0;
++
++        if (FLAG_TEST (c->opacity_flags, OPACITY_OVERVIEW) != flag)
++        {
++            clientSetOpacity (c, c->opacity, OPACITY_OVERVIEW, flag);
++        }
++    }
++}
++
+ /* A window is unmapped or destroyed: the end of the peek if it was the list or the window shown */
+ void
+ clientPeekWindowGone (DisplayInfo *display_info, Window w)
+@@ -4601,6 +4625,10 @@
+             multiplier *= PEEK_OPACITY;
+             divisor *= 100;
+         }
++        if (FLAG_TEST (c->opacity_flags, OPACITY_OVERVIEW))
++        {
++            multiplier = 0;
++        }
+ 
+         applied = (guint32) (((long long) applied * multiplier / divisor) & G_MAXUINT32);
+     }
+--- a/src/client.h
++++ b/src/client.h
+@@ -211,6 +211,7 @@
+ #define OPACITY_RESIZE                  (1<<1)
+ #define OPACITY_INACTIVE                (1<<2)
+ #define OPACITY_PEEK                    (1<<3)  /* Antibody dock-peek-window: another window is shown */
++#define OPACITY_OVERVIEW                (1<<4)  /* Antibody window-overview: not drawn at its place */
+ #define PEEK_OPACITY                    15      /* percent */
+ 
+ /* Convenient macros */
+@@ -519,6 +520,9 @@
+ gboolean                 clientCyclePeekWanted                  (ScreenInfo *);
+ void                     clientCyclePeek                        (ScreenInfo *,
+                                                                  Client *);
++gboolean                 clientOverviewWanted                   (ScreenInfo *);
++void                     clientOverviewHide                     (ScreenInfo *,
++                                                                 gboolean);
+ void                     clientPeekWindowGone                   (DisplayInfo *,
+                                                                  Window);
+ void                     clientSetOpacity                       (Client *,
+--- a/src/compositor.c
++++ b/src/compositor.c
+@@ -4523,6 +4523,92 @@
+  * The pixmap may be an older copy of the last know good pixmap
+  * if the window is unmapped.
+  */
++/*
++ * Antibody window-overview: the picture of a window (its frame) in a size, in a new pixmap of depth
++ * 32, with its transparency. It is halved until it is less than twice as large, as one step with the
++ * bilinear filter would leave out pixels; all of it is done by the X server, no pixels are copied here.
++ */
++Pixmap
++compositorGetWindowThumbnail (ScreenInfo *screen_info, Window id, gint width, gint height)
++{
++#ifdef HAVE_COMPOSITOR
++    Display *dpy = myScreenGetXDisplay (screen_info);
++    CWindow *cw;
++    XRenderPictFormat *format;
++    Picture source, picture, own = None;
++    Pixmap pixmap, next;
++    int x, y, src_x = 0, src_y = 0;
++    guint w, h;
++
++    if (!compositorIsActive (screen_info) || width < 1 || height < 1 ||
++        (cw = find_cwindow_in_screen (screen_info, id)) == NULL)
++    {
++        return None;
++    }
++    source = cw->picture ? cw->picture : cw->saved_picture;
++    if (source == None)
++    {
++        source = own = get_window_picture (cw);
++    }
++    get_paint_bounds (cw, &x, &y, &w, &h);
++    if (WIN_HAS_CLIENT (cw))
++    {
++        /* without the margins of the shadow that a window draws itself */
++        src_x = MAX (0, frameExtentX (cw->c) - x);
++        src_y = MAX (0, frameExtentY (cw->c) - y);
++        w = MIN ((int) w - src_x, frameExtentWidth (cw->c));
++        h = MIN ((int) h - src_y, frameExtentHeight (cw->c));
++    }
++    if (source == None || (int) w < 1 || (int) h < 1)
++    {
++        return None;
++    }
++
++    myDisplayErrorTrapPush (screen_info->display_info);
++    format = XRenderFindStandardFormat (dpy, PictStandardARGB32);
++    pixmap = XCreatePixmap (dpy, screen_info->output, w, h, 32);
++    picture = XRenderCreatePicture (dpy, pixmap, format, 0, NULL);
++    XRenderComposite (dpy, PictOpSrc, source, None, picture, src_x, src_y, 0, 0, 0, 0, w, h);
++    if (own != None)
++    {
++        XRenderFreePicture (dpy, own);
++    }
++
++    while ((int) w != width || (int) h != height)
++    {
++        guint next_w = MAX ((guint) width, (w + 1) / 2), next_h = MAX ((guint) height, (h + 1) / 2);
++        Picture to;
++        XTransform transform = {{{ 0 }}};
++
++        transform.matrix[0][0] = XDoubleToFixed ((double) w / next_w);
++        transform.matrix[1][1] = XDoubleToFixed ((double) h / next_h);
++        transform.matrix[2][2] = XDoubleToFixed (1.0);
++        next = XCreatePixmap (dpy, screen_info->output, next_w, next_h, 32);
++        to = XRenderCreatePicture (dpy, next, format, 0, NULL);
++        XRenderSetPictureTransform (dpy, picture, &transform);
++        XRenderSetPictureFilter (dpy, picture, FilterBilinear, NULL, 0);
++        XRenderComposite (dpy, PictOpSrc, picture, None, to, 0, 0, 0, 0, 0, 0, next_w, next_h);
++        XRenderFreePicture (dpy, picture);
++        XFreePixmap (dpy, pixmap);
++        picture = to;
++        pixmap = next;
++        w = next_w;
++        h = next_h;
++    }
++    XRenderFreePicture (dpy, picture);
++    if (myDisplayErrorTrapPop (screen_info->display_info) != Success)
++    {
++        myDisplayErrorTrapPush (screen_info->display_info);
++        XFreePixmap (dpy, pixmap);
++        myDisplayErrorTrapPopIgnored (screen_info->display_info);
++        return None;
++    }
++    return pixmap;
++#else
++    return None;
++#endif /* HAVE_COMPOSITOR */
++}
++
+ Pixmap
+ compositorGetWindowPixmapAtSize (ScreenInfo *screen_info, Window id, guint *width, guint *height)
+ {
+--- a/src/compositor.h
++++ b/src/compositor.h
+@@ -52,6 +52,10 @@
+                                                                  Window,
+                                                                  guint *,
+                                                                  guint *);
++Pixmap                   compositorGetWindowThumbnail           (ScreenInfo *,
++                                                                 Window,
++                                                                 gint,
++                                                                 gint);
+ void                     compositorHandleEvent                  (DisplayInfo *,
+                                                                  XEvent *);
+ void                     compositorZoomIn                       (ScreenInfo *,
+--- a/src/cycle.c
++++ b/src/cycle.c
+@@ -192,7 +192,7 @@
+     clientSetLastRaise (c);
+ }
+ 
+-static void
++void
+ clientCycleActivate (Client *c)
+ {
+     ScreenInfo *screen_info;
+--- a/src/cycle.h
++++ b/src/cycle.h
+@@ -36,6 +36,7 @@
+ 
+ void                     clientCycle                            (Client *,
+                                                                  XfwmEventKey *);
++void                     clientCycleActivate                    (Client *);
+ gboolean                 clientSwitchWindow                     (void);
+ gboolean                 clientSwitchApp                        (void);
+ #endif /* INC_CYCLE_H */
+--- a/src/events.c
++++ b/src/events.c
+@@ -58,6 +58,7 @@
+ #include "transients.h"
+ #include "focus.h"
+ #include "netwm.h"
++#include "overview.h"
+ #include "menu.h"
+ #include "hints.h"
+ #include "startup_notification.h"
+@@ -634,6 +635,10 @@
+             status = EVENT_FILTER_REMOVE;
+             toggle_show_desktop (ev_screen_info);
+             break;
++        case KEY_WINDOW_OVERVIEW:
++            status = EVENT_FILTER_REMOVE;
++            overviewShow (ev_screen_info, event);
++            break;
+         default:
+             break;
+     }
+--- a/src/overview.c
++++ b/src/overview.c
+@@ -0,0 +1,884 @@
++/*
++ * Antibody window-overview: the windows of the current workspace side by side, scaled down,
++ * on the monitor they are on, to choose one with the arrow keys or the pointer.
++ *
++ * Copyright 2026 Masahito Suzuki <firelzrd@gmail.com>
++ *
++ * This program is free software; you can redistribute it and/or modify it under the terms of
++ * the GNU General Public License as published by the Free Software Foundation; either version
++ * 2 of the License, or (at your option) any later version.
++ */
++
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++
++#include <math.h>
++#include <X11/Xlib.h>
++#include <X11/XKBlib.h>
++#include <X11/keysym.h>
++#include <gdk/gdk.h>
++#include <gdk/gdkx.h>
++#include <gtk/gtk.h>
++#include <cairo-xlib.h>
++
++#include "client.h"
++#include "compositor.h"
++#include "cycle.h"
++#include "display.h"
++#include "event_filter.h"
++#include "focus.h"
++#include "frame.h"
++#include "icons.h"
++#include "misc.h"
++#include "overview.h"
++#include "screen.h"
++#include "settings.h"
++#include "transients.h"
++#include <common/xfwm-common.h>
++
++#define OVERVIEW_BACKGROUND     0.55    /* how dark the desktop becomes */
++#define OVERVIEW_OTHERS         0.70    /* opacity of the windows that are not selected */
++#define OVERVIEW_GAP            28      /* these are multiplied by the scale of the monitor */
++#define OVERVIEW_MARGIN         40
++#define OVERVIEW_LABEL          36
++#define OVERVIEW_ICON           24
++#define OVERVIEW_MIN_WIDTH      140
++#define OVERVIEW_SMALL_BOOST    1.5     /* small windows are scaled down less */
++
++typedef struct
++{
++    Client *c;
++    gint monitor;
++    GdkRectangle win;           /* the window on the screen */
++    GdkRectangle thumb;         /* its picture in the overview, also on the screen */
++    GdkRectangle cell;          /* the picture and the label */
++    cairo_surface_t *surface;
++    Pixmap pixmap;
++    GdkPixbuf *icon;
++} OverviewItem;
++
++typedef struct
++{
++    struct _Overview *overview;
++    GtkWidget *widget;
++    gint monitor;
++    gint scale;
++    GdkRectangle geometry;      /* in pixels of the screen */
++} OverviewWindow;
++
++typedef struct _Overview
++{
++    ScreenInfo *screen_info;
++    GList *items;
++    GList *windows;
++    OverviewItem *selected;
++    gint pointer_x, pointer_y;  /* the pointer selects only after it has moved */
++    KeyCode keycode;
++    gboolean key_held;
++    gboolean close_at_release;
++    gboolean activate;
++} Overview;
++
++static gint
++interval_gap (gint a, gint a_size, gint b, gint b_size)
++{
++    return MAX (0, MAX (b - (a + a_size), a - (b + b_size)));
++}
++
++static gint
++compare_y (gconstpointer a, gconstpointer b)
++{
++    const OverviewItem *i = a, *j = b;
++    gint d = (2 * i->win.y + i->win.height) - (2 * j->win.y + j->win.height);
++
++    if (d == 0)
++    {
++        d = (2 * i->win.x + i->win.width) - (2 * j->win.x + j->win.width);
++    }
++    /* windows at the same place keep their places from one time to the next */
++    return d != 0 ? d : (i->c->window > j->c->window) - (i->c->window < j->c->window);
++}
++
++static gint
++compare_x (gconstpointer a, gconstpointer b)
++{
++    const OverviewItem *i = a, *j = b;
++    gint d = (2 * i->win.x + i->win.width) - (2 * j->win.x + j->win.width);
++
++    return d != 0 ? d : (i->c->window > j->c->window) - (i->c->window < j->c->window);
++}
++
++static gdouble
++item_boost (OverviewItem *item, GdkRectangle *area)
++{
++    gdouble ratio = CLAMP ((gdouble) item->win.height / area->height, 0.0, 1.0);
++
++    return OVERVIEW_SMALL_BOOST + (1.0 - OVERVIEW_SMALL_BOOST) * ratio;
++}
++
++/* The items, from top to bottom, in rows of about the same width; each row from left to right */
++static GList *
++make_rows (GList *items, gint n_rows, GdkRectangle *area)
++{
++    GList *rows = NULL, *row = NULL, *li;
++    gdouble total = 0.0, done = 0.0;
++    gint left = g_list_length (items);
++
++    for (li = items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++
++        total += item->win.width * item_boost (item, area);
++    }
++    for (li = items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++        gdouble width = item->win.width * item_boost (item, area);
++        gint made = g_list_length (rows);
++
++        /* the next row begins where the middle of the window is past the end of this one, or
++         * when every row that is left needs one of the windows that are left */
++        if (row && made < n_rows - 1 &&
++            (done + width / 2 > total * (made + 1) / n_rows || left <= n_rows - 1 - made))
++        {
++            rows = g_list_append (rows, g_list_sort (row, compare_x));
++            row = NULL;
++        }
++        row = g_list_append (row, item);
++        done += width;
++        left--;
++    }
++    if (row)
++    {
++        rows = g_list_append (rows, g_list_sort (row, compare_x));
++    }
++    return rows;
++}
++
++/* Place the items at the scale; the size that they take in *w and *h */
++static void
++place_rows (GList *rows, gdouble s, GdkRectangle *area, gint scale, gint *w, gint *h)
++{
++    gint gap = OVERVIEW_GAP * scale, label = OVERVIEW_LABEL * scale;
++    gint y, total = 0, widest = 0, pass;
++    GList *r, *li;
++
++    for (pass = 0; pass < 2; pass++)
++    {
++        y = area->y + (area->height - total) / 2;
++        total = 0;
++        for (r = rows; r; r = r->next)
++        {
++            gint width = -gap, height = 0, x;
++
++            for (li = r->data; li; li = li->next)
++            {
++                OverviewItem *item = li->data;
++                gdouble f = MIN (1.0, s * item_boost (item, area));
++
++                item->thumb.width = MAX (1, (gint) (item->win.width * f));
++                item->thumb.height = MAX (1, (gint) (item->win.height * f));
++                item->cell.width = MAX (item->thumb.width, OVERVIEW_MIN_WIDTH * scale);
++                width += item->cell.width + gap;
++                height = MAX (height, item->thumb.height);
++            }
++            x = area->x + (area->width - width) / 2;
++            for (li = r->data; li; li = li->next)
++            {
++                OverviewItem *item = li->data;
++
++                item->thumb.x = x + (item->cell.width - item->thumb.width) / 2;
++                item->thumb.y = y + (height - item->thumb.height) / 2;
++                item->cell.x = x;
++                item->cell.y = item->thumb.y;
++                item->cell.height = item->thumb.height + label;
++                x += item->cell.width + gap;
++            }
++            y += height + label + gap;
++            total += height + label + (r->next ? gap : 0);
++            widest = MAX (widest, width);
++        }
++    }
++    *w = widest;
++    *h = total;
++}
++
++static void
++layout_monitor (GList *items, GdkRectangle *monitor, gint scale)
++{
++    GdkRectangle area;
++    GList *sorted, *rows;
++    gint n = g_list_length (items), n_rows, best_rows = 1, w, h, i;
++    gdouble best = -1.0;
++
++    if (n == 0)
++    {
++        return;
++    }
++    area.x = monitor->x + OVERVIEW_MARGIN * scale;
++    area.y = monitor->y + OVERVIEW_MARGIN * scale;
++    area.width = MAX (1, monitor->width - 2 * OVERVIEW_MARGIN * scale);
++    area.height = MAX (1, monitor->height - 2 * OVERVIEW_MARGIN * scale);
++    sorted = g_list_sort (g_list_copy (items), compare_y);
++
++    /* the number of rows at which the windows are largest, and that scale */
++    for (n_rows = 1; n_rows <= n; n_rows++)
++    {
++        gdouble low = 0.0, high = 1.0;
++
++        rows = make_rows (sorted, n_rows, &area);
++        place_rows (rows, high, &area, scale, &w, &h);
++        if (w <= area.width && h <= area.height)
++        {
++            low = high;
++        }
++        else for (i = 0; i < 20; i++)
++        {
++            gdouble middle = (low + high) / 2;
++
++            place_rows (rows, middle, &area, scale, &w, &h);
++            if (w <= area.width && h <= area.height)
++            {
++                low = middle;
++            }
++            else
++            {
++                high = middle;
++            }
++        }
++        if (low > best * 1.001)
++        {
++            best = low;
++            best_rows = n_rows;
++        }
++        g_list_free_full (rows, (GDestroyNotify) g_list_free);
++    }
++    rows = make_rows (sorted, best_rows, &area);
++    place_rows (rows, best, &area, scale, &w, &h);
++    g_list_free_full (rows, (GDestroyNotify) g_list_free);
++    g_list_free (sorted);
++}
++
++static void
++item_free (Overview *o, OverviewItem *item)
++{
++    if (item->surface)
++    {
++        cairo_surface_destroy (item->surface);
++    }
++    if (item->pixmap != None)
++    {
++        XFreePixmap (myScreenGetXDisplay (o->screen_info), item->pixmap);
++    }
++    g_clear_object (&item->icon);
++    g_free (item);
++}
++
++static OverviewWindow *
++window_of_monitor (Overview *o, gint monitor)
++{
++    GList *li;
++
++    for (li = o->windows; li; li = li->next)
++    {
++        if (((OverviewWindow *) li->data)->monitor == monitor)
++        {
++            return li->data;
++        }
++    }
++    return NULL;
++}
++
++static void
++redraw_item (Overview *o, OverviewItem *item)
++{
++    OverviewWindow *win = item ? window_of_monitor (o, item->monitor) : NULL;
++
++    if (win)
++    {
++        gint s = win->scale;
++
++        gtk_widget_queue_draw_area (win->widget,
++                                    (item->cell.x - win->geometry.x) / s - 1,
++                                    (item->cell.y - win->geometry.y) / s - 1,
++                                    item->cell.width / s + 3, item->cell.height / s + 3);
++    }
++}
++
++static void
++select_item (Overview *o, OverviewItem *item)
++{
++    if (item && item != o->selected)
++    {
++        redraw_item (o, o->selected);
++        o->selected = item;
++        redraw_item (o, item);
++    }
++}
++
++static OverviewItem *
++item_at (Overview *o, gint x, gint y)
++{
++    GList *li;
++
++    for (li = o->items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++
++        if (x >= item->cell.x && x < item->cell.x + item->cell.width &&
++            y >= item->cell.y && y < item->cell.y + item->cell.height)
++        {
++            return item;
++        }
++    }
++    return NULL;
++}
++
++/* The nearest item to a point, on the monitor if it is not -1 */
++static OverviewItem *
++item_near (Overview *o, gint x, gint y, gint monitor)
++{
++    OverviewItem *best = NULL;
++    gdouble best_distance = 0.0;
++    GList *li;
++
++    for (li = o->items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++        gdouble dx = interval_gap (item->cell.x, item->cell.width, x, 1);
++        gdouble dy = interval_gap (item->cell.y, item->cell.height, y, 1);
++        gdouble distance = dx * dx + dy * dy;
++
++        if ((monitor < 0 || item->monitor == monitor) && (!best || distance < best_distance))
++        {
++            best = item;
++            best_distance = distance;
++        }
++    }
++    return best;
++}
++
++/* The next item in a direction as it is seen, also on another monitor */
++static void
++select_direction (Overview *o, gint dx, gint dy)
++{
++    OverviewItem *from = o->selected, *best = NULL;
++    gint pass;
++    gdouble best_score = 0.0;
++    GList *li;
++
++    if (!from)
++    {
++        return;
++    }
++    for (pass = 0; pass < 2 && !best; pass++)
++    {
++        for (li = o->items; li; li = li->next)
++        {
++            OverviewItem *item = li->data;
++            gdouble x = (item->thumb.x + item->thumb.width / 2.0) - (from->thumb.x + from->thumb.width / 2.0);
++            gdouble y = (item->thumb.y + item->thumb.height / 2.0) - (from->thumb.y + from->thumb.height / 2.0);
++            gdouble along = dx ? x * dx : y * dy;
++            gdouble across = fabs (dx ? y : x);
++            gdouble gap = dx ? interval_gap (from->cell.y, from->cell.height, item->cell.y, item->cell.height)
++                             : interval_gap (from->cell.x, from->cell.width, item->cell.x, item->cell.width);
++            gdouble score;
++
++            if (item == from || along <= 2.0)
++            {
++                continue;
++            }
++            /* first what lies more in this direction than beside it; then any, but up and down
++             * do not lead to another monitor beside this one, nor left and right to another row */
++            if (pass == 0 ? gap > along / 2 : item->monitor != from->monitor ? dy != 0 : dx != 0)
++            {
++                continue;
++            }
++            score = along + 3.0 * gap + 0.3 * across;
++            if (!best || score < best_score)
++            {
++                best = item;
++                best_score = score;
++            }
++        }
++    }
++    select_item (o, best);
++}
++
++static void
++draw_label (OverviewWindow *win, OverviewItem *item, cairo_t *cr, gboolean selected)
++{
++    gint s = win->scale, icon = OVERVIEW_ICON * s, space = 8 * s;
++    gint text_w, text_h, width, x, y;
++    PangoLayout *layout = gtk_widget_create_pango_layout (win->widget, item->c->name ? item->c->name : "");
++    PangoFontDescription *font = pango_font_description_copy (
++        pango_context_get_font_description (gtk_widget_get_pango_context (win->widget)));
++
++    /* everything here is in pixels of the screen */
++    if (pango_font_description_get_size_is_absolute (font))
++    {
++        pango_font_description_set_absolute_size (font, (gdouble) pango_font_description_get_size (font) * s);
++    }
++    else
++    {
++        pango_font_description_set_size (font, pango_font_description_get_size (font) * s);
++    }
++    pango_layout_set_font_description (layout, font);
++    pango_font_description_free (font);
++    pango_layout_set_single_paragraph_mode (layout, TRUE);
++    pango_layout_get_pixel_size (layout, &text_w, &text_h);
++    text_w = MIN (text_w, item->cell.width - icon - space);
++    pango_layout_set_width (layout, text_w * PANGO_SCALE);
++    pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
++
++    width = icon + space + text_w;
++    x = item->cell.x + (item->cell.width - width) / 2;
++    y = item->thumb.y + item->thumb.height + (OVERVIEW_LABEL * s - icon) / 2 + 2 * s;
++    if (item->icon)
++    {
++        gdk_cairo_set_source_pixbuf (cr, item->icon, x, y);
++        cairo_paint_with_alpha (cr, selected ? 1.0 : OVERVIEW_OTHERS);
++    }
++    cairo_set_source_rgba (cr, 1, 1, 1, selected ? 1.0 : OVERVIEW_OTHERS);
++    cairo_move_to (cr, x + icon + space, y + (icon - text_h) / 2);
++    pango_cairo_show_layout (cr, layout);
++    g_object_unref (layout);
++}
++
++static gboolean
++overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
++{
++    OverviewWindow *win = data;
++    Overview *o = win->overview;
++    GList *li;
++
++    cairo_set_operator (cr, CAIRO_OPERATOR_SOURCE);
++    cairo_set_source_rgba (cr, 0, 0, 0, OVERVIEW_BACKGROUND);
++    cairo_paint (cr);
++    cairo_set_operator (cr, CAIRO_OPERATOR_OVER);
++    cairo_scale (cr, 1.0 / win->scale, 1.0 / win->scale);
++    cairo_translate (cr, -win->geometry.x, -win->geometry.y);
++
++    for (li = o->items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++        gboolean selected = item == o->selected;
++
++        if (item->monitor != win->monitor)
++        {
++            continue;
++        }
++        if (item->surface)
++        {
++            cairo_set_source_surface (cr, item->surface, item->thumb.x, item->thumb.y);
++            cairo_paint_with_alpha (cr, selected ? 1.0 : OVERVIEW_OTHERS);
++        }
++        else
++        {
++            cairo_set_source_rgba (cr, 0.5, 0.5, 0.5, selected ? 1.0 : OVERVIEW_OTHERS);
++            cairo_rectangle (cr, item->thumb.x, item->thumb.y, item->thumb.width, item->thumb.height);
++            cairo_fill (cr);
++        }
++        draw_label (win, item, cr, selected);
++    }
++    return TRUE;
++}
++
++static gboolean
++overview_motion (GtkWidget *widget, GdkEventMotion *event, gpointer data)
++{
++    OverviewWindow *win = data;
++    Overview *o = win->overview;
++    gint x = event->x * win->scale + win->geometry.x, y = event->y * win->scale + win->geometry.y;
++
++    if (ABS (x - o->pointer_x) > 2 || ABS (y - o->pointer_y) > 2)
++    {
++        o->pointer_x = o->pointer_y = -10000;
++        select_item (o, item_at (o, x, y));
++    }
++    return TRUE;
++}
++
++static gboolean
++overview_button (GtkWidget *widget, GdkEventButton *event, gpointer data)
++{
++    OverviewWindow *win = data;
++    Overview *o = win->overview;
++    OverviewItem *item = item_at (o, event->x * win->scale + win->geometry.x, event->y * win->scale + win->geometry.y);
++
++    /* at the release, so that the window below does not get one without a press */
++    if (event->button == 1 || !item)
++    {
++        select_item (o, item);
++        o->activate = item != NULL;
++        gtk_main_quit ();
++    }
++    return TRUE;
++}
++
++static void
++remove_client (Overview *o, Client *c)
++{
++    GList *li;
++
++    for (li = o->items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++
++        if (item->c == c)
++        {
++            redraw_item (o, item);
++            o->items = g_list_delete_link (o->items, li);
++            if (o->selected == item)
++            {
++                o->selected = NULL;
++                select_item (o, item_near (o, item->thumb.x + item->thumb.width / 2,
++                                           item->thumb.y + item->thumb.height / 2, -1));
++            }
++            item_free (o, item);
++            break;
++        }
++    }
++}
++
++static gboolean
++key_is_down (Display *dpy, KeyCode keycode)
++{
++    char keys[32];
++
++    XQueryKeymap (dpy, keys);
++    return (keys[keycode / 8] & (1 << (keycode % 8))) != 0;
++}
++
++static eventFilterStatus
++overview_event_filter (XfwmEvent *event, gpointer data)
++{
++    Overview *o = data;
++    ScreenInfo *screen_info = o->screen_info;
++    DisplayInfo *display_info = screen_info->display_info;
++    Client *c = NULL;
++
++    myDisplayUpdateCurrentTime (display_info, event);
++
++    switch (event->meta.type)
++    {
++        case XFWM_EVENT_KEY:
++            if (event->key.keycode == o->keycode && !event->key.pressed)
++            {
++                /* a key that is held down repeats as releases and presses */
++                if (!key_is_down (display_info->dpy, o->keycode))
++                {
++                    o->key_held = FALSE;
++                    if (o->close_at_release)
++                    {
++                        gtk_main_quit ();
++                    }
++                }
++            }
++            else if (event->key.pressed)
++            {
++                if (myScreenGetKeyPressed (screen_info, &event->key) == KEY_WINDOW_OVERVIEW)
++                {
++                    if (!o->key_held)
++                    {
++                        /* not before the release, or the repeating key would open it again */
++                        o->keycode = event->key.keycode;
++                        o->key_held = TRUE;
++                        o->close_at_release = TRUE;
++                    }
++                    return EVENT_FILTER_STOP;
++                }
++                switch (XkbKeycodeToKeysym (display_info->dpy, event->key.keycode, 0, 0))
++                {
++                    case XK_Left:
++                    case XK_KP_Left:
++                        select_direction (o, -1, 0);
++                        break;
++                    case XK_Right:
++                    case XK_KP_Right:
++                        select_direction (o, 1, 0);
++                        break;
++                    case XK_Up:
++                    case XK_KP_Up:
++                        select_direction (o, 0, -1);
++                        break;
++                    case XK_Down:
++                    case XK_KP_Down:
++                        select_direction (o, 0, 1);
++                        break;
++                    case XK_Return:
++                    case XK_KP_Enter:
++                        o->activate = TRUE;
++                        gtk_main_quit ();
++                        break;
++                    case XK_Escape:
++                        gtk_main_quit ();
++                        break;
++                    default:
++                        break;
++                }
++            }
++            return EVENT_FILTER_STOP;
++        case XFWM_EVENT_XEVENT:
++            switch (event->meta.xevent->type)
++            {
++                case DestroyNotify:
++                    c = myScreenGetClientFromWindow (screen_info, event->meta.xevent->xdestroywindow.window, SEARCH_WINDOW);
++                    break;
++                case UnmapNotify:
++                    c = myScreenGetClientFromWindow (screen_info, event->meta.xevent->xunmap.window, SEARCH_WINDOW);
++                    break;
++                case ConfigureNotify:
++                    if (event->meta.xevent->xconfigure.window == screen_info->xroot)
++                    {
++                        gtk_main_quit ();   /* the monitors have changed */
++                    }
++                    break;
++                default:
++                    break;
++            }
++            if (c)
++            {
++                remove_client (o, c);
++                if (!o->items)
++                {
++                    gtk_main_quit ();
++                }
++            }
++            break;
++        default:
++            break;
++    }
++    return EVENT_FILTER_CONTINUE;
++}
++
++static gboolean
++client_is_shown (Client *c)
++{
++    guint range = clientIsModal (c) ? SEARCH_INCLUDE_SKIP_TASKBAR | SEARCH_INCLUDE_SKIP_PAGER : 0;
++
++    return FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) &&
++           clientSelectMask (c, NULL, range, WINDOW_REGULAR_FOCUSABLE);
++}
++
++static gint
++monitor_of (Overview *o, GdkRectangle *rect)
++{
++    gint best = 0;
++    gdouble best_score = -G_MAXDOUBLE;
++    GList *li;
++
++    for (li = o->windows; li; li = li->next)
++    {
++        OverviewWindow *win = li->data;
++        GdkRectangle part;
++        gdouble score;
++
++        if (gdk_rectangle_intersect (rect, &win->geometry, &part))
++        {
++            score = (gdouble) part.width * part.height;
++        }
++        else
++        {
++            score = -1.0 - interval_gap (rect->x, rect->width, win->geometry.x, win->geometry.width)
++                         - interval_gap (rect->y, rect->height, win->geometry.y, win->geometry.height);
++        }
++        if (score > best_score)
++        {
++            best = win->monitor;
++            best_score = score;
++        }
++    }
++    return best;
++}
++
++static void
++create_windows (Overview *o)
++{
++    ScreenInfo *screen_info = o->screen_info;
++    gint i, n = myScreenGetNumMonitors (screen_info);
++
++    for (i = 0; i < n; i++)
++    {
++        OverviewWindow *win = g_new0 (OverviewWindow, 1);
++        gint index = myScreenGetMonitorIndex (screen_info, i);
++        GdkRectangle logical;
++        GdkVisual *visual;
++
++        win->overview = o;
++        win->monitor = i;
++        xfwm_get_monitor_geometry (screen_info->gscr, index, &win->geometry, TRUE);
++        xfwm_get_monitor_geometry (screen_info->gscr, index, &logical, FALSE);
++        win->widget = gtk_window_new (GTK_WINDOW_POPUP);
++        gtk_window_set_screen (GTK_WINDOW (win->widget), screen_info->gscr);
++        gtk_widget_set_name (win->widget, "xfwm4-overview");
++        visual = gdk_screen_get_rgba_visual (screen_info->gscr);
++        if (visual)
++        {
++            gtk_widget_set_visual (win->widget, visual);
++        }
++        gtk_widget_set_app_paintable (win->widget, TRUE);
++        gtk_widget_add_events (win->widget, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
++        gtk_window_move (GTK_WINDOW (win->widget), logical.x, logical.y);
++        gtk_window_set_default_size (GTK_WINDOW (win->widget), logical.width, logical.height);
++        gtk_widget_set_size_request (win->widget, logical.width, logical.height);
++        win->scale = MAX (1, gtk_widget_get_scale_factor (win->widget));
++        g_signal_connect (win->widget, "draw", G_CALLBACK (overview_draw), win);
++        g_signal_connect (win->widget, "motion-notify-event", G_CALLBACK (overview_motion), win);
++        g_signal_connect (win->widget, "button-release-event", G_CALLBACK (overview_button), win);
++        o->windows = g_list_append (o->windows, win);
++    }
++}
++
++static void
++create_items (Overview *o)
++{
++    ScreenInfo *screen_info = o->screen_info;
++    Display *dpy = myScreenGetXDisplay (screen_info);
++    GList *li;
++    Client *c;
++    guint i;
++
++    for (c = screen_info->clients, i = 0; c && i < screen_info->client_count; c = c->next, i++)
++    {
++        OverviewItem *item;
++
++        if (!client_is_shown (c))
++        {
++            continue;
++        }
++        item = g_new0 (OverviewItem, 1);
++        item->c = c;
++        item->win.x = frameExtentX (c);
++        item->win.y = frameExtentY (c);
++        item->win.width = MAX (1, frameExtentWidth (c));
++        item->win.height = MAX (1, frameExtentHeight (c));
++        item->monitor = monitor_of (o, &item->win);
++        o->items = g_list_prepend (o->items, item);
++    }
++
++    for (li = o->windows; li; li = li->next)
++    {
++        OverviewWindow *win = li->data;
++        GList *here = NULL, *lj;
++
++        for (lj = o->items; lj; lj = lj->next)
++        {
++            if (((OverviewItem *) lj->data)->monitor == win->monitor)
++            {
++                here = g_list_prepend (here, lj->data);
++            }
++        }
++        layout_monitor (here, &win->geometry, win->scale);
++        for (lj = here; lj; lj = lj->next)
++        {
++            OverviewItem *item = lj->data;
++            Visual *visual = GDK_VISUAL_XVISUAL (gdk_screen_get_rgba_visual (screen_info->gscr));
++
++            item->pixmap = compositorGetWindowThumbnail (screen_info, item->c->frame,
++                                                         item->thumb.width, item->thumb.height);
++            if (item->pixmap != None)
++            {
++                item->surface = cairo_xlib_surface_create (dpy, item->pixmap, visual,
++                                                           item->thumb.width, item->thumb.height);
++            }
++            item->icon = getAppIcon (item->c, OVERVIEW_ICON * win->scale, OVERVIEW_ICON * win->scale);
++        }
++        g_list_free (here);
++    }
++}
++
++/* The active window; else the window nearest to the pointer, on its monitor if there is any */
++static void
++select_first (Overview *o)
++{
++    Client *focus = clientGetFocus ();
++    GdkRectangle pointer = { 0, 0, 1, 1 };
++    Window root, child;
++    int x, y, wx, wy;
++    unsigned int mask;
++    GList *li;
++
++    if (XQueryPointer (myScreenGetXDisplay (o->screen_info), o->screen_info->xroot,
++                       &root, &child, &x, &y, &wx, &wy, &mask))
++    {
++        pointer.x = o->pointer_x = x;
++        pointer.y = o->pointer_y = y;
++    }
++    for (li = o->items; li && focus; li = li->next)
++    {
++        if (((OverviewItem *) li->data)->c == focus)
++        {
++            o->selected = li->data;
++            return;
++        }
++    }
++    o->selected = item_near (o, pointer.x, pointer.y, monitor_of (o, &pointer));
++    if (!o->selected)
++    {
++        o->selected = item_near (o, pointer.x, pointer.y, -1);
++    }
++}
++
++void
++overviewShow (ScreenInfo *screen_info, XfwmEventKey *event)
++{
++    DisplayInfo *display_info = screen_info->display_info;
++    Overview o = { 0 };
++    Client *chosen = NULL;
++    GList *li;
++    gboolean usable;
++
++    if (!clientOverviewWanted (screen_info))
++    {
++        return;
++    }
++    usable = myScreenGrabKeyboard (screen_info, KeyPressMask | KeyReleaseMask, event->time) &&
++             gdk_screen_get_rgba_visual (screen_info->gscr) != NULL;
++    if (!usable)
++    {
++        myDisplayBeep (display_info);
++        myScreenUngrabKeyboard (screen_info, myDisplayGetCurrentTime (display_info));
++        return;
++    }
++
++    o.screen_info = screen_info;
++    o.keycode = event->keycode;
++    o.key_held = TRUE;
++    create_windows (&o);
++    create_items (&o);
++
++    if (o.items)
++    {
++        select_first (&o);
++        for (li = o.windows; li; li = li->next)
++        {
++            gtk_widget_show (((OverviewWindow *) li->data)->widget);
++        }
++        clientOverviewHide (screen_info, TRUE);
++        eventFilterPush (display_info->xfilter, overview_event_filter, &o);
++        gtk_main ();
++        eventFilterPop (display_info->xfilter);
++        chosen = o.activate && o.selected ? o.selected->c : NULL;
++    }
++
++    updateXserverTime (display_info);
++    myScreenUngrabKeyboard (screen_info, myDisplayGetCurrentTime (display_info));
++    if (chosen)
++    {
++        clientCycleActivate (chosen);
++    }
++    clientOverviewHide (screen_info, FALSE);
++    for (li = o.windows; li; li = li->next)
++    {
++        gtk_widget_destroy (((OverviewWindow *) li->data)->widget);
++        g_free (li->data);
++    }
++    g_list_free (o.windows);
++    for (li = o.items; li; li = li->next)
++    {
++        item_free (&o, li->data);
++    }
++    g_list_free (o.items);
++}
+--- a/src/overview.h
++++ b/src/overview.h
+@@ -0,0 +1,12 @@
++/* Antibody window-overview: see overview.c */
++
++#ifndef INC_OVERVIEW_H
++#define INC_OVERVIEW_H
++
++#include "device.h"
++#include "screen.h"
++
++void                     overviewShow                           (ScreenInfo *,
++                                                                 XfwmEventKey *);
++
++#endif /* INC_OVERVIEW_H */
+--- a/src/settings.c
++++ b/src/settings.c
+@@ -694,6 +694,7 @@
+     parseShortcut (screen_info, KEY_TOGGLE_FULLSCREEN, "fullscreen_key", shortcuts);
+     parseShortcut (screen_info, KEY_UP_WORKSPACE, "up_workspace_key", shortcuts);
+     /* Antibody: maximize only, and restore, so that a key does what it says whatever the state of the window */
++    parseShortcut (screen_info, KEY_WINDOW_OVERVIEW, "window_overview_key", shortcuts);
+     parseShortcut (screen_info, KEY_MAXIMIZE_ONLY, "maximize_only_key", shortcuts);
+     parseShortcut (screen_info, KEY_RESTORE_WINDOW, "restore_window_key", shortcuts);
+     parseShortcut (screen_info, KEY_RESTORE_OR_MINIMIZE, "restore_or_minimize_key", shortcuts);
+--- a/src/settings.h
++++ b/src/settings.h
+@@ -126,6 +126,7 @@
+     KEY_MAXIMIZE_ONLY,
+     KEY_RESTORE_WINDOW,
+     KEY_RESTORE_OR_MINIMIZE,
++    KEY_WINDOW_OVERVIEW,
+     KEY_WORKSPACE_1,
+     KEY_WORKSPACE_2,
+     KEY_WORKSPACE_3,

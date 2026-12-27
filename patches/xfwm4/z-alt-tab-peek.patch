@@ -1,0 +1,260 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody alt-tab-peek: while the windows are cycled through, the selected one is shown in front at its place and
+the others almost transparent, as for the window list of the dock, instead of a frame around it.
+
+It begins 150 ms after the key, or with the next one, so that a quick Alt+Tab does not make the screen flash. A
+window that is not on the screen (minimized, on another workspace) gets the frame at its place. Without the
+compositor, or with the setting for the frame turned off, all is as before. Needs window-peek.patch.
+
+diff -ru a/src/client.c b/src/client.c
+--- a/src/client.c
++++ b/src/client.c
+@@ -2509,6 +2509,7 @@
+ 
+ /* Antibody dock-peek-window, below */
+ static Client *peek_target;
++static void clientPeekShow (ScreenInfo *, Client *, Window);
+ /* Antibody xfwm4-modal-flash, below */
+ static Client *flash_client;
+ static void clientModalFlashStop (void);
+@@ -2532,7 +2533,7 @@
+ 
+     if (c == peek_target)
+     {
+-        clientPeek (screen_info, NULL, None);
++        clientPeekShow (screen_info, NULL, None);
+     }
+     if (c == flash_client)
+     {
+@@ -4457,6 +4458,8 @@
+  */
+ static Client *peek_target = NULL;
+ static Window peek_requester = None;
++static gboolean peek_raised = FALSE;
++static gboolean peek_cycling = FALSE;   /* Antibody alt-tab-peek: not for the dock now */
+ 
+ static gboolean
+ clientPeekFades (Client *c, Client *target)
+@@ -4468,15 +4471,14 @@
+            !clientIsTransientOrModalFor (c, target);
+ }
+ 
+-void
+-clientPeek (ScreenInfo *screen_info, Client *target, Window requester)
++static void
++clientPeekShow (ScreenInfo *screen_info, Client *target, Window requester)
+ {
+     Client *old = peek_target;
+     GList *list;
+ 
+     if (target != NULL &&
+-        (antibody_disabled ("dock-peek-window") || !compositorIsUsable (screen_info->display_info) ||
+-         !FLAG_TEST (target->xfwm_flags, XFWM_FLAG_VISIBLE) || target->screen_info != screen_info))
++        (!compositorIsUsable (screen_info->display_info) || target->screen_info != screen_info))
+     {
+         target = NULL;
+     }
+@@ -4497,16 +4499,50 @@
+             clientSetOpacity (c, c->opacity, OPACITY_PEEK, peek);
+         }
+     }
+-    if (old != NULL)
++    if (old != NULL && peek_raised)
+     {
+         compositorPeekRaise (screen_info->display_info, old->frame, FALSE);
+     }
+-    if (target != NULL)
++    peek_raised = target != NULL && FLAG_TEST (target->xfwm_flags, XFWM_FLAG_VISIBLE);
++    if (peek_raised)
+     {
+         compositorPeekRaise (screen_info->display_info, target->frame, TRUE);
+     }
+ }
+ 
++void
++clientPeek (ScreenInfo *screen_info, Client *target, Window requester)
++{
++    if (peek_cycling)
++    {
++        return;
++    }
++    if (target != NULL &&
++        (antibody_disabled ("dock-peek-window") || !FLAG_TEST (target->xfwm_flags, XFWM_FLAG_VISIBLE)))
++    {
++        target = NULL;
++    }
++    clientPeekShow (screen_info, target, requester);
++}
++
++/*
++ * Antibody alt-tab-peek: the same for the window that is selected while the windows are
++ * cycled through. A window that is minimized or on another workspace cannot be drawn: the
++ * others are almost transparent all the same, and the caller draws a frame at its place.
++ */
++gboolean
++clientCyclePeekWanted (ScreenInfo *screen_info)
++{
++    return !antibody_disabled ("alt-tab-peek") && compositorIsUsable (screen_info->display_info);
++}
++
++void
++clientCyclePeek (ScreenInfo *screen_info, Client *target)
++{
++    peek_cycling = target != NULL;
++    clientPeekShow (screen_info, target, None);
++}
++
+ /* A window is unmapped or destroyed: the end of the peek if it was the list or the window shown */
+ void
+ clientPeekWindowGone (DisplayInfo *display_info, Window w)
+@@ -4514,7 +4550,7 @@
+     if (peek_target != NULL && w != None &&
+         (w == peek_requester || w == peek_target->window || w == peek_target->frame))
+     {
+-        clientPeek (peek_target->screen_info, NULL, None);
++        clientPeekShow (peek_target->screen_info, NULL, None);
+     }
+ }
+ 
+diff -ru a/src/client.h b/src/client.h
+--- a/src/client.h
++++ b/src/client.h
+@@ -516,6 +516,9 @@
+ gboolean                 clientModalFlash                       (Client *,
+                                                                  guint32);
+ gboolean                 clientModalFlashDimmed                 (Client *);
++gboolean                 clientCyclePeekWanted                  (ScreenInfo *);
++void                     clientCyclePeek                        (ScreenInfo *,
++                                                                 Client *);
+ void                     clientPeekWindowGone                   (DisplayInfo *,
+                                                                  Window);
+ void                     clientSetOpacity                       (Client *,
+diff -ru a/src/cycle.c b/src/cycle.c
+--- a/src/cycle.c
++++ b/src/cycle.c
+@@ -56,8 +56,14 @@
+     Tabwin *tabwin;
+     WireFrame *wireframe;
+     gboolean inside;
++    /* Antibody alt-tab-peek */
++    gboolean peek;
++    guint peek_timeout;
+ };
+ 
++/* a quick Alt+Tab to the last window does not make the screen flash */
++#define CYCLE_PEEK_DELAY        150     /* ms */
++
+ static gint
+ clientCompareModal (gconstpointer a, gconstpointer b)
+ {
+@@ -222,6 +228,49 @@
+     clientCycleFocusAndRaise (c);
+ }
+ 
++/* Antibody alt-tab-peek: the selected window in front, the others almost transparent; a frame
++ * only for a window that is not on the screen */
++static void
++clientCycleShowPeek (Client *c, ClientCycleData *passdata)
++{
++    if (passdata->peek_timeout)
++    {
++        g_source_remove (passdata->peek_timeout);
++        passdata->peek_timeout = 0;
++    }
++    clientCyclePeek (c->screen_info, c);
++    if (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE))
++    {
++        if (passdata->wireframe)
++        {
++            wireframeDelete (passdata->wireframe);
++            passdata->wireframe = NULL;
++        }
++    }
++    else if (passdata->wireframe)
++    {
++        wireframeUpdate (c, passdata->wireframe);
++    }
++    else
++    {
++        passdata->wireframe = wireframeCreate (c);
++    }
++}
++
++static gboolean
++clientCyclePeekTimeout (gpointer data)
++{
++    ClientCycleData *passdata = (ClientCycleData *) data;
++    Client *c = tabwinGetSelected (passdata->tabwin);
++
++    passdata->peek_timeout = 0;
++    if (c)
++    {
++        clientCycleShowPeek (c, passdata);
++    }
++    return FALSE;
++}
++
+ static gboolean
+ clientCycleUpdateWireframe (Client *c, ClientCycleData *passdata)
+ {
+@@ -231,7 +280,11 @@
+         {
+           clientRaise (c, None);
+         }
+-        if (passdata->wireframe)
++        if (passdata->peek)
++        {
++            clientCycleShowPeek (c, passdata);
++        }
++        else if (passdata->wireframe)
+         {
+             wireframeUpdate (c, passdata->wireframe);
+         }
+@@ -520,22 +573,33 @@
+ 
+     passdata.wireframe = NULL;
+     passdata.inside = FALSE;
++    passdata.peek = screen_info->params->cycle_draw_frame && clientCyclePeekWanted (screen_info);
++    passdata.peek_timeout = 0;
+ 
+     TRACE ("entering cycle loop");
+     if (screen_info->params->cycle_raise)
+     {
+       clientRaise ((Client *) selected->data, None);
+     }
+-    if (screen_info->params->cycle_draw_frame)
++    if (screen_info->params->cycle_draw_frame && !passdata.peek)
+     {
+         passdata.wireframe = wireframeCreate ((Client *) selected->data);
+     }
+     passdata.tabwin = tabwinCreate (&client_list, selected, screen_info->params->cycle_workspaces);
++    if (passdata.peek)
++    {
++        passdata.peek_timeout = g_timeout_add (CYCLE_PEEK_DELAY, clientCyclePeekTimeout, &passdata);
++    }
+     eventFilterPush (display_info->xfilter, clientCycleEventFilter, &passdata);
+ 
+     gtk_main ();
+     eventFilterPop (display_info->xfilter);
+     TRACE ("leaving cycle loop");
++    if (passdata.peek_timeout)
++    {
++        g_source_remove (passdata.peek_timeout);
++        passdata.peek_timeout = 0;
++    }
+     if (passdata.wireframe)
+     {
+         wireframeDelete (passdata.wireframe);
+@@ -562,6 +626,11 @@
+     {
+         clientCycleActivate (c);
+     }
++    if (passdata.peek)
++    {
++        /* after the window is raised, so that the old order is not seen in between */
++        clientCyclePeek (screen_info, NULL);
++    }
+ }
+ 
+ gboolean

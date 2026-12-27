@@ -1,0 +1,195 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Antibody touch-hide-cursor: the pointer is hidden when the screen is touched, until a mouse, a touchpad or a pen moves
+or a button is pressed. See src/touchcursor.c. Needs zz-window-overview.patch.
+
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -62,6 +62,8 @@
+ 	tabwin.h							\
+ 	terminate.c							\
+ 	terminate.h							\
++	touchcursor.c							\
++	touchcursor.h							\
+ 	transients.c							\
+ 	transients.h							\
+ 	ui_style.c							\
+@@ -96,6 +98,7 @@
+ 	-DG_LOG_DOMAIN=\"xfwm4\"
+ 
+ xfwm4_LDADD =								\
++	-lXi								\
+ 	$(top_builddir)/common/libxfwm-common.la 			\
+ 	$(GLIB_LIBS) 							\
+ 	$(GTK_LIBS) 							\
+--- a/src/events.c
++++ b/src/events.c
+@@ -59,6 +59,7 @@
+ #include "focus.h"
+ #include "netwm.h"
+ #include "overview.h"
++#include "touchcursor.h"
+ #include "menu.h"
+ #include "hints.h"
+ #include "startup_notification.h"
+@@ -3012,5 +3013,10 @@
+                       "signal::notify::gtk-xft-rgba",
+                       G_CALLBACK (refresh_font_cb), (gpointer) (display_info),
+                       NULL);
++
++    if (!antibody_disabled ("touch-hide-cursor"))
++    {
++        touchCursorInit (gdk_display_get_name (display_info->gdisplay));
++    }
+ }
+ 
+--- a/src/touchcursor.c
++++ b/src/touchcursor.c
+@@ -0,0 +1,134 @@
++/*
++ * Antibody touch-hide-cursor: the pointer is hidden when the screen is touched, and shown again
++ * when a mouse, a touchpad or a pen moves or a button is pressed.
++ *
++ * The X server hides it for as long as this connection asks for it, so it cannot stay hidden when
++ * the window manager ends. Movements are only listened to while the pointer is hidden.
++ *
++ * Copyright 2026 Masahito Suzuki <firelzrd@gmail.com>
++ *
++ * This program is free software; you can redistribute it and/or modify it under the terms of
++ * the GNU General Public License as published by the Free Software Foundation; either version
++ * 2 of the License, or (at your option) any later version.
++ */
++
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++
++#include <glib.h>
++#include <glib-unix.h>
++#include <X11/Xlib.h>
++#include <X11/extensions/Xfixes.h>
++#include <X11/extensions/XInput2.h>
++
++#include "touchcursor.h"
++
++static Display *touch_dpy = NULL;       /* a connection of its own: GDK selects its events itself */
++static int touch_opcode;
++static gboolean touch_hidden = FALSE;
++
++static void
++touch_select (gboolean movements)
++{
++    unsigned char bits[XIMaskLen (XI_LASTEVENT)] = { 0 };
++    XIEventMask mask = { XIAllMasterDevices, sizeof (bits), bits };
++
++    XISetMask (bits, XI_RawTouchBegin);
++    if (movements)
++    {
++        XISetMask (bits, XI_RawMotion);
++        XISetMask (bits, XI_RawButtonPress);
++    }
++    XISelectEvents (touch_dpy, DefaultRootWindow (touch_dpy), &mask, 1);
++}
++
++/* A touch screen; a touchpad that reports touches is a dependent device, not a direct one */
++static gboolean
++touch_is_screen (int device)
++{
++    gboolean result = FALSE;
++    int n = 0, i;
++    XIDeviceInfo *info = XIQueryDevice (touch_dpy, device, &n);
++
++    for (i = 0; info && n > 0 && i < info->num_classes; i++)
++    {
++        if (info->classes[i]->type == XITouchClass &&
++            ((XITouchClassInfo *) info->classes[i])->mode == XIDirectTouch)
++        {
++            result = TRUE;
++        }
++    }
++    if (info)
++    {
++        XIFreeDeviceInfo (info);
++    }
++    return result;
++}
++
++static gboolean
++touch_read (gint fd, GIOCondition condition, gpointer data)
++{
++    if (condition & (G_IO_HUP | G_IO_ERR))
++    {
++        return G_SOURCE_REMOVE;
++    }
++    while (XPending (touch_dpy))
++    {
++        XEvent event;
++        XGenericEventCookie *cookie = &event.xcookie;
++
++        XNextEvent (touch_dpy, &event);
++        if (cookie->type != GenericEvent || cookie->extension != touch_opcode ||
++            !XGetEventData (touch_dpy, cookie))
++        {
++            continue;
++        }
++        if ((cookie->evtype == XI_RawTouchBegin) != touch_hidden)
++        {
++            /* the pointer also follows a finger: that does not bring it back */
++            gboolean screen = touch_is_screen (((XIRawEvent *) cookie->data)->sourceid);
++
++            if (screen && !touch_hidden)
++            {
++                XFixesHideCursor (touch_dpy, DefaultRootWindow (touch_dpy));
++                touch_hidden = TRUE;
++                touch_select (TRUE);
++            }
++            else if (!screen && touch_hidden)
++            {
++                XFixesShowCursor (touch_dpy, DefaultRootWindow (touch_dpy));
++                touch_hidden = FALSE;
++                touch_select (FALSE);
++            }
++        }
++        XFreeEventData (touch_dpy, cookie);
++    }
++    XFlush (touch_dpy);
++    return G_SOURCE_CONTINUE;
++}
++
++void
++touchCursorInit (const gchar *display_name)
++{
++    int event, error, major = 2, minor = 2;
++
++    if (touch_dpy || (touch_dpy = XOpenDisplay (display_name)) == NULL)
++    {
++        return;
++    }
++    if (XQueryExtension (touch_dpy, "XInputExtension", &touch_opcode, &event, &error) &&
++        XIQueryVersion (touch_dpy, &major, &minor) == Success && (major > 2 || minor >= 2) &&
++        XFixesQueryExtension (touch_dpy, &event, &error) &&
++        XFixesQueryVersion (touch_dpy, &major, &minor) && major >= 4)
++    {
++        touch_select (FALSE);
++        XFlush (touch_dpy);
++        g_unix_fd_add (ConnectionNumber (touch_dpy), G_IO_IN | G_IO_HUP | G_IO_ERR, touch_read, NULL);
++    }
++    else
++    {
++        XCloseDisplay (touch_dpy);
++        touch_dpy = NULL;
++    }
++}
+--- a/src/touchcursor.h
++++ b/src/touchcursor.h
+@@ -0,0 +1,10 @@
++/* Antibody touch-hide-cursor: see touchcursor.c */
++
++#ifndef INC_TOUCHCURSOR_H
++#define INC_TOUCHCURSOR_H
++
++#include <glib.h>
++
++void                     touchCursorInit                        (const gchar *);
++
++#endif /* INC_TOUCHCURSOR_H */
