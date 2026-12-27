@@ -1,0 +1,862 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of ristretto
+Description: Load a picture in the background, not in the main loop
+ The picture library decodes a picture when its loader is closed, and that was done in
+ the main loop, as was the reading of every file of the folder to find its type: the
+ window could not even be moved for that time, many seconds with files on a network.
+ Now both are done in threads. The EXIF data are taken from the data that are loaded
+ anyway, so the file is not read a second time.
+Forwarded: no
+
+diff -u a/src/file.c b/src/file.c
+--- a/src/file.c
++++ b/src/file.c
+@@ -70,6 +70,8 @@
+     gboolean is_thumbnail;
+ 
+     ExifData *exif_data;
++    gboolean exif_known;
++    guint64 modified_time;
+     RsttoImageOrientation orientation;
+     gdouble scale;
+     RsttoScale auto_scale;
+@@ -196,79 +198,101 @@
+     return r_file;
+ }
+ 
+-gboolean
+-rstto_file_is_valid (RsttoFile *r_file)
++/* Reads the file, which takes long on a network: may be called from any thread.
++ * Returns NULL if the type is not found, to be freed with g_free() otherwise. */
++gchar *
++rstto_file_find_content_type (GFile *file,
++                              const gchar *file_path)
+ {
+-    GtkFileFilter *filter;
+-    GtkFileFilterInfo filter_info;
+     const gchar *content_type = NULL;
++    gchar *found = NULL;
+ 
+-    if (!r_file->priv->final_content_type)
+-    {
+ #ifdef HAVE_MAGIC_H
+-        magic_t magic = magic_open (MAGIC_MIME_TYPE | MAGIC_SYMLINK);
+-        if (NULL != magic)
++    magic_t magic = magic_open (MAGIC_MIME_TYPE | MAGIC_SYMLINK);
++    if (NULL != magic)
++    {
++        if (NULL != file_path && magic_load (magic, NULL) == 0)
+         {
+-            const gchar *file_path = rstto_file_get_path (r_file);
+-            if (NULL != file_path && magic_load (magic, NULL) == 0)
+-            {
+-                content_type = magic_file (magic, file_path);
++            content_type = magic_file (magic, file_path);
+ 
+-                /* if mime type is not recognized, magic_file() returns
+-                 * "application/octet-stream", not NULL */
+-                if (g_strcmp0 (content_type, "application/octet-stream") == 0)
+-                    content_type = NULL;
++            /* if mime type is not recognized, magic_file() returns
++             * "application/octet-stream", not NULL */
++            if (g_strcmp0 (content_type, "application/octet-stream") == 0)
++                content_type = NULL;
+ 
+-                if (NULL != content_type)
++            if (NULL != content_type)
++            {
++                /* mime types that require post-processing */
++                if (g_strcmp0 (content_type, "image/x-ms-bmp") == 0)
+                 {
+-                    /* mime types that require post-processing */
+-                    if (g_strcmp0 (content_type, "image/x-ms-bmp") == 0)
+-                    {
+-                        /* translation for the pixbuf loader: see
+-                         * https://bugzilla.xfce.org/show_bug.cgi?id=13489 */
+-                        content_type = "image/bmp";
+-                    }
+-                    else if (g_strcmp0 (content_type, "image/x-portable-greymap") == 0)
+-                    {
+-                        /* translation for the pixbuf loader: see
+-                         * https://bugzilla.xfce.org/show_bug.cgi?id=14709 */
+-                        content_type = "image/x-portable-graymap";
+-                    }
+-                    else if (g_strcmp0 (content_type, "application/gzip") == 0)
+-                    {
+-                        /* see if it is a compressed SVG file */
+-                        magic_setflags (magic, magic_getflags (magic) | MAGIC_COMPRESS);
+-                        if (g_strcmp0 (magic_file (magic, file_path), "image/svg+xml") == 0)
+-                            content_type = "image/svg+xml";
+-                    }
+-
+-                    g_free (r_file->priv->content_type);
+-                    r_file->priv->content_type = g_strdup (content_type);
++                    /* translation for the pixbuf loader: see
++                     * https://bugzilla.xfce.org/show_bug.cgi?id=13489 */
++                    content_type = "image/bmp";
++                }
++                else if (g_strcmp0 (content_type, "image/x-portable-greymap") == 0)
++                {
++                    /* translation for the pixbuf loader: see
++                     * https://bugzilla.xfce.org/show_bug.cgi?id=14709 */
++                    content_type = "image/x-portable-graymap";
++                }
++                else if (g_strcmp0 (content_type, "application/gzip") == 0)
++                {
++                    /* see if it is a compressed SVG file */
++                    magic_setflags (magic, magic_getflags (magic) | MAGIC_COMPRESS);
++                    if (g_strcmp0 (magic_file (magic, file_path), "image/svg+xml") == 0)
++                        content_type = "image/svg+xml";
+                 }
++
++                found = g_strdup (content_type);
+             }
+-            magic_close (magic);
+         }
++        magic_close (magic);
++    }
+ #endif
+ 
+-        if (NULL == content_type)
++    if (NULL == content_type)
++    {
++        GFileInfo *file_info = g_file_query_info (file,
++                                                  "standard::content-type",
++                                                  0, NULL, NULL);
++        if (NULL != file_info)
+         {
+-            GFileInfo *file_info = g_file_query_info (r_file->priv->file,
+-                                                      "standard::content-type",
+-                                                      0, NULL, NULL);
+-            if (NULL != file_info)
++            content_type = g_file_info_get_attribute_string (file_info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
++            if (NULL != content_type)
+             {
+-                content_type = g_file_info_get_attribute_string (file_info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
+-                if (NULL != content_type)
+-                {
+-                    g_free (r_file->priv->content_type);
+-                    r_file->priv->content_type = g_strdup (content_type);
+-                }
+-                g_object_unref (file_info);
++            found = g_strdup (content_type);
+             }
++            g_object_unref (file_info);
+         }
++    }
++
++    return found;
++}
++
++gboolean
++rstto_file_has_final_content_type (RsttoFile *r_file)
++{
++    return r_file->priv->final_content_type;
++}
+ 
+-        r_file->priv->final_content_type = TRUE;
++/* the result of rstto_file_find_content_type(); takes ownership */
++void
++rstto_file_take_final_content_type (RsttoFile *r_file,
++                                    gchar *content_type)
++{
++    if (content_type != NULL)
++    {
++        g_free (r_file->priv->content_type);
++        r_file->priv->content_type = content_type;
+     }
++    r_file->priv->final_content_type = TRUE;
++}
++
++static gboolean
++rstto_file_has_valid_type (RsttoFile *r_file)
++{
++    GtkFileFilter *filter;
++    GtkFileFilterInfo filter_info;
+ 
+     filter = rstto_main_window_get_app_file_filter ();
+     filter_info.contains = GTK_FILE_FILTER_MIME_TYPE;
+@@ -277,6 +301,33 @@
+     return gtk_file_filter_filter (filter, &filter_info);
+ }
+ 
++gboolean
++rstto_file_is_valid (RsttoFile *r_file)
++{
++    if (!r_file->priv->final_content_type)
++        rstto_file_take_final_content_type (r_file, rstto_file_find_content_type (r_file->priv->file,
++                                                                                  rstto_file_get_path (r_file)));
++
++    return rstto_file_has_valid_type (r_file);
++}
++
++/* the same without reading the file, if its type is known by its name at least: the
++ * thumbnailer finds out the final type in the background */
++gboolean
++rstto_file_seems_valid (RsttoFile *r_file)
++{
++    /* the library recognizes these by their data, whatever their name is; not so a compressed SVG file */
++    static const gchar *const types[] = { "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
++                                          "image/tiff", "image/avif", "image/heif", "image/heic", "image/jxl", NULL };
++
++    if (r_file->priv->final_content_type || r_file->priv->content_type == NULL
++        || !g_strv_contains (types, r_file->priv->content_type)
++        || rstto_antibody_disabled ("ristretto-load-in-background"))
++        return rstto_file_is_valid (r_file);
++
++    return rstto_file_has_valid_type (r_file);
++}
++
+ GFile *
+ rstto_file_get_file (RsttoFile *r_file)
+ {
+@@ -378,15 +429,37 @@
+     r_file->priv->content_type = g_strdup (type);
+ }
+ 
++/* what is known from the list of the folder, not to be asked for again file by file */
++void
++rstto_file_take_info (RsttoFile *r_file,
++                      GFileInfo *file_info)
++{
++    const gchar *display_name;
++
++    if (rstto_antibody_disabled ("ristretto-load-in-background"))
++        return;
++
++    r_file->priv->modified_time = g_file_info_get_attribute_uint64 (file_info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
++    display_name = g_file_info_get_attribute_string (file_info, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME);
++    if (r_file->priv->display_name == NULL && display_name != NULL)
++        r_file->priv->display_name = g_strdup (display_name);
++}
++
+ guint64
+ rstto_file_get_modified_time (RsttoFile *r_file)
+ {
+     guint64 time_ = 0;
++
++    if (r_file->priv->modified_time != 0)
++        return r_file->priv->modified_time;
++
+     GFileInfo *file_info = g_file_query_info (r_file->priv->file, "time::modified", 0, NULL, NULL);
+ 
+     if (file_info != NULL)
+     {
+         time_ = g_file_info_get_attribute_uint64 (file_info, "time::modified");
++        if (!rstto_antibody_disabled ("ristretto-load-in-background"))
++            r_file->priv->modified_time = time_;
+         g_object_unref (file_info);
+     }
+ 
+@@ -413,7 +486,7 @@
+                      ExifTag id)
+ {
+     /* If there is no exif-data object, try to create it */
+-    if (NULL == r_file->priv->exif_data)
++    if (NULL == r_file->priv->exif_data && !r_file->priv->exif_known)
+     {
+         r_file->priv->exif_data = exif_data_new_from_file (rstto_file_get_path (r_file));
+     }
+@@ -427,6 +500,30 @@
+     return NULL;
+ }
+ 
++/* what the viewer found while it loaded the file (NULL: no exif-data); takes ownership */
++void
++rstto_file_take_exif (RsttoFile *r_file,
++                      ExifData *exif_data)
++{
++    if (r_file->priv->exif_data != NULL)
++        exif_data_free (r_file->priv->exif_data);
++    r_file->priv->exif_data = exif_data;
++    r_file->priv->exif_known = TRUE;
++}
++
++/* the orientation if it is known without reading the file; the viewer finds it when it
++ * loads the file otherwise */
++RsttoImageOrientation
++rstto_file_peek_orientation (RsttoFile *r_file)
++{
++    if (r_file->priv->orientation == RSTTO_IMAGE_ORIENT_NOT_DETERMINED
++        && r_file->priv->exif_data == NULL && !r_file->priv->exif_known
++        && !rstto_antibody_disabled ("ristretto-load-in-background"))
++        return RSTTO_IMAGE_ORIENT_NONE;
++
++    return rstto_file_get_orientation (r_file);
++}
++
+ RsttoImageOrientation
+ rstto_file_get_orientation (RsttoFile *r_file)
+ {
+@@ -514,7 +611,7 @@
+ gboolean
+ rstto_file_has_exif (RsttoFile *r_file)
+ {
+-    if (NULL == r_file->priv->exif_data)
++    if (NULL == r_file->priv->exif_data && !r_file->priv->exif_known)
+     {
+         r_file->priv->exif_data = exif_data_new_from_file (rstto_file_get_path (r_file));
+     }
+@@ -685,6 +782,8 @@
+         exif_data_free (r_file->priv->exif_data);
+         r_file->priv->exif_data = NULL;
+     }
++    r_file->priv->exif_known = FALSE;
++    r_file->priv->modified_time = 0;
+ 
+     r_file->priv->final_content_type = FALSE;
+     r_file->priv->orientation = RSTTO_IMAGE_ORIENT_NOT_DETERMINED;
+diff -u a/src/file.h b/src/file.h
+--- a/src/file.h
++++ b/src/file.h
+@@ -144,6 +144,31 @@
+ RsttoImageOrientation
+ rstto_file_get_orientation (RsttoFile *r_file);
+ 
++RsttoImageOrientation
++rstto_file_peek_orientation (RsttoFile *r_file);
++
++void
++rstto_file_take_info (RsttoFile *r_file,
++                      GFileInfo *file_info);
++
++gchar *
++rstto_file_find_content_type (GFile *file,
++                              const gchar *file_path);
++
++gboolean
++rstto_file_has_final_content_type (RsttoFile *r_file);
++
++void
++rstto_file_take_final_content_type (RsttoFile *r_file,
++                                    gchar *content_type);
++
++gboolean
++rstto_file_seems_valid (RsttoFile *r_file);
++
++void
++rstto_file_take_exif (RsttoFile *r_file,
++                      ExifData *exif_data);
++
+ void
+ rstto_file_set_orientation (RsttoFile *r_file,
+                             RsttoImageOrientation orientation);
+diff -u a/src/image_list.c b/src/image_list.c
+--- a/src/image_list.c
++++ b/src/image_list.c
+@@ -330,7 +330,7 @@
+         return TRUE;
+ 
+     /* unsupported mime type */
+-    if (!rstto_file_is_valid (r_file))
++    if (!rstto_file_seems_valid (r_file))
+     {
+         g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, ERROR_INVALID_FILE);
+         return FALSE;
+@@ -522,6 +522,7 @@
+ 
+             /* load the first valid file, if needed */
+             r_file = rstto_file_new (file);
++            rstto_file_take_info (r_file, li->data);
+             g_object_unref (file);
+             if (loaded_file == NULL && g_queue_is_empty (image_list->priv->images))
+             {
+@@ -672,7 +673,7 @@
+      */
+     image_list->priv->is_busy = TRUE;
+     rstto_object_set_data (dir, "loaded-file", file);
+-    g_file_enumerate_children_async (dir, "standard::name,standard::fast-content-type",
++    g_file_enumerate_children_async (dir, "standard::name,standard::fast-content-type,standard::display-name,time::modified",
+                                      G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT, NULL,
+                                      rstto_image_list_set_directory_enumerate_finish, image_list);
+ 
+diff -u a/src/image_viewer.c b/src/image_viewer.c
+--- a/src/image_viewer.c
++++ b/src/image_viewer.c
+@@ -21,6 +21,7 @@
+ #include "image_viewer.h"
+ #include "main_window.h"
+ 
++#include <libexif/exif-loader.h>
+ #include <math.h>
+ 
+ 
+@@ -235,8 +236,20 @@
+     /*****************/
+     guchar *buffer;
+     gssize read_bytes;
++
++    /* the picture is decoded in a thread, not in the main loop */
++    gboolean in_thread;
++    gboolean limit_quality;
++    cairo_pattern_t *pattern;
++    ExifLoader *exif_loader;
++    gboolean exif_done;
+ };
+ 
++/* number of threads that are closing a loader */
++static GMutex closing_mutex;
++static GCond closing_cond;
++static gint n_closing = 0;
++
+ struct _RsttoImageViewerPrivate
+ {
+     RsttoFile *file;
+@@ -583,6 +596,18 @@
+ {
+     RsttoImageViewer *viewer = RSTTO_IMAGE_VIEWER (object);
+ 
++    /* the library deletes its temporary file when it has closed the loader */
++    g_mutex_lock (&closing_mutex);
++    if (n_closing > 0)
++    {
++        gint64 end = g_get_monotonic_time () + 5 * G_TIME_SPAN_SECOND;
++
++        gdk_display_flush (gdk_display_get_default ());
++        while (n_closing > 0 && g_cond_wait_until (&closing_cond, &closing_mutex, end))
++            ;
++    }
++    g_mutex_unlock (&closing_mutex);
++
+     if (viewer->priv->transaction && viewer->priv->transaction->loader_closed_id != 0)
+         g_source_remove (viewer->priv->transaction->loader_closed_id);
+     if (viewer->priv->settings)
+@@ -1377,8 +1402,10 @@
+     }
+ 
+     mime_type = rstto_file_get_content_type (file);
+-    if (viewer->priv->excluded_mime_types == NULL
+-        || !g_strv_contains ((const gchar *const *) viewer->priv->excluded_mime_types, mime_type))
++    /* a type that is known by the name only may be wrong: the library looks at the data then */
++    if ((rstto_file_has_final_content_type (file) || rstto_antibody_disabled ("ristretto-load-in-background"))
++        && (viewer->priv->excluded_mime_types == NULL
++        || !g_strv_contains ((const gchar *const *) viewer->priv->excluded_mime_types, mime_type)))
+         transaction->loader = gdk_pixbuf_loader_new_with_mime_type (mime_type, NULL);
+ 
+     /* fallback in case of an excluded mime type, or any error */
+@@ -1390,6 +1417,10 @@
+     transaction->file = file;
+     transaction->viewer = viewer;
+     transaction->scale = scale;
++    transaction->limit_quality = viewer->priv->limit_quality;
++    transaction->in_thread = !rstto_antibody_disabled ("ristretto-load-in-background");
++    if (transaction->in_thread)
++        transaction->exif_loader = exif_loader_new ();
+ 
+     if (viewer->priv->limit_quality)
+     {
+@@ -1436,6 +1467,14 @@
+     }
+     g_object_unref (tr->cancellable);
+     g_object_unref (tr->loader);
++    if (tr->pattern)
++    {
++        cairo_pattern_destroy (tr->pattern);
++    }
++    if (tr->exif_loader)
++    {
++        exif_loader_unref (tr->exif_loader);
++    }
+     g_free (tr->buffer);
+     g_free (tr);
+ }
+@@ -1565,6 +1604,71 @@
+ /************************/
+ /** CALLBACK FUNCTIONS **/
+ /************************/
++static gboolean
++cb_rstto_image_loader_closed_idle (gpointer data);
++
++static void
++cb_rstto_image_viewer_loader_closed_ready (GObject *source_object,
++                                           GAsyncResult *result,
++                                           gpointer user_data)
++{
++    RsttoImageViewerTransaction *transaction = user_data;
++
++    if (rstto_main_window_get_app_exited ())
++        return;
++
++    cb_rstto_image_loader_closed_idle (transaction);
++    rstto_image_viewer_transaction_free (transaction);
++}
++
++/* Most of the work is done here: the library decodes the picture when the loader is closed. */
++static void
++loader_close_async (GTask *task,
++                    gpointer source_object,
++                    gpointer task_data,
++                    GCancellable *cancellable)
++{
++    RsttoImageViewerTransaction *transaction = task_data;
++    GdkPixbuf *pixbuf;
++
++    gdk_pixbuf_loader_close (transaction->loader,
++                             transaction->read_bytes == 0 && transaction->error == NULL
++                             ? &transaction->error : NULL);
++
++    pixbuf = gdk_pixbuf_loader_get_pixbuf (transaction->loader);
++    if (pixbuf != NULL && !g_cancellable_is_cancelled (transaction->cancellable))
++    {
++        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
++        if (gdk_pixbuf_animation_is_static_image (gdk_pixbuf_loader_get_animation (transaction->loader)))
++            transaction->pattern = rstto_util_set_source_pixbuf (NULL, pixbuf, 0, 0);
++        G_GNUC_END_IGNORE_DEPRECATIONS
++    }
++
++    g_mutex_lock (&closing_mutex);
++    n_closing--;
++    g_cond_signal (&closing_cond);
++    g_mutex_unlock (&closing_mutex);
++
++    g_task_return_boolean (task, TRUE);
++}
++
++static void
++close_loader_in_thread (RsttoImageViewerTransaction *transaction)
++{
++    /* no cancellable: the transaction must be freed in any case */
++    GTask *task = g_task_new (NULL, NULL, cb_rstto_image_viewer_loader_closed_ready, transaction);
++
++    g_mutex_lock (&closing_mutex);
++    n_closing++;
++    g_mutex_unlock (&closing_mutex);
++
++    /* see cb_rstto_image_loader_closed() for the priority */
++    g_task_set_priority (task, G_PRIORITY_DEFAULT_IDLE);
++    g_task_set_task_data (task, transaction, NULL);
++    g_task_run_in_thread (task, loader_close_async);
++    g_object_unref (task);
++}
++
+ static void
+ cb_rstto_image_viewer_read_file_ready (GObject *source_object,
+                                        GAsyncResult *result,
+@@ -1578,6 +1682,12 @@
+         return;
+ 
+     file_input_stream = g_file_read_finish (file, result, &transaction->error);
++    if (file_input_stream == NULL && transaction->in_thread)
++    {
++        transaction->read_bytes = -1;
++        close_loader_in_thread (transaction);
++        return;
++    }
+     if (file_input_stream == NULL)
+     {
+         gdk_pixbuf_loader_close (transaction->loader, NULL);
+@@ -1601,11 +1711,18 @@
+ {
+     RsttoImageViewerTransaction *transaction = task_data;
+ 
++    if (transaction->exif_loader && !transaction->exif_done
++        && !exif_loader_write (transaction->exif_loader, transaction->buffer, transaction->read_bytes))
++        transaction->exif_done = TRUE;
++
+     if (!gdk_pixbuf_loader_write (transaction->loader, transaction->buffer,
+                                   transaction->read_bytes, &transaction->error)
+         || g_cancellable_is_cancelled (transaction->cancellable))
+     {
+-        gdk_pixbuf_loader_close (transaction->loader, NULL);
++        if (transaction->in_thread)
++            g_idle_add_once ((GSourceOnceFunc) close_loader_in_thread, transaction);
++        else
++            gdk_pixbuf_loader_close (transaction->loader, NULL);
+         g_object_unref (source_object);
+     }
+     else
+@@ -1627,7 +1744,14 @@
+ 
+     transaction->read_bytes = g_input_stream_read_finish (G_INPUT_STREAM (source_object),
+                                                           result, &transaction->error);
+-    if (transaction->read_bytes <= 0)
++    if (transaction->read_bytes <= 0 && transaction->in_thread)
++    {
++        if (transaction->read_bytes == 0)
++            transaction->exif_done = TRUE;
++        close_loader_in_thread (transaction);
++        g_object_unref (source_object);
++    }
++    else if (transaction->read_bytes <= 0)
+     {
+         gdk_pixbuf_loader_close (transaction->loader,
+                                  transaction->read_bytes == 0 ? &transaction->error : NULL);
+@@ -1672,7 +1796,9 @@
+ 
+         /* set pixbuf data */
+         pixbuf = gdk_pixbuf_animation_iter_get_pixbuf (viewer->priv->iter);
+-        viewer->priv->pixbuf.pattern = rstto_util_set_source_pixbuf (NULL, pixbuf, 0, 0);
++        viewer->priv->pixbuf.pattern = transaction->pattern != NULL
++                                       ? g_steal_pointer (&transaction->pattern)
++                                       : rstto_util_set_source_pixbuf (NULL, pixbuf, 0, 0);
+         viewer->priv->pixbuf.has_alpha = gdk_pixbuf_get_has_alpha (pixbuf);
+         viewer->priv->pixbuf.width = gdk_pixbuf_get_width (pixbuf);
+         viewer->priv->pixbuf.height = gdk_pixbuf_get_height (pixbuf);
+@@ -1698,7 +1824,7 @@
+                                      gint height,
+                                      RsttoImageViewerTransaction *transaction)
+ {
+-    gboolean limit_quality = transaction->viewer->priv->limit_quality;
++    gboolean limit_quality = transaction->limit_quality;
+     gboolean max_size_reached = width >= MAX_IMAGE_SIZE || height >= MAX_IMAGE_SIZE;
+     transaction->quality_scale = 1.0;
+     transaction->image_width = width;
+@@ -1737,6 +1863,12 @@
+     {
+         pixbuf = gdk_pixbuf_loader_get_pixbuf (transaction->loader);
+ 
++        if (transaction->exif_done)
++        {
++            rstto_file_take_exif (viewer->priv->file, exif_loader_get_data (transaction->exif_loader));
++            viewer->priv->orientation = rstto_file_get_orientation (viewer->priv->file);
++        }
++
+         /* cover any case where no pixbuf is available and no error is set:
+          * see e.g. https://gitlab.gnome.org/GNOME/gdk-pixbuf/-/issues/204 */
+         if (transaction->error == NULL && pixbuf == NULL)
+@@ -1790,6 +1922,10 @@
+ cb_rstto_image_loader_closed (GdkPixbufLoader *loader,
+                               RsttoImageViewerTransaction *transaction)
+ {
++    /* loader_close_async() does the rest */
++    if (transaction->in_thread)
++        return;
++
+     /* this signal handler may run before the view has reached its final size, resulting
+      * in incorrect scaling: the thumbnail bar is already shown at this time, but the size
+      * request to adjust the view may not have taken place yet */
+diff -u a/src/main_window.c b/src/main_window.c
+--- a/src/main_window.c
++++ b/src/main_window.c
+@@ -1521,7 +1521,7 @@
+             rstto_image_viewer_set_file (RSTTO_IMAGE_VIEWER (window->priv->image_viewer),
+                                          cur_file, rstto_file_get_scale (cur_file),
+                                          rstto_file_get_auto_scale (cur_file),
+-                                         rstto_file_get_orientation (cur_file));
++                                         rstto_file_peek_orientation (cur_file));
+ 
+ 
+             app_list = g_app_info_get_all_for_type (content_type);
+@@ -3275,7 +3275,7 @@
+     {
+         /* directories are loaded without this costly filtering, so it is done
+          * here only when required */
+-        if (!rstto_file_is_valid (file))
++        if (!rstto_file_seems_valid (file))
+         {
+             moved = move_iter (iter);
+             rstto_image_list_remove_file (window->priv->image_list, file);
+@@ -4075,6 +4075,19 @@
+         {
+             dir = g_file_get_parent (files->data);
+             r_file = rstto_file_new (files->data);
++            if (!rstto_file_has_final_content_type (r_file) && rstto_file_get_content_type (r_file) == NULL
++                && !rstto_antibody_disabled ("ristretto-load-in-background"))
++            {
++                const gchar *type = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
++                gchar *name = g_file_get_basename (files->data);
++                gchar *guessed = g_content_type_guess (name, NULL, 0, NULL);
++
++                /* gvfs does not tell the type of every file */
++                if (type != NULL || !g_content_type_is_unknown (guessed))
++                    rstto_file_set_content_type (r_file, type != NULL ? type : guessed);
++                g_free (guessed);
++                g_free (name);
++            }
+             if (rstto_image_list_set_directory (window->priv->image_list, dir, r_file, &error))
+                 rstto_main_window_add_file_to_recent_files (rstto_file_get_uri (r_file),
+                                                             rstto_file_get_content_type (r_file));
+diff -u a/src/thumbnailer.c b/src/thumbnailer.c
+--- a/src/thumbnailer.c
++++ b/src/thumbnailer.c
+@@ -84,6 +84,7 @@
+     TumblerThumbnailer1 *proxy;
+     RsttoSettings *settings;
+ 
++    gboolean checking;
+     GSList *remove_queue,
+         *queues[RSTTO_THUMBNAIL_FLAVOR_COUNT],
+         *in_process_queues[RSTTO_THUMBNAIL_FLAVOR_COUNT],
+@@ -274,6 +275,113 @@
+     return RSTTO_THUMBNAIL_FLAVOR_NORMAL;
+ }
+ 
++typedef struct
++{
++    RsttoFile *r_file;
++    GFile *file;
++    gchar *path, *content_type;
++} RsttoTypeCheck;
++
++static void
++rstto_type_check_free (gpointer data)
++{
++    RsttoTypeCheck *check = data;
++
++    g_object_unref (check->r_file);
++    g_object_unref (check->file);
++    g_free (check->path);
++    g_free (check->content_type);
++    g_free (check);
++}
++
++static void
++rstto_thumbnailer_check_types_async (GTask *task,
++                                     gpointer source_object,
++                                     gpointer task_data,
++                                     GCancellable *cancellable)
++{
++    GPtrArray *checks = task_data;
++
++    for (guint n = 0; n < checks->len; n++)
++    {
++        RsttoTypeCheck *check = g_ptr_array_index (checks, n);
++        check->content_type = rstto_file_find_content_type (check->file, check->path);
++    }
++
++    g_task_return_boolean (task, TRUE);
++}
++
++static void
++rstto_thumbnailer_check_types_ready (GObject *source_object,
++                                     GAsyncResult *result,
++                                     gpointer user_data)
++{
++    RsttoThumbnailer *thumbnailer = RSTTO_THUMBNAILER (source_object);
++    GPtrArray *checks = g_task_get_task_data (G_TASK (result));
++
++    if (rstto_main_window_get_app_exited ())
++        return;
++
++    for (guint n = 0; n < checks->len; n++)
++    {
++        RsttoTypeCheck *check = g_ptr_array_index (checks, n);
++        if (!rstto_file_has_final_content_type (check->r_file))
++            rstto_file_take_final_content_type (check->r_file, g_steal_pointer (&check->content_type));
++    }
++
++    /* go on with the requests that waited for this */
++    thumbnailer->priv->checking = FALSE;
++    for (gint n = 0; n < RSTTO_THUMBNAIL_FLAVOR_COUNT; n++)
++        if (thumbnailer->priv->queues[n] != NULL && thumbnailer->priv->request_timer_ids[n] == 0)
++            thumbnailer->priv->request_timer_ids[n] =
++                g_timeout_add_full (G_PRIORITY_LOW, 0, rstto_thumbnailer_queue_request_timer,
++                                    rstto_util_source_autoremove (thumbnailer),
++                                    rstto_thumbnailer_queue_request_timer_destroy);
++}
++
++/* The type of a file is found in its data, which takes long on a network, so it is done in
++ * a thread. Returns TRUE if the request must wait for it. */
++static gboolean
++rstto_thumbnailer_check_types (RsttoThumbnailer *thumbnailer,
++                               RsttoThumbnailFlavor flavor,
++                               gint n_items)
++{
++    GPtrArray *checks;
++    GTask *task;
++    gint i = 0;
++
++    if (rstto_antibody_disabled ("ristretto-load-in-background"))
++        return FALSE;
++
++    if (thumbnailer->priv->checking)
++        return TRUE;
++
++    checks = g_ptr_array_new_with_free_func (rstto_type_check_free);
++    for (GSList *iter = thumbnailer->priv->queues[flavor]; iter != NULL && i < n_items; iter = iter->next, i++)
++        if (!rstto_file_has_final_content_type (iter->data))
++        {
++            RsttoTypeCheck *check = g_new0 (RsttoTypeCheck, 1);
++            check->r_file = g_object_ref (iter->data);
++            check->file = g_object_ref (rstto_file_get_file (iter->data));
++            check->path = g_strdup (rstto_file_get_path (iter->data));
++            g_ptr_array_add (checks, check);
++        }
++
++    if (checks->len == 0)
++    {
++        g_ptr_array_unref (checks);
++        return FALSE;
++    }
++
++    thumbnailer->priv->checking = TRUE;
++    task = g_task_new (thumbnailer, NULL, rstto_thumbnailer_check_types_ready, NULL);
++    g_task_set_task_data (task, checks, (GDestroyNotify) g_ptr_array_unref);
++    g_task_run_in_thread (task, rstto_thumbnailer_check_types_async);
++    g_object_unref (task);
++
++    return TRUE;
++}
++
+ static gboolean
+ rstto_thumbnailer_queue_request_timer (gpointer user_data)
+ {
+@@ -290,6 +398,12 @@
+ 
+     flavor = rstto_thumbnailer_get_timer_flavor (thumbnailer);
+     n_items = rstto_icon_bar_get_n_visible_items (rstto_main_window_get_app_icon_bar ());
++    if (rstto_thumbnailer_check_types (thumbnailer, flavor, n_items))
++    {
++        thumbnailer->priv->request_timer_ids[flavor] = 0;
++        return FALSE;
++    }
++
+     uris = g_new0 (const gchar *, n_items + 1);
+     mimetypes = g_new0 (const gchar *, n_items + 1);
+ 
+diff -u a/src/util.c b/src/util.c
+--- a/src/util.c
++++ b/src/util.c
+@@ -215,3 +215,39 @@
+ {
+     return rstto_thumbnail_n_pixels[size];
+ }
++
++
++gboolean
++rstto_antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
+diff -u a/src/util.h b/src/util.h
+--- a/src/util.h
++++ b/src/util.h
+@@ -112,6 +112,9 @@
+ guint
+ rstto_util_get_thumbnail_n_pixels (RsttoThumbnailSize size);
+ 
++gboolean
++rstto_antibody_disabled (const gchar *name);
++
+ G_END_DECLS
+ 
+ #endif /* __RSTTO_UTIL_H__ */

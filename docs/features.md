@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-78)
+- [All antibodies](#all-antibodies-79)
 
 ## Menus and clicks
 
@@ -183,7 +183,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (78)
+## All antibodies (79)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -271,6 +271,12 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 
 - `adwaita-desktop-gtk-theme`: Use the GTK theme of the desktop on top of the built-in style
 - `adwaita-popup-shadow`: Menus follow the shadow setting of xfwm4 and are solid without a compositor
+
+### Image viewer
+
+**A window that answers while a picture loads**
+
+- `ristretto-load-in-background`: Pictures are decoded, and the types of the files in the folder are found, in the background, and the times and names of the files come with the list of the folder. The window could not even be moved for that time, 9 seconds and more with a folder on a slow network
 
 ### Keyboard
 

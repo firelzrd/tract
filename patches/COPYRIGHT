@@ -23,6 +23,7 @@ gvfs                        LGPL-2+
 libadwaita-1                LGPL-2.1+
 libxfce4ui                  LGPL-2+
 nautilus                    GPL-3+
+ristretto                   GPL-2+
 thunar                      GPL-2+ (LGPL-2+ under thunarx/ and tdb/)
 thunar-volman               GPL-2+
 vte2.91                     LGPL-3+

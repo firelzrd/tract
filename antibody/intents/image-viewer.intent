@@ -1,0 +1,14 @@
+[Intent]
+Program=Image viewer
+Program[ja]=画像ビューアー
+Title=A window that answers while a picture loads
+Title[ja]=画像の読み込み中も操作できるウィンドウ
+Antibodies=ristretto-load-in-background
+Restart=Close and open the image viewer
+Restart[ja]=画像ビューアーを開き直す
+
+[ristretto-load-in-background]
+Description=Pictures are decoded and the files of the folder are looked at in the background
+Description[ja]=画像の展開とフォルダー内のファイルの確認を裏で行う。元は終わるまでウィンドウが固まっていた
+Kind=patch
+Fix=patches/ristretto/load-in-background.patch
