@@ -3,7 +3,7 @@ Program=Window manager
 Program[ja]=ウィンドウマネージャー
 Title=See the windows themselves while choosing one
 Title[ja]=ウィンドウの中身を見ながら選ぶ
-Antibodies=alt-tab-peek;window-overview
+Antibodies=alt-tab-peek;window-overview;window-overview-button
 Restart=xfwm4 --replace
 
 [alt-tab-peek]
@@ -13,7 +13,14 @@ Kind=patch
 Fix=patches/xfwm4/z-alt-tab-peek.patch
 
 [window-overview]
-Description=Win+S shows the windows of the workspace side by side, each on the monitor it is on; the arrow keys and Enter or the mouse choose one, Esc, Win+S or a click beside them closes it. It begins at the active window, or on the monitor with the pointer. The key can be changed in the settings. Needs the compositor
-Description[ja]=Win+S で、ワークスペースのウィンドウを、それぞれのあるディスプレイに重ねずに並べる。矢印キーと Enter、またはマウスで選び、Esc、Win+S、何もない所のクリックで閉じる。アクティブなウィンドウか、ポインターのあるディスプレイから始まる。キーは設定で変えられる。コンポジターが必要
+Description=Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. The key can be changed in the settings. Needs the compositor
+Description[ja]=Win+S で、ワークスペースのウィンドウを、それぞれのあるディスプレイに重ねずに並べる。中身はリアルタイムで動く。矢印キーと Enter、マウス、タップで選び、右上の丸い × か中クリックで閉じる。一覧は Esc、Win+S、何もない所のクリックで閉じる。アクティブなウィンドウか、ポインターのあるディスプレイから始まる。タッチパッドのスワイプでは指に付いて動く。キーは設定で変えられる。コンポジターが必要
 Kind=patch
-Fix=patches/xfwm4/zz-window-overview.patch
+Fix=patches/xfwm4/zz-window-overview.patch;patches/xfwm4/zzzz-overview-live-and-gestures.patch
+
+[window-overview-button]
+Description=A button beside the start button shows the list of windows. It is added once to a panel that you already have, and stays away if you remove it
+Description[ja]=スタートボタンの隣に、ウィンドウの一覧を出すボタンを置く。すでにあるパネルには一度だけ追加し、外せば再び付くことはない
+Kind=config
+Fix=antibody/session/first-login
+Switch=none
