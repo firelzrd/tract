@@ -1,0 +1,20 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3, that of fluent-gtk-theme
+Description: Every button of the panel gets lighter under the pointer
+ The launchers, the notification area, the clock and the others as the start button and the task
+ buttons beside them; they got darker. Needs task-buttons.patch.
+Forwarded: no
+
+--- a/src/_sass/gtk/apps/_xfce.scss
++++ b/src/_sass/gtk/apps/_xfce.scss
+@@ -237,3 +237,10 @@
+ #zorinmenulite-button:hover { background-color: rgba(white, $task-hover); }
+ #zorinmenulite-button:active, #zorinmenulite-button:checked { background-color: rgba(white, $task-active); }
+ #zorinmenulite-button:checked:hover { background-color: rgba(white, $task-both); }
++
++// Antibody: and so does every other button of the panel: launchers, notification area, clock
++.xfce4-panel.background button:hover, .xfce4-panel.background button:active,
++.xfce4-panel.background button:checked { background-image: none; box-shadow: none; }
++.xfce4-panel.background button:hover { background-color: rgba(white, $task-hover); }
++.xfce4-panel.background button:active, .xfce4-panel.background button:checked { background-color: rgba(white, $task-active); }
++.xfce4-panel.background button:checked:hover { background-color: rgba(white, $task-both); }

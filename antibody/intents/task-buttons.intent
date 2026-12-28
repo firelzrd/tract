@@ -1,9 +1,9 @@
 [Intent]
 Program=Panel
 Program[ja]=パネル
-Title=Task buttons and a start button that get lighter under the pointer and when active
-Title[ja]=タスクボタンとスタートボタンが、ポインターを乗せたときとアクティブなときに明るくなる
-Antibodies=task-buttons-lighter;start-button-lighter
+Title=Buttons of the panel that get lighter under the pointer and when active
+Title[ja]=パネルのボタンが、ポインターを乗せたときとアクティブなときに明るくなる
+Antibodies=task-buttons-lighter;start-button-lighter;panel-buttons-lighter
 
 [task-buttons-lighter]
 Description=One step lighter under the pointer and one for the active window, in the light and in the dark theme; they got darker, and blue for the active window under the pointer. In the Fluent theme
@@ -17,4 +17,11 @@ Description=The start button gets lighter under the pointer and while its menu i
 Description[ja]=スタートボタンを、ポインターを乗せたときとメニューを開いている間、タスクボタンと同じ段階で明るくする。元は暗くなった。Fluent テーマの中の修正
 Kind=patch
 Fix=patches/fluent-gtk-theme/z-start-button.patch
+Switch=none
+
+[panel-buttons-lighter]
+Description=The other buttons of the panel, the notification area and the clock get lighter under the pointer too, in the same steps; they got darker. In the Fluent theme
+Description[ja]=パネルのほかのボタン、通知領域、時計も、ポインターを乗せたとき同じ段階で明るくする。元は暗くなった。Fluent テーマの中の修正
+Kind=patch
+Fix=patches/fluent-gtk-theme/zz-panel-buttons.patch
 Switch=none

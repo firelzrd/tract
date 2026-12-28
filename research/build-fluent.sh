@@ -23,7 +23,7 @@ Homepage: https://github.com/vinceliuice/Fluent-gtk-theme
 Description: Fluent design theme for GTK, Xfwm4 and others
  The blue Fluent theme in light, dark and mixed versions, normal and compact.
  Labels of the Xfce desktop are readable on every wallpaper, and task buttons
- get lighter under the pointer and for the active window, as does the start
- button; the item of a menu chosen with the arrow keys has a background.
+ get lighter under the pointer and for the active window, as do all others of the
+ panel; the item of a menu chosen with the arrow keys has a background.
 C
 dpkg-deb --root-owner-group -b $R /out/ ; chown $(stat -c %u:%g /out) /out/fluent-gtk-theme_*.deb
