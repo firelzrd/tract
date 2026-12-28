@@ -31,6 +31,7 @@ TRACT goes after them one by one. Every fix is a change to the program that had 
 - **No click wasted on closing a menu.** Click outside an open menu and it closes *and* the click reaches what is under it.
 - **Dialogs come up on their window**, near the pointer, and a window that waits for a dialog points to it.
 - **Snap only when you mean it.** Move a window slowly and it snaps to edges; move it fast and it passes freely.
+- **See every window at once**, live and side by side: Win+S, a button on the panel, or four fingers up on the touchpad, with the windows following your fingers.
 - **Notifications that do not vanish under your pointer**, and network notices that arrive in order.
 - **Remap any key** on a picture of your keyboard, with Keyboard Remapper.
 - **Every fix can be switched off on its own** in the *Antibodies* application.
