@@ -28,4 +28,34 @@ if ! disabled window-overview && ! done_already window-overview-key && command -
 	fi
 fi
 
+# window-overview-button: a button beside the start button shows all windows side by side. The panel of a new user has it
+# from the system default; it is added once to the panel of the others, and not again if it is taken away.
+# (The panel makes its own copy of the default at the first login: wait for it.)
+pq(){ xfconf-query -c xfce4-panel "$@" 2>/dev/null; }
+if ! disabled window-overview && ! done_already window-overview-button &&
+   [ -f /usr/share/applications/tract-window-overview.desktop ] && command -v xfconf-query >/dev/null; then
+	n=0; while all=$(pq -lv); ! printf '%s\n' "$all" | grep -q '^/panels/panel-[0-9]*/plugin-ids ' && [ $n -lt 30 ]; do n=$((n+1)); sleep 1; done
+	if [ $n -lt 30 ]; then
+		# (the panel keeps a launcher as a copy under a name of its own)
+		if ! printf '%s\n' "$all" | grep -q '^/plugins/plugin-[0-9]*/items .*tract-window-overview' &&
+		   ! cat "${conf%/antibody}"/xfce4/panel/launcher-*/*.desktop 2>/dev/null | grep -q '^Exec=xfwm4 --overview'; then
+			start=$(printf '%s\n' "$all" | sed -n 's#^/plugins/plugin-\([0-9]*\) *zorin\(menu\|appgrid\)lite$#\1#p')
+			new=$(($(printf '%s\n' "$all" | sed -n 's#^/plugins/plugin-\([0-9]*\)[/ ].*#\1#p' | sort -n | tail -1) + 1))
+			for panel in $(printf '%s\n' "$all" | sed -n 's#^\(/panels/panel-[0-9]*/plugin-ids\) .*#\1#p'); do
+				ids=$(pq -p "$panel" | grep -E '^[0-9]+$'); set --; found=
+				for id in $ids; do
+					set -- "$@" -t int -s "$id"
+					[ -z "$found" ] && printf '%s\n' "$start" | grep -qx "$id" && { found=1; set -- "$@" -t int -s "$new"; }
+				done
+				[ -n "$found" ] || continue
+				pq -p "/plugins/plugin-$new" -n -t string -s launcher
+				pq -p "/plugins/plugin-$new/items" -n -a -t string -s /usr/share/applications/tract-window-overview.desktop
+				pq -p "$panel" -n -a "$@" && xfce4-panel --restart >/dev/null 2>&1
+				break
+			done
+		fi
+		mark window-overview-button
+	fi
+fi
+
 exit 0

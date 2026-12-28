@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Window Overview
+Name[ja]=ウィンドウの一覧
+Comment=Show all windows side by side
+Comment[ja]=開いているウィンドウを並べて表示します
+Exec=xfwm4 --overview
+Icon=focus-windows-symbolic
+NoDisplay=true
+StartupNotify=false

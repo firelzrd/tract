@@ -10,6 +10,9 @@ Files: antibodies /usr/bin/
  report-problem /usr/bin/
  report-problem.desktop /usr/share/applications/
  antibodies.desktop /usr/share/applications/
+ gesture-settings /usr/bin/
+ gesture-settings.desktop /usr/share/applications/
+ tract-window-overview.desktop /usr/share/applications/
  locale/ja/LC_MESSAGES/antibodies.mo /usr/share/locale/ja/LC_MESSAGES/
  icons/org.antibody.Antibodies.svg /usr/share/icons/hicolor/scalable/apps/
  intents/dock.intent /usr/share/antibody/intents/
@@ -62,6 +65,7 @@ Files: antibodies /usr/bin/
  intents/window-snap.intent /usr/share/antibody/intents/
  intents/window-overview.intent /usr/share/antibody/intents/
  intents/touch-cursor.intent /usr/share/antibody/intents/
+ intents/touchpad-gestures.intent /usr/share/antibody/intents/
  intents/menu-keys.intent /usr/share/antibody/intents/
  intents/settings-reset.intent /usr/share/antibody/intents/
  intents/tray-width.intent /usr/share/antibody/intents/
