@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-85)
+- [All antibodies](#all-antibodies-88)
 
 ## Menus and clicks
 
@@ -41,7 +41,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 
 **Choosing a window**
 - **Alt+Tab shows the window itself:** the selected one in front, the others almost transparent, instead of a blue frame.
-- **Win+S shows all windows side by side**, each on its monitor; choose with the arrow keys or the mouse.
+- **Win+S, the button beside the start button or four fingers up show all windows side by side**, live and each on its monitor; choose with the arrow keys, the mouse or a tap, or close one with its round button or a middle click.
 
 **Moving and snapping**
 - **Snap only when you mean it.** A window snaps to screen borders and other windows while you move it slowly; move it fast and it passes freely. The timing and speed can be set.
@@ -67,7 +67,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Reorder pinned buttons by a plain drag.**
 - **Middle click or Shift+click opens a new window**, also in Files.
 - **Pins of applications that are not installed are kept** instead of silently disappearing.
-- **Buttons get lighter** under the pointer and for the active window, in the light and dark theme; so does the start button.
+- **Buttons get lighter** under the pointer and for the active window, in the light and dark theme; so do the start button, the notification area, the clock and every other button.
 
 **Window list**
 - Appears after a short delay you can set.
@@ -122,6 +122,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **All shortcuts of an action work** when it has several, and more window actions can be given keys.
 - **Keyboard Remapper:** pick a key on a picture of your keyboard and choose what it does: another key or shortcut, a sequence, or nothing.
 - **The pointer hides while you use a touch screen**, and comes back when you move the mouse.
+- **Touchpad gestures that follow your fingers:** three fingers maximize, restore and switch windows; four fingers show the list of windows or the desktop and switch workspaces. *Touchpad Gestures* in the settings shows each one as a moving picture and lets you choose another.
 - **Tap to click** on touchpads, also on the login screen.
 - **Tab in the terminal ignores upper and lower case:** `cd dow` + Tab finds Downloads.
 
@@ -188,7 +189,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (85)
+## All antibodies (88)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -342,10 +343,11 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `panel-show-without-active-window`: When the active window was closed and no other became active, the panel stayed hidden
 - `panel-strip-click`: A click on the strip of a hidden panel shows the panel and clicks what is under the pointer there, so that the pointer thrown into the corner opens the start menu with one click even while the panel hides; before, the click only brought the panel back
 
-**Task buttons and a start button that get lighter under the pointer and when active**
+**Buttons of the panel that get lighter under the pointer and when active**
 
 - `task-buttons-lighter`: One step lighter under the pointer and one for the active window, in the light and in the dark theme; they got darker, and blue for the active window under the pointer. In the Fluent theme
 - `start-button-lighter`: The start button gets lighter under the pointer and while its menu is open, in the same steps as the task buttons; it got darker. In the Fluent theme
+- `panel-buttons-lighter`: The other buttons of the panel, the notification area and the clock get lighter under the pointer too, in the same steps; they got darker. In the Fluent theme
 
 **Items of the notification area as wide as you set**
 
@@ -460,7 +462,12 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 **See the windows themselves while choosing one**
 
 - `alt-tab-peek`: While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window still gets the frame. Needs the compositor
-- `window-overview`: Win+S shows the windows of the workspace side by side, each on the monitor it is on; the arrow keys and Enter or the mouse choose one, Esc, Win+S or a click beside them closes it. It begins at the active window, or on the monitor with the pointer. The key can be changed in the settings. Needs the compositor
+- `window-overview`: Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. The key can be changed in the settings. Needs the compositor
+- `window-overview-button`: A button beside the start button shows the list of windows. It is added once to a panel that you already have, and stays away if you remove it
+
+**Swipes with three and four fingers**
+
+- `touchpad-gestures`: Three fingers up and down maximize and restore the window, to the sides they switch windows; four fingers up and down show the list of windows and the desktop, to the sides they switch workspaces, and all of these follow the fingers. A tap with two fingers on a touch screen is a right click. "Touchpad Gestures" in the settings gives each swipe another action. Made by Touchégg
 
 **No pointer in the way on a touch screen**
 
