@@ -443,3 +443,78 @@ msgstr "ブラウザを開けません"
 
 msgid "The form is open in the browser."
 msgstr "ブラウザでフォームを開きました。"
+
+msgid "Show all windows"
+msgstr "ウィンドウの一覧"
+
+msgid "Maximize (Super+Up)"
+msgstr "最大化（Win+↑）"
+
+msgid "Full screen"
+msgstr "全画面表示"
+
+msgid "Nothing"
+msgstr "なし"
+
+msgid "Show the desktop"
+msgstr "デスクトップを表示"
+
+msgid "Restore (Super+Down)"
+msgstr "元に戻す（Win+↓）"
+
+msgid "Minimize"
+msgstr "最小化"
+
+msgid "Switch windows"
+msgstr "ウィンドウの切り替え"
+
+msgid "Switch workspaces"
+msgstr "ワークスペースの切り替え"
+
+msgid "Snap to the side (Super+Left/Right)"
+msgstr "左右に寄せる（Win+←→）"
+
+msgid "Forward and back in the browser"
+msgstr "ブラウザーの「進む」「戻る」"
+
+msgid "Swipe up"
+msgstr "上にスワイプ"
+
+msgid "Swipe down"
+msgstr "下にスワイプ"
+
+msgid "Swipe left or right"
+msgstr "左右にスワイプ"
+
+msgid "Touchpad Gestures"
+msgstr "タッチパッドのジェスチャー"
+
+msgid "Three fingers"
+msgstr "3本指"
+
+msgid "Four fingers"
+msgstr "4本指"
+
+msgid "Sensitivity of switching windows"
+msgstr "ウィンドウ切り替えの感度"
+
+msgid "Further to the right, the same swipe passes more windows"
+msgstr "右にするほど、同じ距離のスワイプで多くのウィンドウを進みます"
+
+msgid "Touch screen: tap with two fingers for a right click"
+msgstr "タッチスクリーンの2本指タップで右クリック"
+
+msgid "Restore Defaults"
+msgstr "既定に戻す"
+
+msgid "The settings of now are kept as touchegg.conf.bak"
+msgstr "今の設定は touchegg.conf.bak として残ります"
+
+msgid "Close"
+msgstr "閉じる"
+
+msgid "Set in the file by hand"
+msgstr "ファイルで設定した動作"
+
+msgid "The settings could not be saved"
+msgstr "設定を保存できませんでした"

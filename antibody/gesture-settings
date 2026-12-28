@@ -1,0 +1,757 @@
+#!/usr/bin/python3
+# Touchpad gestures: what swipes with three and four fingers do, shown on a drawn computer: the fingers move on
+# its touchpad and its windows do what the swipe does. Each choice takes effect at once: it is
+# written to ~/.config/touchegg/touchegg.conf, which Touchégg watches. Only the gestures shown here are
+# changed in that file; whatever else somebody has written there by hand stays, comments too.
+import copy
+import gettext
+import math
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+import cairo
+import gi
+gi.require_version('Gdk', '3.0')
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gdk, GLib, Gtk
+
+_ = gettext.translation('antibodies', os.environ.get('ANTIBODY_LOCALEDIR', '/usr/share/locale'), fallback=True).gettext
+
+
+def N_(s):
+    return s
+
+
+SYSTEM_FILE = os.environ.get('TOUCHEGG_SYSTEM_CONFIG', '/usr/share/touchegg/touchegg.conf')
+USER_FILE = os.path.join(GLib.get_user_config_dir(), 'touchegg', 'touchegg.conf')
+# windows for a swipe over the whole way, for each notch of the slider: from the least to the most that Touchégg takes
+TIMES = (2, 3, 4, 6, 8, 11, 15)
+USUAL = 6
+
+
+def super_key(key):
+    return 'WINDOW_MANAGER', {'superKey': key}
+
+
+def alt_tab(keys, back):
+    return 'SEND_KEYS', {'repeat': 'true', 'modifiers': 'Alt_L', 'keys': keys, 'decreaseKeys': back,
+                         'times': str(USUAL), 'on': 'begin', 'activateWindow': 'false'}
+
+
+def alt_key(key):
+    return 'SEND_KEYS', {'repeat': 'false', 'modifiers': 'Alt_L', 'keys': key, 'on': 'begin'}
+
+
+FOLLOW = ('WINDOW_MANAGER', {})     # the window manager moves everything with the fingers, by the direction
+ACTIVE = {'window': 'active'}       # else Touchégg takes the window under the pointer
+# for each row: its directions and, in the order of the list, a name, a text and the action for each direction
+ROWS = {
+    'up': (('UP',), [
+        ('overview', N_('Show all windows'), (FOLLOW,)),
+        ('maximize', N_('Maximize (Super+Up)'), (super_key('Up'),)),
+        ('fullscreen', N_('Full screen'), (('FULLSCREEN_WINDOW', ACTIVE),)),
+        ('none', N_('Nothing'), (None,))]),
+    'down': (('DOWN',), [
+        ('desktop', N_('Show the desktop'), (FOLLOW,)),
+        ('restore', N_('Restore (Super+Down)'), (super_key('Down'),)),
+        ('minimize', N_('Minimize'), (('MINIMIZE_WINDOW', ACTIVE),)),
+        ('none', N_('Nothing'), (None,))]),
+    'sideways': (('LEFT', 'RIGHT'), [
+        ('windows', N_('Switch windows'), (alt_tab('Shift_L+Tab', 'Tab'), alt_tab('Tab', 'Shift_L+Tab'))),
+        ('workspaces', N_('Switch workspaces'), (FOLLOW, FOLLOW)),
+        ('snap', N_('Snap to the side (Super+Left/Right)'), (super_key('Left'), super_key('Right'))),
+        ('history', N_('Forward and back in the browser'), (alt_key('Right'), alt_key('Left'))),
+        ('none', N_('Nothing'), (None, None))])}
+LABELS = [('up', N_('Swipe up')), ('down', N_('Swipe down')), ('sideways', N_('Swipe left or right'))]
+RIGHT_CLICK = ('MOUSE_CLICK', {'button': '3', 'on': 'begin'})
+
+
+class Config:
+    def __init__(self):
+        self.broken = False
+        self.load()
+
+    @staticmethod
+    def parse(path):
+        return ET.parse(path, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+
+    def load(self):
+        """The file is read again before each change: it may have been edited meanwhile."""
+        self.broken = False
+        if os.path.exists(USER_FILE):
+            try:
+                self.tree = self.parse(USER_FILE)
+                return
+            except (ET.ParseError, OSError):
+                self.broken = True
+        self.tree = self.parse(SYSTEM_FILE)
+
+    def everywhere(self):
+        """The gestures that hold in every program."""
+        root = self.tree.getroot()
+        for app in root.findall('application'):
+            if 'All' in [name.strip() for name in app.get('name', '').split(',')]:
+                return app
+        return ET.SubElement(root, 'application', name='All')
+
+    def find(self, kind, fingers, direction):
+        return [g for g in self.everywhere().findall('gesture')
+                if g.get('type') == kind and g.get('fingers') == str(fingers) and g.get('direction') == direction]
+
+    def action(self, kind, fingers, direction=None):
+        """(type, settings) of a gesture, or None when it does nothing."""
+        found = self.find(kind, fingers, direction)
+        action = found[-1].find('action') if found else None       # the last one holds, as in Touchégg
+        if action is None:
+            return None
+        return action.get('type'), {e.tag: (e.text or '').strip() for e in action if isinstance(e.tag, str)}
+
+    def set_action(self, kind, fingers, direction, action):
+        app, found = self.everywhere(), self.find(kind, fingers, direction)
+        place = list(app).index(found[0]) if found else len(app)
+        for gesture in found:
+            app.remove(gesture)
+        if action:
+            attributes = {'type': kind, 'fingers': str(fingers)}
+            if direction:
+                attributes['direction'] = direction
+            gesture = ET.Element('gesture', attributes)
+            element = ET.SubElement(gesture, 'action', type=action[0])
+            for tag, text in action[1].items():
+                ET.SubElement(element, tag).text = text
+            app.insert(place, gesture)
+
+    def save(self):
+        """All at once by renaming: Touchégg reads the file as soon as something changes."""
+        os.makedirs(os.path.dirname(USER_FILE), exist_ok=True)
+        if self.broken:
+            self.put_aside()
+        tree = copy.deepcopy(self.tree)
+        ET.indent(tree)
+        target = os.path.realpath(USER_FILE)
+        temporary = target + '.new'
+        with open(temporary, 'wb') as f:
+            tree.write(f, encoding='utf-8')
+            f.write(b'\n')
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, target)
+
+    @staticmethod
+    def put_aside():
+        """Without a file of the user the settings of the system hold. The old one is kept."""
+        if os.path.exists(USER_FILE):
+            os.replace(USER_FILE, USER_FILE + '.bak')
+
+
+def same(a, b):
+    """Whether two actions are the same, apart from how many windows a swipe passes."""
+    def plain(action):
+        return action and (action[0], {k: v for k, v in action[1].items() if k not in ('times', 'animate')})
+    return plain(a) == plain(b)
+
+
+# ---------------------------------------------------------------- the pictures
+
+SCREEN_W, SCREEN_H, PANEL = 160.0, 100.0, 8.0       # the drawn screen, in units of its own
+BLUE, ORANGE, GREEN = (0.16, 0.47, 0.90), (0.93, 0.52, 0.18), (0.20, 0.62, 0.45)
+# x, y, width, height, from the back to the front; the last one is the active window
+PLACES = [((12, 10, 66, 44), GREEN), ((82, 18, 66, 46), ORANGE), ((40, 32, 74, 48), BLUE)]
+LOOP = 2.6              # seconds for one swipe and a rest
+STILL = 0.5             # the moment of it that a picture without movement shows
+
+
+def ease(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def moment(t):
+    """(how far the swipe is, how well the fingers are seen) at a time from 0 to 1"""
+    way = ease((t - 0.14) / 0.36) if t < 0.88 else 1 - ease((t - 0.88) / 0.12)
+    return way, ease(t / 0.12) * (1 - ease((t - 0.54) / 0.1))
+
+
+def between(a, b, p):
+    return tuple(x + (y - x) * p for x, y in zip(a, b))
+
+
+def rounded(cr, x, y, w, h, r):
+    r = max(0.0, min(r, w / 2, h / 2))
+    cr.new_sub_path()
+    for cx, cy, turn in ((x + w - r, y + r, -0.5), (x + w - r, y + h - r, 0), (x + r, y + h - r, 0.5), (x + r, y + r, 1)):
+        cr.arc(cx, cy, r, turn * math.pi, (turn + 0.5) * math.pi)
+    cr.close_path()
+
+
+def draw_window(cr, place, color, alpha=1.0, page=None):
+    x, y, w, h = place
+    if w < 1 or h < 1 or alpha <= 0:
+        return
+    cr.push_group()
+    rounded(cr, x - 0.8, y + 0.4, w + 1.6, h + 1.4, 3)
+    cr.set_source_rgba(0, 0, 0, 0.22)
+    cr.fill()
+    rounded(cr, x, y, w, h, 2.2)
+    cr.clip()
+    cr.set_source_rgb(0.98, 0.98, 0.99)
+    cr.paint()
+    bar = min(7.0, h * 0.16)
+    cr.rectangle(x, y, w, bar)
+    cr.set_source_rgb(*color)
+    cr.fill()
+    for i in range(3):
+        cr.arc(x + w - 3.5 - 4 * i, y + bar / 2, 0.9, 0, 2 * math.pi)
+        cr.set_source_rgba(1, 1, 1, 0.9)
+        cr.fill()
+    # something in it, as large as the window lets it be
+    pages = [(0, 0)] if page is None else [(page, 0), (page - 1, 1), (page + 1, 2)]
+    for shift, kind in pages:
+        left = x + shift * w
+        for i, length in enumerate(((0.55, 0.8, 0.7, 0.45), (0.8, 0.4, 0.75, 0.6), (0.4, 0.7, 0.5, 0.8))[kind]):
+            cr.rectangle(left + 0.08 * w, y + bar + (0.14 + 0.19 * i) * (h - bar), length * w * 0.95, 0.075 * (h - bar))
+            cr.set_source_rgba(*(color if i == 0 else (0.45, 0.48, 0.55)), 0.75 if i == 0 else 0.35)
+            cr.fill()
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(alpha)
+
+
+def draw_desktop(cr, night=False):
+    sky = cairo.LinearGradient(0, 0, 0, SCREEN_H)
+    for stop, color in ((0, (0.15, 0.17, 0.40)), (0.6, (0.44, 0.33, 0.50)), (1, (0.80, 0.52, 0.40))) if not night else \
+                       ((0, (0.07, 0.25, 0.33)), (0.6, (0.16, 0.45, 0.48)), (1, (0.50, 0.68, 0.55))):
+        sky.add_color_stop_rgb(stop, *color)
+    cr.set_source(sky)
+    cr.rectangle(0, 0, SCREEN_W, SCREEN_H)
+    cr.fill()
+
+
+def draw_panel(cr):
+    cr.rectangle(0, SCREEN_H - PANEL, SCREEN_W, PANEL)
+    cr.set_source_rgba(0.93, 0.93, 0.96, 0.92)
+    cr.fill()
+    for i, color in enumerate(((0.25, 0.27, 0.32), GREEN, ORANGE, BLUE)):
+        rounded(cr, 3 + 8 * i, SCREEN_H - PANEL + 2, 4.5, 4, 1)
+        cr.set_source_rgb(*color)
+        cr.fill()
+
+
+def draw_windows(cr, *places):
+    for (place, color), now in zip(PLACES, places or [p for p, _c in PLACES]):
+        draw_window(cr, now, color)
+
+
+def draw_scene(cr, name, p, side, times):
+    """What a swipe does, in a screen of SCREEN_W x SCREEN_H; side: -1 to the left, 1 to the right"""
+    back, middle, front = (place for place, _c in PLACES)
+    whole, half = (0, 0, SCREEN_W, SCREEN_H - PANEL), SCREEN_W / 2
+    draw_desktop(cr)
+    if name == 'workspaces':
+        for index in (0, 1, -1):
+            shift = (index + side * p) * (SCREEN_W + 6)
+            if abs(shift) < SCREEN_W + 6:
+                cr.save()
+                cr.translate(shift, 0)
+                cr.rectangle(0, 0, SCREEN_W, SCREEN_H)
+                cr.clip()
+                draw_desktop(cr, index != 0)
+                if index == 0:
+                    draw_windows(cr)
+                else:
+                    draw_window(cr, (24, 16, 112, 62), GREEN if index > 0 else ORANGE)
+                cr.restore()
+        draw_panel(cr)
+    elif name == 'overview':
+        cr.set_source_rgba(0, 0, 0, 0.5 * p)
+        cr.paint()
+        draw_panel(cr)
+        draw_windows(cr, between(back, (8, 32, 44, 30), p), between(middle, (108, 32, 44, 30), p),
+                     between(front, (57, 31, 46, 31), p))
+    elif name == 'desktop':
+        for (place, color) in PLACES:
+            draw_window(cr, (place[0], place[1] + p * SCREEN_H, place[2], place[3]), color, 1 - 0.6 * p)
+        draw_panel(cr)
+    elif name == 'windows':
+        steps = max(1, round(times * 0.75))
+        steps += steps % 3 == 0         # not back to where it began
+        at = min(steps, int(p * steps + 0.5)) * (1 if side > 0 else -1)
+        order = [2, 1, 0]
+        chosen = order[at % 3]
+        for index in [i for i in range(3) if i != chosen] + [chosen]:
+            draw_window(cr, PLACES[index][0], PLACES[index][1], 1.0 if index == chosen or p in (0, 1) else 0.45)
+        draw_panel(cr)
+        if 0.02 < p:
+            seen = min(1.0, p * 8)
+            rounded(cr, half - 39, 36, 78, 28, 4)
+            cr.set_source_rgba(0.1, 0.1, 0.14, 0.82 * seen)
+            cr.fill()
+            for place, index in enumerate(order):
+                if index == chosen:
+                    rounded(cr, half - 36 + 24.5 * place, 38.5, 23, 23, 3)
+                    cr.set_source_rgba(1, 1, 1, 0.35 * seen)
+                    cr.fill()
+                rounded(cr, half - 32 + 24.5 * place, 43, 15, 14, 2)
+                cr.set_source_rgba(*PLACES[index][1], seen)
+                cr.fill()
+    elif name == 'history':
+        draw_panel(cr)
+        draw_window(cr, (14, 8, 132, 76), BLUE, 1.0, side * p)
+        cr.arc(80, 48, 11, 0, 2 * math.pi)
+        cr.set_source_rgba(0.1, 0.1, 0.14, 0.6 * min(1.0, 5 * p * (1 - p) + (0.8 if p >= 1 else 0)))
+        cr.fill()
+        cr.set_source_rgba(1, 1, 1, min(1.0, 6 * p))
+        cr.set_line_width(2)
+        # to the left goes forward
+        cr.move_to(80 + 2.5 * side, 43)
+        cr.line_to(80 - 2.5 * side, 48)
+        cr.line_to(80 + 2.5 * side, 53)
+        cr.stroke()
+    else:
+        now = {'maximize': (front, whole), 'fullscreen': (front, (0, 0, SCREEN_W, SCREEN_H)), 'restore': (whole, front),
+               'minimize': (front, (25, SCREEN_H - 7, 8, 5)),
+               'snap': (front, (0 if side < 0 else half, 0, half, SCREEN_H - PANEL))}.get(name, (front, front))
+        # these do not follow the fingers: they come at once, in the middle of the swipe
+        now = between(*now, ease((p - 0.35) / 0.3))
+        draw_window(cr, back, GREEN)
+        draw_window(cr, middle, ORANGE)
+        if name == 'fullscreen':
+            draw_panel(cr)
+        draw_window(cr, now, BLUE, 1 - ease((p - 0.55) / 0.1) if name == 'minimize' else 1.0)
+        if name != 'fullscreen':
+            draw_panel(cr)
+        if name == 'custom':
+            cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(34)
+            size = cr.text_extents('?')
+            cr.rectangle(0, 0, SCREEN_W, SCREEN_H)
+            cr.set_source_rgba(0, 0, 0, 0.45)
+            cr.fill()
+            cr.move_to(half - size.x_bearing - size.width / 2, 58)
+            cr.set_source_rgb(1, 1, 1)
+            cr.show_text('?')
+
+
+class Picture(Gtk.DrawingArea):
+    """A drawing that moves while it is played."""
+    def __init__(self, width, height):
+        super().__init__(halign=Gtk.Align.CENTER)
+        self.set_size_request(width, height)
+        self.start, self.tick, self.turn, self.time = 0, 0, 0, STILL
+        self.connect('draw', self.on_draw)
+
+    def play(self, on=True):
+        if on and not Gtk.Settings.get_default().props.gtk_enable_animations:
+            on = False
+        if on:
+            self.start = GLib.get_monotonic_time()
+            if not self.tick:
+                self.tick = self.add_tick_callback(self.on_tick)
+        elif self.tick:
+            self.remove_tick_callback(self.tick)
+            self.tick = 0
+        self.time, self.turn = (0, 0) if on else (STILL, 0)
+        self.queue_draw()
+
+    def on_tick(self, _widget, _clock):
+        turns, self.time = divmod((GLib.get_monotonic_time() - self.start) / 1e6 / LOOP, 1)
+        if int(turns) != self.turn:
+            self.turn = int(turns)
+            self.turned()
+        self.queue_draw()
+        return True
+
+    def turned(self):
+        pass
+
+    def side(self):
+        return 1 if self.turn % 2 else -1
+
+
+class Thumb(Picture):
+    """A choice: the screen only"""
+    def __init__(self, name, times):
+        super().__init__(112, 70)
+        self.name, self.times = name, times
+
+    def on_draw(self, _widget, cr):
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        rounded(cr, 0, 0, w, h, 5)
+        cr.clip()
+        cr.scale(w / SCREEN_W, h / SCREEN_H)
+        # still, a picture shows best what comes of it, except where that is an empty desktop
+        p = moment(self.time)[0] if self.tick else {'desktop': 0.45, 'minimize': 0.5, 'workspaces': 0.4, 'history': 0.4}.get(self.name, 1.0)
+        draw_scene(cr, self.name, p, self.side(), self.times())
+
+
+class Computer(Picture):
+    """A portable computer whose touchpad shows the fingers and whose screen shows what they do"""
+    W, H = 330, 268
+
+    def __init__(self, times, turned):
+        super().__init__(self.W, self.H)
+        self.fingers, self.row, self.name, self.times, self.when_turned = 3, 'up', 'none', times, turned
+
+    def show_swipe(self, fingers, row, name):
+        if (fingers, row, name) != (self.fingers, self.row, self.name):
+            self.fingers, self.row, self.name = fingers, row, name
+            self.play()
+
+    def turned(self):
+        self.when_turned()
+
+    def on_draw(self, widget, cr):
+        cr.translate((self.get_allocated_width() - self.W) / 2, (self.get_allocated_height() - self.H) / 2)
+        found, accent = widget.get_style_context().lookup_color('theme_selected_bg_color')
+        accent = (accent.red, accent.green, accent.blue) if found else BLUE
+        p, seen = moment(self.time)
+        # the lid
+        rounded(cr, 41, 0, 248, 158, 8)
+        cr.set_source_rgb(0.13, 0.14, 0.17)
+        cr.fill()
+        cr.save()
+        rounded(cr, 48, 7, 234, 146.25, 2)
+        cr.clip()
+        cr.translate(48, 7)
+        cr.scale(234 / SCREEN_W, 146.25 / SCREEN_H)
+        draw_scene(cr, self.name, p, self.side(), self.times())
+        cr.restore()
+        # the part with the touchpad, seen from above and nearer
+        cr.move_to(41, 158)
+        cr.line_to(289, 158)
+        cr.line_to(326, 256)
+        cr.curve_to(328, 263, 325, 267, 318, 267)
+        cr.line_to(12, 267)
+        cr.curve_to(5, 267, 2, 263, 4, 256)
+        cr.close_path()
+        metal = cairo.LinearGradient(0, 158, 0, 267)
+        metal.add_color_stop_rgb(0, 0.70, 0.72, 0.76)
+        metal.add_color_stop_rgb(1, 0.84, 0.85, 0.88)
+        cr.set_source(metal)
+        cr.fill()
+        rounded(cr, 85, 166, 160, 95, 7)
+        cr.set_source_rgb(0.93, 0.94, 0.96)
+        cr.fill_preserve()
+        cr.set_source_rgba(0, 0, 0, 0.18)
+        cr.set_line_width(1)
+        cr.stroke()
+        # the fingers, and the way they have come
+        way = {'up': (0, -1, 40), 'down': (0, 1, 40), 'sideways': (self.side(), 0, 56)}[self.row]
+        for i in range(self.fingers):
+            across = i - (self.fingers - 1) / 2
+            bow = 5 * across * across / self.fingers
+            x, y = 165 + 21 * across, 211 + bow
+            fx, fy = x + way[0] * way[2] * (p - 0.5), y + way[1] * way[2] * (p - 0.5)
+            if p > 0.02:
+                trail = cairo.LinearGradient(x - way[0] * way[2] / 2, y - way[1] * way[2] / 2, fx, fy)
+                trail.add_color_stop_rgba(0, *accent, 0)
+                trail.add_color_stop_rgba(1, *accent, 0.45 * seen)
+                cr.set_source(trail)
+                cr.set_line_width(13)
+                cr.set_line_cap(cairo.LINE_CAP_ROUND)
+                cr.move_to(x - way[0] * way[2] / 2, y - way[1] * way[2] / 2)
+                cr.line_to(fx, fy)
+                cr.stroke()
+            cr.arc(fx, fy, 8, 0, 2 * math.pi)
+            cr.set_source_rgba(*accent, 0.9 * seen)
+            cr.fill()
+            cr.arc(fx, fy, 8, 0, 2 * math.pi)
+            cr.set_source_rgba(1, 1, 1, 0.8 * seen)
+            cr.set_line_width(1.5)
+            cr.stroke()
+
+
+CSS = b"""
+.gesture-choice { padding: 6px; border-radius: 9px; border: 2px solid transparent; background: none; box-shadow: none; }
+.gesture-choice:hover { background-color: alpha(@theme_fg_color, 0.07); }
+.gesture-choice:checked { border-color: @theme_selected_bg_color; background-color: alpha(@theme_selected_bg_color, 0.14); color: @theme_fg_color; }
+.gesture-choice:focus { box-shadow: 0 0 0 2px alpha(@theme_fg_color, 0.25); }
+.gesture-row { padding: 9px 14px; }
+"""
+
+
+# ---------------------------------------------------------------- the window
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=_('Touchpad Gestures'), icon_name='input-touchpad', resizable=False)
+        style = Gtk.CssProvider()
+        style.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.config = Config()
+        self.chosen, self.custom, self.loading = {}, {}, True
+        self.fingers, self.row, self.touched, self.scale_later = 3, 'up', False, 0
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, border_width=18)
+        self.add(page)
+
+        switch = Gtk.Box(halign=Gtk.Align.CENTER)
+        switch.get_style_context().add_class('linked')
+        self.finger_buttons = {}
+        for fingers, text in ((3, _('Three fingers')), (4, _('Four fingers'))):
+            button = Gtk.RadioButton(draw_indicator=False, label=text, group=self.finger_buttons.get(3), width_request=150)
+            button.connect('toggled', self.on_fingers, fingers)
+            switch.pack_start(button, False, False, 0)
+            self.finger_buttons[fingers] = button
+        page.pack_start(switch, False, False, 0)
+
+        top = Gtk.Box(spacing=24)
+        self.computer = Computer(self.times, self.on_turned)
+        top.pack_start(self.computer, False, False, 0)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, valign=Gtk.Align.CENTER)
+        self.row_buttons, self.row_texts = {}, {}
+        for row, text in LABELS:
+            button = Gtk.RadioButton(draw_indicator=False, group=self.row_buttons.get('up'))
+            for name in ('gesture-choice', 'gesture-row'):
+                button.get_style_context().add_class(name)
+            line = Gtk.Box(spacing=14)
+            arrow = Gtk.DrawingArea(valign=Gtk.Align.CENTER)
+            arrow.set_size_request(34, 34)
+            arrow.connect('draw', self.draw_arrow, row)
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+            title = Gtk.Label(xalign=0)
+            title.set_markup('<b>%s</b>' % GLib.markup_escape_text(_(text)))
+            self.row_texts[row] = Gtk.Label(xalign=0, width_chars=30, max_width_chars=30, ellipsize=3)
+            texts.pack_start(title, False, False, 0)
+            texts.pack_start(self.row_texts[row], False, False, 0)
+            line.pack_start(arrow, False, False, 0)
+            line.pack_start(texts, True, True, 0)
+            button.add(line)
+            button.connect('toggled', self.on_row, row)
+            button.connect('clicked', self.on_touched)
+            rows.pack_start(button, False, False, 0)
+            self.row_buttons[row] = button
+        top.pack_start(rows, True, True, 0)
+        page.pack_start(top, False, False, 0)
+
+        self.tiles = Gtk.Stack(vhomogeneous=True, hhomogeneous=True)
+        page.pack_start(self.tiles, False, False, 0)
+        self.tile_buttons = {}
+
+        page.pack_start(Gtk.Separator(), False, False, 0)
+        options = Gtk.Box(spacing=24)
+        self.scale_row = Gtk.Box(spacing=10)
+        self.scale_row.set_tooltip_text(_('Further to the right, the same swipe passes more windows'))
+        self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, len(TIMES) - 1, 1)
+        self.scale.set_draw_value(False)
+        self.scale.set_size_request(170, -1)
+        self.scale.set_round_digits(0)      # it stops only at the notches
+        self.scale.get_adjustment().set_page_increment(1)
+        for notch in range(len(TIMES)):
+            self.scale.add_mark(notch, Gtk.PositionType.BOTTOM, None)
+        self.scale.connect('value-changed', self.on_scale)
+        self.scale_row.pack_start(Gtk.Label(label=_('Sensitivity of switching windows')), False, False, 0)
+        self.scale_row.pack_start(self.scale, False, False, 0)
+        options.pack_start(self.scale_row, False, False, 0)
+        self.tap = Gtk.CheckButton(label=_('Touch screen: tap with two fingers for a right click'))
+        self.tap.connect('toggled', self.on_tap)
+        options.pack_end(self.tap, False, False, 0)
+        page.pack_start(options, False, False, 0)
+
+        buttons = Gtk.Box(spacing=6)
+        defaults = Gtk.Button(label=_('Restore Defaults'))
+        defaults.set_tooltip_text(_('The settings of now are kept as touchegg.conf.bak'))
+        defaults.connect('clicked', self.on_defaults)
+        close = Gtk.Button(label=_('Close'))
+        close.connect('clicked', lambda *a: self.close())
+        buttons.pack_start(defaults, False, False, 0)
+        buttons.pack_end(close, False, False, 0)
+        page.pack_end(buttons, False, False, 0)
+        self.connect('key-press-event', lambda w, e: e.keyval == Gdk.KEY_Escape and (self.close() or True))
+        self.connect('destroy', lambda *a: self.apply_scale() if self.scale_later else None)
+        self.show_config()
+        self.show_all()
+        self.show_now()
+        close.grab_focus()
+        self.computer.play()
+
+    def draw_arrow(self, widget, cr, row):
+        context = widget.get_style_context()
+        color = context.get_color(context.get_state())
+        cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
+        cr.set_line_width(2.6)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.translate(17, 17)
+        for turn in {'up': (0,), 'down': (2,), 'sideways': (1, 3)}[row]:
+            cr.save()
+            cr.rotate(turn * math.pi / 2)
+            cr.move_to(0, 0 if row == 'sideways' else 11)
+            cr.line_to(0, -12)
+            cr.move_to(-6, -6)
+            cr.line_to(0, -12)
+            cr.line_to(6, -6)
+            cr.stroke()
+            cr.restore()
+
+    # what is shown
+
+    def show_config(self):
+        self.loading = True
+        times = None
+        for child in self.tiles.get_children():
+            child.destroy()
+        self.tile_buttons = {}
+        for fingers in (3, 4):
+            for row, _text in LABELS:
+                directions, choices = ROWS[row]
+                now = [self.config.action('SWIPE', fingers, d) for d in directions]
+                chosen = next((name for name, _t, actions in choices if all(map(same, now, actions))), None)
+                if chosen is None:      # written by hand: it stays, and can be chosen again until this window is closed
+                    self.custom[fingers, row] = now
+                    chosen = 'custom'
+                if chosen == 'windows':
+                    times = times or now[0][1].get('times')
+                self.chosen[fingers, row] = chosen
+                self.add_tiles(fingers, row)
+        try:
+            times = int(times or USUAL)
+        except ValueError:
+            times = USUAL
+        # the nearest notch, if somebody has written another number by hand
+        self.scale.set_value(min(range(len(TIMES)), key=lambda notch: abs(TIMES[notch] - times)))
+        self.tap.set_active(same(self.config.action('TAP', 2), RIGHT_CLICK))
+        self.tiles.show_all()
+        self.update()
+        self.loading = False
+
+    def names(self, fingers, row):
+        return [(name, _(text)) for name, text, _a in ROWS[row][1]] + (
+            [('custom', _('Set in the file by hand'))] if (fingers, row) in self.custom else [])
+
+    def add_tiles(self, fingers, row):
+        line, first = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER), None
+        for name, text in self.names(fingers, row):
+            tile = Gtk.RadioButton(draw_indicator=False, group=first)
+            first = first or tile
+            tile.get_style_context().add_class('gesture-choice')
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            thumb = Thumb(name, self.times)
+            box.pack_start(thumb, False, False, 0)
+            box.pack_start(Gtk.Label(label=text, wrap=True, width_chars=15, max_width_chars=15, lines=2,
+                                     justify=Gtk.Justification.CENTER, valign=Gtk.Align.START), False, False, 0)
+            tile.add(box)
+            if name == self.chosen[fingers, row]:
+                tile.set_active(True)
+            tile.connect('toggled', self.on_tile, fingers, row, name)
+            for signal, on in (('enter-notify-event', True), ('focus-in-event', True), ('leave-notify-event', False), ('focus-out-event', False)):
+                tile.connect(signal, self.on_look, thumb, name, on)
+            line.pack_start(tile, False, False, 0)
+            self.tile_buttons[fingers, row, name] = tile
+        self.tiles.add_named(line, '%d %s' % (fingers, row))
+
+    def update(self):
+        for row, label in self.row_texts.items():
+            label.set_text(dict(self.names(self.fingers, row))[self.chosen[self.fingers, row]])
+        self.tiles.set_visible_child_name('%d %s' % (self.fingers, self.row))
+        self.scale_row.set_sensitive('windows' in self.chosen.values())
+        self.computer.show_swipe(self.fingers, self.row, self.chosen[self.fingers, self.row])
+
+    def on_look(self, _tile, _event, thumb, name, on):
+        """The pointer on a choice: it is played, here and on the computer, before it is chosen."""
+        self.touched = True
+        thumb.play(on)
+        self.computer.show_swipe(self.fingers, self.row, name if on else self.chosen[self.fingers, self.row])
+
+    def on_turned(self):
+        """Until somebody chooses something the computer shows one direction after the other."""
+        if not self.touched and self.computer.turn >= (2 if self.row == 'sideways' else 1):
+            rows = [row for row, _t in LABELS]
+            self.row_buttons[rows[(rows.index(self.row) + 1) % 3]].set_active(True)
+
+    def on_touched(self, button):
+        if button.is_focus() or button.get_state_flags() & Gtk.StateFlags.PRELIGHT:
+            self.touched = True
+
+    def on_fingers(self, button, fingers):
+        if button.get_active():
+            self.fingers = fingers
+            self.update()
+
+    def on_row(self, button, row):
+        if button.get_active():
+            self.row = row
+            self.update()
+
+    def times(self):
+        return TIMES[round(self.scale.get_value())]
+
+    # what is changed
+
+    def change(self, changes):
+        """[(kind, fingers, direction, action)]"""
+        try:
+            self.config.load()
+            for change in changes:
+                self.config.set_action(*change)
+            self.config.save()
+        except (OSError, ET.ParseError) as error:
+            self.complain(error)
+
+    def complain(self, error):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+                                   buttons=Gtk.ButtonsType.CLOSE, text=_('The settings could not be saved'),
+                                   secondary_text=str(error))
+        dialog.run()
+        dialog.destroy()
+
+    def with_times(self, action):
+        if action and 'times' in action[1]:
+            return action[0], dict(action[1], times=str(self.times()))
+        return action
+
+    def on_tile(self, tile, fingers, row, name):
+        if self.loading or not tile.get_active():
+            return
+        directions, choices = ROWS[row]
+        if name == 'custom':
+            actions = self.custom[fingers, row]
+        else:
+            actions = [self.with_times(a) for a in next(c[2] for c in choices if c[0] == name)]
+        self.chosen[fingers, row] = name
+        self.change([('SWIPE', fingers, d, a) for d, a in zip(directions, actions)])
+        self.update()
+
+    def on_scale(self, _scale):
+        self.tiles.queue_draw()
+        if not self.loading:        # once, when the slider rests
+            if self.scale_later:
+                GLib.source_remove(self.scale_later)
+            self.scale_later = GLib.timeout_add(300, self.apply_scale)
+            self.touched = True
+            self.computer.show_swipe(self.fingers, 'sideways', 'windows')
+
+    def apply_scale(self):
+        self.scale_later = 0
+        directions, choices = ROWS['sideways']
+        actions = next(c[2] for c in choices if c[0] == 'windows')
+        self.change([('SWIPE', fingers, d, self.with_times(a)) for (fingers, _row), name in self.chosen.items()
+                     if name == 'windows' for d, a in zip(directions, actions)])
+        return False
+
+    def on_tap(self, check):
+        if not self.loading:
+            self.change([('TAP', 2, None, RIGHT_CLICK if check.get_active() else None)])
+
+    def on_defaults(self, _button):
+        try:
+            if self.scale_later:
+                GLib.source_remove(self.scale_later)
+                self.scale_later = 0
+            self.config.put_aside()
+            self.config.load()
+        except (OSError, ET.ParseError) as error:
+            self.complain(error)
+        self.show_config()
+
+
+class Application(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id='org.antibody.GestureSettings')
+
+    def do_activate(self):
+        (self.get_active_window() or Window(self)).present()
+
+
+if __name__ == '__main__':
+    GLib.set_prgname('gesture-settings')
+    sys.exit(Application().run(sys.argv))

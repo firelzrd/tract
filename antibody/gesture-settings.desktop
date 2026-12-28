@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Touchpad Gestures
+Name[ja]=タッチパッドのジェスチャー
+Comment=Choose what swipes with three and four fingers do
+Comment[ja]=3本指と4本指のスワイプに割り当てる動作を選ぶ
+Exec=gesture-settings
+Icon=input-touchpad
+Categories=XFCE;GTK;Settings;DesktopSettings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
+OnlyShowIn=XFCE;
+Keywords=touchpad;touch;gesture;swipe;fingers;
+Keywords[ja]=タッチパッド;タッチ;ジェスチャー;スワイプ;指;

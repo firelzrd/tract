@@ -16,6 +16,14 @@ docker run --rm -v "$PWD/patches/PKG:/p:ro" -v "$PWD/research/build-ubuntu.sh:/b
 
 Each patch names its author and license at the top; see also `patches/COPYRIGHT`.
 
+The packages that are not in Ubuntu, the Fluent theme and Touchégg, have a script of their own, which takes a clone of the
+repository of the program as `/s`:
+
+```sh
+git clone https://github.com/JoseExposito/touchegg
+docker run --rm -v "$PWD/touchegg:/s:ro" -v "$PWD/patches/touchegg:/p:ro" -v "$PWD/research/build-touchegg.sh:/b.sh:ro" -v "$PWD/out:/out" ubuntu:26.04 bash /b.sh
+```
+
 ## The kernel
 
 `research/kernel/` holds the configuration and the ported patches; `research/build-kernel.sh` builds the packages.

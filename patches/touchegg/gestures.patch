@@ -1,0 +1,559 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of Touchégg
+Description: The gestures of TRACT
+ Default gestures for three and four fingers. Swipes are sent on while the fingers move, so that the xfwm4 of TRACT
+ (patches/xfwm4) lets the list of windows, the desktop and the workspaces follow them. A setting of an action keeps
+ it on the active window instead of the one under the pointer; steps of a swipe can be set; keys are released in order.
+Forwarded: no
+
+diff -ruN a/debian/changelog b/debian/changelog
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,9 @@
++touchegg (2.0.18+mod7) resolute; urgency=medium
++
++  * TRACT: default gestures, a setting to keep the active window
++
++ -- Masahito Suzuki <firelzrd@gmail.com>  Mon, 28 Dec 2026 11:00:00 +0900
++
+ touchegg (2.0.18) focal; urgency=medium
+ 
+   * Allow to execute actions on gesture begin and end
+diff -ruN a/installation/touchegg.conf b/installation/touchegg.conf
+--- a/installation/touchegg.conf
++++ b/installation/touchegg.conf
+@@ -1,156 +1,64 @@
+ <touchégg>
+-
+   <settings>
+-    <!--
+-      Delay, in milliseconds, since the gesture starts before the animation is displayed.
+-      Default: 150ms if this property is not set.
+-      Example: Use the MAXIMIZE_RESTORE_WINDOW action. You will notice that no animation is
+-      displayed if you complete the action quick enough. This property configures that time.
+-    -->
+     <property name="animation_delay">150</property>
+-
+-    <!--
+-      Percentage of the gesture to be completed to apply the action. Set to 0 to execute actions unconditionally.
+-      Default: 20% if this property is not set.
+-      Example: Use the MAXIMIZE_RESTORE_WINDOW action. You will notice that, even if the
+-      animation is displayed, the action is not executed if you did not move your fingers far
+-      enough. This property configures the percentage of the gesture that must be reached to
+-      execute the action.
+-    -->
+     <property name="action_execute_threshold">20</property>
+-
+-    <!--
+-      Global animation colors can be configured to match your system colors using HEX notation:
+-
+-        <color>909090</color>
+-        <borderColor>FFFFFF</borderColor>
+-
+-      You can also use auto:
+-
+-        <property name="color">auto</property>
+-        <property name="borderColor">auto</property>
+-
+-      Notice that you can override an specific animation color.
+-    -->
+     <property name="color">auto</property>
+     <property name="borderColor">auto</property>
+   </settings>
+-
+-  <!--
+-    Configuration for every application.
+-  -->
+   <application name="All">
++    <!-- three fingers: the active window, as Super+Up and Super+Down -->
+     <gesture type="SWIPE" fingers="3" direction="UP">
+-      <action type="MAXIMIZE_RESTORE_WINDOW">
+-        <animate>true</animate>
++      <action type="WINDOW_MANAGER">
++        <superKey>Up</superKey>
+       </action>
+     </gesture>
+-
+     <gesture type="SWIPE" fingers="3" direction="DOWN">
+-      <action type="MINIMIZE_WINDOW">
+-        <animate>true</animate>
++      <action type="WINDOW_MANAGER">
++        <superKey>Down</superKey>
+       </action>
+     </gesture>
+-
+-    <gesture type="SWIPE" fingers="3" direction="LEFT">
+-      <action type="TILE_WINDOW">
+-        <direction>left</direction>
+-        <animate>true</animate>
+-      </action>
+-    </gesture>
+-
++    <!-- Alt+Tab, held until the fingers are lifted -->
+     <gesture type="SWIPE" fingers="3" direction="RIGHT">
+-      <action type="TILE_WINDOW">
+-        <direction>right</direction>
+-        <animate>true</animate>
++      <action type="SEND_KEYS">
++        <repeat>true</repeat>
++        <modifiers>Alt_L</modifiers>
++        <keys>Tab</keys>
++        <decreaseKeys>Shift_L+Tab</decreaseKeys>
++        <times>6</times>
++        <on>begin</on>
++        <activateWindow>false</activateWindow>
+       </action>
+     </gesture>
+-
+-    <gesture type="PINCH" fingers="3" direction="IN">
+-      <action type="CLOSE_WINDOW">
+-        <animate>true</animate>
+-        <color>F84A53</color>
+-        <borderColor>F84A53</borderColor>
++    <gesture type="SWIPE" fingers="3" direction="LEFT">
++      <action type="SEND_KEYS">
++        <repeat>true</repeat>
++        <modifiers>Alt_L</modifiers>
++        <keys>Shift_L+Tab</keys>
++        <decreaseKeys>Tab</decreaseKeys>
++        <times>6</times>
++        <on>begin</on>
++        <activateWindow>false</activateWindow>
+       </action>
+     </gesture>
+-
++    <!-- four fingers: all windows side by side, the desktop, the workspaces; they move with the fingers -->
+     <gesture type="SWIPE" fingers="4" direction="UP">
+-      <action type="CHANGE_DESKTOP">
+-        <direction>auto</direction>
+-        <animate>true</animate>
+-        <animationPosition>auto</animationPosition>
+-      </action>
++      <action type="WINDOW_MANAGER" />
+     </gesture>
+-
+     <gesture type="SWIPE" fingers="4" direction="DOWN">
+-      <action type="CHANGE_DESKTOP">
+-        <direction>auto</direction>
+-        <animate>true</animate>
+-        <animationPosition>auto</animationPosition>
+-      </action>
++      <action type="WINDOW_MANAGER" />
+     </gesture>
+-
+-    <gesture type="SWIPE" fingers="4" direction="RIGHT">
+-      <action type="SEND_KEYS">
+-        <repeat>false</repeat>
+-        <modifiers>Super_L</modifiers>
+-        <keys>S</keys>
+-        <on>begin</on>
+-      </action>
+-    </gesture>
+-
+-    <gesture type="PINCH" fingers="4" direction="OUT">
+-      <action type="SHOW_DESKTOP">
+-        <animate>true</animate>
+-      </action>
++    <gesture type="SWIPE" fingers="4" direction="LEFT">
++      <action type="WINDOW_MANAGER" />
+     </gesture>
+-
+-    <gesture type="PINCH" fingers="4" direction="IN">
+-      <action type="SEND_KEYS">
+-        <repeat>false</repeat>
+-        <modifiers>Super_L</modifiers>
+-        <keys>A</keys>
+-        <on>begin</on>
+-      </action>
++    <gesture type="SWIPE" fingers="4" direction="RIGHT">
++      <action type="WINDOW_MANAGER" />
+     </gesture>
+-
++    <!-- touch screens -->
+     <gesture type="TAP" fingers="2">
+       <action type="MOUSE_CLICK">
+         <button>3</button>
+         <on>begin</on>
+       </action>
+     </gesture>
+-
+-    <gesture type="TAP" fingers="3">
+-      <action type="MOUSE_CLICK">
+-        <button>2</button>
+-        <on>begin</on>
+-      </action>
+-    </gesture>
+-  </application>
+-
+-  <!--
+-    Configuration for specific applications.
+-  -->
+-
+-  <application name="Google-chrome,Chromium-browser">
+-    <gesture type="PINCH" fingers="2" direction="IN">
+-      <action type="SEND_KEYS">
+-        <repeat>true</repeat>
+-        <modifiers>Control_L</modifiers>
+-        <keys>KP_Subtract</keys>
+-        <decreaseKeys>KP_Add</decreaseKeys>
+-      </action>
+-    </gesture>
+-
+-    <gesture type="PINCH" fingers="2" direction="OUT">
+-      <action type="SEND_KEYS">
+-        <repeat>true</repeat>
+-        <modifiers>Control_L</modifiers>
+-        <keys>KP_Add</keys>
+-        <decreaseKeys>KP_Subtract</decreaseKeys>
+-      </action>
+-    </gesture>
+   </application>
+-
+ </touchégg>
+diff -ruN a/src/actions/action-factory.cpp b/src/actions/action-factory.cpp
+--- a/src/actions/action-factory.cpp
++++ b/src/actions/action-factory.cpp
+@@ -30,6 +30,7 @@
+ #include "actions/send-keys.h"
+ #include "actions/show-desktop.h"
+ #include "actions/tile-window.h"
++#include "actions/window-manager.h"
+ 
+ std::unique_ptr<Action> ActionFactory::buildAction(
+     ActionType type, std::unordered_map<std::string, std::string> settings,
+@@ -63,6 +64,9 @@
+     case ActionType::RUN_COMMAND:
+       return std::make_unique<RunCommand>(std::move(settings), windowSystem,
+                                           window, config);
++    case ActionType::WINDOW_MANAGER:
++      return std::make_unique<WindowManager>(std::move(settings), windowSystem,
++                                             window, config);
+     case ActionType::MOUSE_CLICK:
+       return std::make_unique<MouseClick>(std::move(settings), windowSystem,
+                                           window, config);
+diff -ruN a/src/actions/action-type.h b/src/actions/action-type.h
+--- a/src/actions/action-type.h
++++ b/src/actions/action-type.h
+@@ -32,6 +32,7 @@
+   SEND_KEYS,
+   RUN_COMMAND,
+   MOUSE_CLICK,
++  WINDOW_MANAGER,
+   // Adding a new action? Don't forget to add it in actionTypeToStr,
+   // actionTypeFromStr and ActionFactory::buildAction
+ };
+@@ -58,12 +59,17 @@
+       return "RUN_COMMAND";
+     case ActionType::MOUSE_CLICK:
+       return "MOUSE_CLICK";
++    case ActionType::WINDOW_MANAGER:
++      return "WINDOW_MANAGER";
+     default:
+       return "NOT_SUPPORTED";
+   }
+ }
+ 
+ inline ActionType actionTypeFromStr(const std::string &str) {
++  if (str == "WINDOW_MANAGER") {
++    return ActionType::WINDOW_MANAGER;
++  }
+   if (str == "MAXIMIZE_RESTORE_WINDOW") {
+     return ActionType::MAXIMIZE_RESTORE_WINDOW;
+   }
+diff -ruN a/src/actions/animated-action.cpp b/src/actions/animated-action.cpp
+--- a/src/actions/animated-action.cpp
++++ b/src/actions/animated-action.cpp
+@@ -17,6 +17,8 @@
+  */
+ #include "actions/animated-action.h"
+ 
++#include <algorithm>
++
+ #include <utility>
+ 
+ AnimatedAction::AnimatedAction(
+@@ -63,7 +65,7 @@
+ 
+ void AnimatedAction::onGestureUpdate(const Gesture &gesture) {
+   if (this->animation && gesture.elapsedTime() > this->animationDelay) {
+-    this->animation->onUpdate(gesture.percentage());
++    this->animation->onUpdate(std::min(gesture.percentage(), 100.0));
+   }
+ }
+ 
+diff -ruN a/src/actions/repeated-action.cpp b/src/actions/repeated-action.cpp
+--- a/src/actions/repeated-action.cpp
++++ b/src/actions/repeated-action.cpp
+@@ -41,7 +41,10 @@
+   this->executePrelude();
+ 
+   // run action on begin
+-  if (!this->repeat &&
++  // (TRACT) an action that repeats does so too if <on>begin</on> is set: without
++  // it, a short swipe would press and release only the modifiers
++  const bool onBegin = this->settings.count("on") == 1 || !this->repeat;
++  if (onBegin &&
+       shouldExecuteAction(ExecuteActionOn::BEGIN, this->executeActionOn)) {
+     this->executeAction(gesture);
+   }
+diff -ruN a/src/actions/send-keys.cpp b/src/actions/send-keys.cpp
+--- a/src/actions/send-keys.cpp
++++ b/src/actions/send-keys.cpp
+@@ -51,7 +51,11 @@
+   }
+ 
+   // Only the active window receives shortcuts
+-  if (!this->windowSystem.isSystemWindow(this->window)) {
++  // (TRACT) <activateWindow>false</activateWindow>: for shortcuts of the window
++  // manager, which must not change the active window
++  const bool activate = this->settings.count("activateWindow") == 0 ||
++                        this->settings.at("activateWindow") != "false";
++  if (activate && !this->windowSystem.isSystemWindow(this->window)) {
+     this->windowSystem.activateWindow(this->window);
+   }
+ 
+diff -ruN a/src/actions/window-manager.cpp b/src/actions/window-manager.cpp
+--- a/src/actions/window-manager.cpp
++++ b/src/actions/window-manager.cpp
+@@ -0,0 +1,59 @@
++/**
++ * Copyright 2011 - 2022 José Expósito <jose.exposito89@gmail.com>
++ *
++ * This file is part of Touchégg.
++ *
++ * Touchégg is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License  as  published by  the  Free Software
++ * Foundation,  either version 3 of the License,  or (at your option)  any later
++ * version.
++ *
++ * Touchégg is distributed in the hope that it will be useful,  but  WITHOUT ANY
++ * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
++ * A PARTICULAR PURPOSE.  See the  GNU General Public License  for more details.
++ *
++ * You should have received a copy of the  GNU General Public License along with
++ * Touchégg. If not, see <http://www.gnu.org/licenses/>.
++ */
++#include "actions/window-manager.h"
++
++#include <algorithm>
++
++void WindowManager::onGestureBegin(const Gesture &gesture) {
++  if (this->settings.count("superKey") == 1) {
++    this->windowSystem.sendSuperKey(this->settings.at("superKey"));
++    return;
++  }
++  this->send(gesture, BEGIN);
++}
++
++void WindowManager::onGestureUpdate(const Gesture &gesture) {
++  this->send(gesture, UPDATE);
++}
++
++void WindowManager::onGestureEnd(const Gesture &gesture) {
++  this->send(gesture, END);
++}
++
++void WindowManager::send(const Gesture &gesture, Phase phase) const {
++  if (this->settings.count("superKey") == 1) {
++    return;
++  }
++  int direction = 0;
++  switch (gesture.direction()) {
++    case GestureDirection::DOWN:
++      direction = 1;
++      break;
++    case GestureDirection::LEFT:
++      direction = 2;
++      break;
++    case GestureDirection::RIGHT:
++      direction = 3;
++      break;
++    default:
++      break;
++  }
++  this->windowSystem.sendGesture(
++      direction, phase,
++      static_cast<int>(std::clamp(gesture.percentage(), 0.0, 1000.0) * 10));
++}
+diff -ruN a/src/actions/window-manager.h b/src/actions/window-manager.h
+--- a/src/actions/window-manager.h
++++ b/src/actions/window-manager.h
+@@ -0,0 +1,41 @@
++/**
++ * Copyright 2011 - 2022 José Expósito <jose.exposito89@gmail.com>
++ *
++ * This file is part of Touchégg.
++ *
++ * Touchégg is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License  as  published by  the  Free Software
++ * Foundation,  either version 3 of the License,  or (at your option)  any later
++ * version.
++ *
++ * Touchégg is distributed in the hope that it will be useful,  but  WITHOUT ANY
++ * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
++ * A PARTICULAR PURPOSE.  See the  GNU General Public License  for more details.
++ *
++ * You should have received a copy of the  GNU General Public License along with
++ * Touchégg. If not, see <http://www.gnu.org/licenses/>.
++ */
++#ifndef ACTIONS_WINDOW_MANAGER_H_
++#define ACTIONS_WINDOW_MANAGER_H_
++
++#include "actions/action.h"
++
++/**
++ * (TRACT) Tell the window manager how far the fingers are, for it to move the
++ * windows with them. With the setting "superKey" it only does what is set for
++ * Super and this key.
++ */
++class WindowManager : public Action {
++ public:
++  using Action::Action;
++  bool runOnSystemWindows() override { return true; }
++  void onGestureBegin(const Gesture &gesture) override;
++  void onGestureUpdate(const Gesture &gesture) override;
++  void onGestureEnd(const Gesture &gesture) override;
++
++ private:
++  enum Phase { BEGIN, UPDATE, END };
++  void send(const Gesture &gesture, Phase phase) const;
++};
++
++#endif  // ACTIONS_WINDOW_MANAGER_H_
+diff -ruN a/src/gesture-controller/gesture-controller.cpp b/src/gesture-controller/gesture-controller.cpp
+--- a/src/gesture-controller/gesture-controller.cpp
++++ b/src/gesture-controller/gesture-controller.cpp
+@@ -96,7 +96,7 @@
+ }
+ 
+ std::unique_ptr<Action> GestureController::getActionForGesture(
+-    const Gesture &gesture, const WindowT &window) const {
++    const Gesture &gesture, const WindowT &window) {
+   bool hasAction = false;
+   std::string application;
+   const GestureType gestureType = gesture.type();
+@@ -128,6 +128,12 @@
+   ActionType actionType = pair.first;
+   std::unordered_map<std::string, std::string> actionSettings = pair.second;
+ 
++  // (TRACT) <window>active</window>: not the window under the pointer
++  if (actionSettings.count("window") == 1 &&
++      actionSettings.at("window") == "active") {
++    this->window = this->windowSystem.getActiveWindow();
++  }
++
+   return ActionFactory::buildAction(actionType, std::move(actionSettings),
+                                     this->windowSystem, *this->window,
+                                     this->config);
+diff -ruN a/src/gesture-controller/gesture-controller.h b/src/gesture-controller/gesture-controller.h
+--- a/src/gesture-controller/gesture-controller.h
++++ b/src/gesture-controller/gesture-controller.h
+@@ -69,7 +69,7 @@
+    * @returns The action associated to a gesture or nullptr.
+    */
+   std::unique_ptr<Action> getActionForGesture(const Gesture &gesture,
+-                                              const WindowT &window) const;
++                                              const WindowT &window);
+ };
+ 
+ #endif  // GESTURE_CONTROLLER_GESTURE_CONTROLLER_H_
+diff -ruN a/src/gesture-gatherer/libinput-handler.cpp b/src/gesture-gatherer/libinput-handler.cpp
+--- a/src/gesture-gatherer/libinput-handler.cpp
++++ b/src/gesture-gatherer/libinput-handler.cpp
+@@ -87,7 +87,8 @@
+       break;
+   }
+ 
+-  return std::min((current * 100) / max, 100.0);
++  // (TRACT) more than 100 when the fingers go on, for the actions that repeat
++  return (current * 100) / max;
+ }
+ 
+ double LininputHandler::calculatePinchAnimationPercentage(
+diff -ruN a/src/window-system/window-system.h b/src/window-system/window-system.h
+--- a/src/window-system/window-system.h
++++ b/src/window-system/window-system.h
+@@ -61,6 +61,11 @@
+   virtual std::unique_ptr<WindowT> getWindowUnderCursor() const = 0;
+ 
+   /**
++   * (TRACT) @return Return the active window.
++   */
++  virtual std::unique_ptr<WindowT> getActiveWindow() const = 0;
++
++  /**
+    * Returns the window class name.
+    * The class name is not the title of the window, it is the unique name the
+    * application has. For example, Chrome's class name is "Google-chrome".
+@@ -167,6 +172,13 @@
+   virtual void showDesktop(bool show) const = 0;
+ 
+   /**
++   * (TRACT) Report a gesture to the window manager: 0 up, 1 down, 2 left,
++   * 3 right; 0 begin, 1 update, 2 end; how far, 1000 is a full swipe.
++   */
++  virtual void sendGesture(int direction, int phase, int way) const = 0;
++  virtual void sendSuperKey(const std::string &key) const = 0;
++
++  /**
+    * @returns If the desktop is being shown.
+    */
+   virtual bool isShowingDesktop() const = 0;
+diff -ruN a/src/window-system/x11.cpp b/src/window-system/x11.cpp
+--- a/src/window-system/x11.cpp
++++ b/src/window-system/x11.cpp
+@@ -73,6 +73,12 @@
+   return std::make_unique<X11WindowT>(topLevelWindow);
+ }
+ 
++std::unique_ptr<WindowT> X11::getActiveWindow() const {
++  std::vector<Window> active = this->getWindowProperty<Window>(
++      XDefaultRootWindow(this->display), "_NET_ACTIVE_WINDOW", XA_WINDOW);
++  return std::make_unique<X11WindowT>(active.empty() ? None : active[0]);
++}
++
+ std::string X11::getWindowClassName(const WindowT &window) const {
+   std::string className;
+ 
+@@ -685,6 +691,21 @@
+   return toDestop;
+ }
+ 
++void X11::sendGesture(int direction, int phase, int way) const {
++  Window rootWindow = XDefaultRootWindow(this->display);
++  this->sendEvent(rootWindow, rootWindow, "_ANTIBODY_GESTURE",
++                  {static_cast<unsigned long>(direction),  // NOLINT
++                   static_cast<unsigned long>(phase),      // NOLINT
++                   static_cast<unsigned long>(way)});      // NOLINT
++}
++
++void X11::sendSuperKey(const std::string &key) const {
++  const KeySym sym = XStringToKeysym(key.c_str());
++  if (sym != NoSymbol) {
++    this->sendGesture(4, 0, static_cast<int>(sym));
++  }
++}
++
+ void X11::showDesktop(bool show) const {
+   Window rootWindow = XDefaultRootWindow(this->display);
+   this->sendEvent(rootWindow, rootWindow, "_NET_SHOWING_DESKTOP",
+diff -ruN a/src/window-system/x11.h b/src/window-system/x11.h
+--- a/src/window-system/x11.h
++++ b/src/window-system/x11.h
+@@ -50,6 +50,7 @@
+   std::string getConnectionName() const override;
+ 
+   std::unique_ptr<WindowT> getWindowUnderCursor() const override;
++  std::unique_ptr<WindowT> getActiveWindow() const override;
+ 
+   std::string getWindowClassName(const WindowT &window) const override;
+   Rectangle getWindowSize(const WindowT &window) const override;
+@@ -72,6 +73,8 @@
+   Rectangle getDesktopWorkarea() const override;
+   void changeDesktop(ActionDirection direction, bool cyclic) const override;
+   void showDesktop(bool show) const override;
++  void sendGesture(int direction, int phase, int way) const override;
++  void sendSuperKey(const std::string &key) const override;
+   bool isShowingDesktop() const override;
+ 
+   std::unique_ptr<CairoSurface> createCairoSurface() const override;

@@ -26,6 +26,7 @@ nautilus                    GPL-3+
 ristretto                   GPL-2+
 thunar                      GPL-2+ (LGPL-2+ under thunarx/ and tdb/)
 thunar-volman               GPL-2+
+touchegg                    GPL-3+
 vte2.91                     LGPL-3+
 wine                        LGPL-2.1+
 xfce4-docklike-plugin       GPL-3+

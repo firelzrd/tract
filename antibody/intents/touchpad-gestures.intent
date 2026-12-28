@@ -1,0 +1,13 @@
+[Intent]
+Program=Touchpad
+Program[ja]=タッチパッド
+Title=Swipes with three and four fingers
+Title[ja]=3本指と4本指のスワイプ
+Antibodies=touchpad-gestures
+
+[touchpad-gestures]
+Description=Three fingers up and down maximize and restore the window, to the sides they switch windows; four fingers up and down show the list of windows and the desktop, to the sides they switch workspaces, and all of these follow the fingers. A tap with two fingers on a touch screen is a right click. "Touchpad Gestures" in the settings gives each swipe another action. Made by Touchégg
+Description[ja]=3本指の上下でウィンドウの最大化と元に戻す、左右でウィンドウの切り替え。4本指の上下でウィンドウの一覧とデスクトップの表示、左右でワークスペースの切り替えで、いずれも指に付いて動く。タッチスクリーンの2本指タップは右クリック。設定の「タッチパッドのジェスチャー」で、それぞれのスワイプに別の動作を割り当てられる。Touchégg が動かす
+Kind=patch
+Fix=patches/touchegg/gestures.patch
+Switch=none

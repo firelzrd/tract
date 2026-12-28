@@ -2,7 +2,7 @@
 set -e; apt-get update -qq 2>/dev/null; apt-get install -y -qq equivs gettext >/dev/null 2>&1
 mkdir /b; cp -r /w/. /b; cd /b
 # translations of the application: every text of the code must be in each .po, then compiled
-xgettext -L Python -kN_ --from-code=UTF-8 -o /tmp/antibodies.pot antibodies report-problem
+xgettext -L Python -kN_ --from-code=UTF-8 -o /tmp/antibodies.pot antibodies report-problem gesture-settings
 for po in po/*.po; do l=$(basename $po .po)
   missing=$(msgcmp $po /tmp/antibodies.pot 2>&1) || { echo "$po is not complete: $missing"; exit 1; }
   mkdir -p locale/$l/LC_MESSAGES; msgfmt -c -o locale/$l/LC_MESSAGES/antibodies.mo $po
