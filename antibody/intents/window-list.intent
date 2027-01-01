@@ -3,7 +3,7 @@ Program=Panel
 Program[ja]=パネル
 Title=A window list of the taskbar that follows the pointer and the hand
 Title[ja]=タスクバーのウィンドウ一覧を、ポインターと操作に素直に従わせる
-Antibodies=dock-peek-delay;dock-peek-window;dock-hide-peek-on-press;dock-middle-click-close;dock-list-stays;panel-popup-place
+Antibodies=dock-peek-delay;dock-peek-window;dock-hide-peek-on-press;dock-middle-click-close;dock-list-stays;dock-live-previews;panel-popup-place
 Restart=xfce4-panel -r
 
 [dock-peek-delay]
@@ -35,6 +35,12 @@ Description=The window list stays at its place when a window comes or goes while
 Description[ja]=パネルが隠れた後にウィンドウが増減しても、開いているウィンドウ一覧は元の場所にとどまる。元は画面の別の端へ飛んだ。一覧で選んだウィンドウがパネルの場所を覆う(全画面)時や、別のワークスペースにある唯一のウィンドウの時は、一覧を閉じる。元は画面の隅に出直した
 Kind=patch
 Fix=patches/xfce4-docklike-plugin/zz-window-list-stays.patch
+
+[dock-live-previews]
+Description=The pictures in the window list follow the windows as long as it is open, also those of minimized windows and of windows on other workspaces, whose programs draw only meanwhile; before, these kept an old picture. Turned off with the pictures of minimized windows in the window manager tweaks. Needs the compositor
+Description[ja]=一覧が開いている間、プレビューの絵がウィンドウの中身に合わせて変わり続ける。最小化中や別のワークスペースのウィンドウも同じで、アプリが描くのはその間だけ。元は古い絵のままだった。「ウィンドウマネージャー (詳細)」の最小化ウィンドウの絵の設定を切ると止まる。コンポジターが必要
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/zzz-live-previews.patch;patches/xfwm4/zzzzzz-live-other-workspaces.patch
 
 [panel-popup-place]
 Description=The window list of a panel that was hidden comes up beside the panel; it came at the top of the screen

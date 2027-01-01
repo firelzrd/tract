@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-94)
+- [All antibodies](#all-antibodies-95)
 
 ## Menus and clicks
 
@@ -74,6 +74,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 **Window list**
 - Appears after a short delay you can set.
 - **Hover a window in the list to see it in place**, with the others almost transparent.
+- **Its pictures are live**, also those of minimized windows and of other workspaces.
 - **Middle click closes a window.**
 - Passing over another button does not take the open list away; a click elsewhere or a key closes it at once.
 
@@ -192,7 +193,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (94)
+## All antibodies (95)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -367,6 +368,7 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `dock-hide-peek-on-press`: A click outside the dock, such as on the start button, or a key closes the window list at once
 - `dock-middle-click-close`: A middle click on a window in the list closes it
 - `dock-list-stays`: The window list stays at its place when a window comes or goes while the panel has hidden itself; it jumped to another edge of the screen. It closes when the window chosen in it takes the place of the panel (full screen) or is the only one of the list and on another workspace; it came up again in the corner of the screen
+- `dock-live-previews`: The pictures in the window list follow the windows as long as it is open, also those of minimized windows and of windows on other workspaces, whose programs draw only meanwhile; before, these kept an old picture. Turned off with the pictures of minimized windows in the window manager tweaks. Needs the compositor
 - `panel-popup-place`: The window list of a panel that was hidden comes up beside the panel; it came at the top of the screen
 
 ### Power manager

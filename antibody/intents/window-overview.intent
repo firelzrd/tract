@@ -16,7 +16,7 @@ Fix=patches/xfwm4/z-alt-tab-peek.patch;patches/xfwm4/zzzzz-minimized-workspaces-
 Description=Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. Minimized windows stand in a row below, or among the others, as set in the settings. A window dragged in the list goes to another monitor, or to another workspace by the row of workspaces that comes up. A gesture that restores or minimizes acts on the selected window. The key can be changed in the settings. Needs the compositor
 Description[ja]=Win+S で、ワークスペースのウィンドウを、それぞれのあるディスプレイに重ねずに並べる。中身はリアルタイムで動く。矢印キーと Enter、マウス、タップで選び、右上の丸い × か中クリックで閉じる。一覧は Esc、Win+S、何もない所のクリックで閉じる。アクティブなウィンドウか、ポインターのあるディスプレイから始まる。タッチパッドのスワイプでは指に付いて動く。最小化したウィンドウは下の列に分けて、または他と混ぜて並べる（設定で選ぶ）。一覧の中でウィンドウをドラッグすると、別のディスプレイや、その時に出るワークスペースの列で別のワークスペースに移せる。元に戻す・最小化のジェスチャーは選択中のウィンドウに効く。キーは設定で変えられる。コンポジターが必要
 Kind=patch
-Fix=patches/xfwm4/zz-window-overview.patch;patches/xfwm4/zzzz-overview-live-and-gestures.patch;patches/xfwm4/zzzzz-minimized-workspaces-glow.patch
+Fix=patches/xfwm4/zz-window-overview.patch;patches/xfwm4/zzzz-overview-live-and-gestures.patch;patches/xfwm4/zzzzz-minimized-workspaces-glow.patch;patches/xfwm4/zzzzzz-live-other-workspaces.patch
 
 [window-overview-button]
 Description=A button beside the start button shows the list of windows. It is added once to a panel that you already have, and stays away if you remove it
