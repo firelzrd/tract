@@ -3,7 +3,7 @@ sed -i "s#http://archive.ubuntu.com/ubuntu#${MIRROR:-http://jp.archive.ubuntu.co
 set -e; export DEBIAN_FRONTEND=noninteractive; sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/*.sources; apt-get update -qq 2>/dev/null
 apt-get install -y -qq devscripts cmake build-essential libexo-2-dev libgarcon-1-dev libgtk-3-dev libxfce4ui-2-dev libxfce4util-dev libxfce4panel-2.0-dev gettext intltool >/dev/null 2>&1
 mkdir /b; cd /b
-bld(){ DEBEMAIL=local@localhost DEBFULLNAME=local dch -b -v "$(dpkg-parsechangelog -S Version)+mod11" -D resolute "$2"; dpkg-buildpackage -us -uc -b -d -j6 >/out/$1.log 2>&1 && echo "OK $1" || { grep -iE -A4 "error" /out/$1.log | head -30; exit 1; }; }
+bld(){ DEBEMAIL=local@localhost DEBFULLNAME=local dch -b -v "$(dpkg-parsechangelog -S Version)+mod12" -D resolute "$2"; dpkg-buildpackage -us -uc -b -d -j6 >/out/$1.log 2>&1 && echo "OK $1" || { grep -iE -A4 "error" /out/$1.log | head -30; exit 1; }; }
 cp -r /src/xfce4-zorinmenulite-plugin-1.1.5 /b/m; cd /b/m; patch -p1 < /p/xfce4-zorinmenulite-plugin/shadow.patch; patch -p1 < /p/xfce4-zorinmenulite-plugin/no-appearance-link.patch; patch -p1 < /p/xfce4-zorinmenulite-plugin/pin-to-dock.patch; patch -p1 < /p/xfce4-zorinmenulite-plugin/start-button-on-press.patch
 cp /p/xfce4-zorinmenulite-plugin/icons/hi*-app-zorinmenulite*.png /p/xfce4-zorinmenulite-plugin/icons/hi*-app-zorinmenulite*.svg icons/   # placeholder icons, not the Zorin logo
 sed -i '1s/VERSION 2.8[0-9.]*/VERSION 3.10/' CMakeLists.txt; sed -i 's/libgarcon-1-0-dev/libgarcon-1-dev/' debian/control
