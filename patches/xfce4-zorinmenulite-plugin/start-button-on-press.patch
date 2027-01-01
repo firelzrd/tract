@@ -1,0 +1,270 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfce4-zorinmenulite-plugin
+Description: The start menu opens at once
+ The menu opens, and closes, when the start button is pressed, not when it is let go (antibody start-button-on-press).
+ The list of applications, the layout and the icons are prepared while the menu is closed: after the start, after the
+ menu was closed, and after applications came or went (antibody start-menu-ready). Needs the patches before it in
+ research/build-menulite.sh.
+Forwarded: no
+
+diff --git a/panel-plugin/applications-page.cpp b/panel-plugin/applications-page.cpp
+index 9911d36..206af5d 100644
+--- a/panel-plugin/applications-page.cpp
++++ b/panel-plugin/applications-page.cpp
+@@ -107,6 +107,9 @@ void ApplicationsPage::invalidate_applications()
+ 	{
+ 		m_load_status = STATUS_LOADING_RELOAD;
+ 	}
++
++	// Read again while the menu is closed, once the changes have come to an end
++	get_window()->prepare_later(3000);
+ }
+ 
+ //-----------------------------------------------------------------------------
+@@ -259,6 +262,7 @@ void ApplicationsPage::load_contents()
+ 	get_window()->set_loaded();
+ 
+ 	m_load_status = (m_load_status == STATUS_LOADING) ? STATUS_LOADED : STATUS_INVALID;
++	get_window()->prepare_later((m_load_status == STATUS_LOADED) ? 500 : 3000);
+ }
+ 
+ //-----------------------------------------------------------------------------
+diff --git a/panel-plugin/category-page.cpp b/panel-plugin/category-page.cpp
+index fbdf2bf..9986c16 100644
+--- a/panel-plugin/category-page.cpp
++++ b/panel-plugin/category-page.cpp
+@@ -102,6 +102,31 @@ void CategoryPage::reset_selection()
+ 
+ //-----------------------------------------------------------------------------
+ 
++void CategoryPage::load_icons()
++{
++	GtkTreeModel* model = m_view->get_model();
++	GtkIconTheme* theme = gtk_icon_theme_get_default();
++	GtkTreeIter iter;
++	bool valid = model && gtk_tree_model_get_iter_first(model, &iter);
++	while (valid)
++	{
++		gchar* icon = NULL;
++		gtk_tree_model_get(model, &iter, CategoryView::COLUMN_ICON, &icon, -1);
++		if (icon && *icon && !g_path_is_absolute(icon))
++		{
++			GdkPixbuf* pixbuf = gtk_icon_theme_load_icon_for_scale(theme, icon, 32, gtk_widget_get_scale_factor(m_widget), GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
++			if (pixbuf)
++			{
++				g_object_unref(pixbuf);
++			}
++		}
++		g_free(icon);
++		valid = gtk_tree_model_iter_next(model, &iter);
++	}
++}
++
++//-----------------------------------------------------------------------------
++
+ void CategoryPage::item_activated(GtkTreeView* view, GtkTreePath* path, GtkTreeViewColumn*)
+ {
+ 	GtkTreeIter iter;
+diff --git a/panel-plugin/category-page.h b/panel-plugin/category-page.h
+index cc517ee..4a27024 100644
+--- a/panel-plugin/category-page.h
++++ b/panel-plugin/category-page.h
+@@ -47,6 +47,7 @@ public:
+ 
+ 	void set_categories(const std::vector<Category*>& categories);
+ 	void reset_selection();
++	void load_icons();
+ 
+ protected:
+ 	Window* get_window() const
+diff --git a/panel-plugin/plugin.cpp b/panel-plugin/plugin.cpp
+index 6973e0b..f3c015d 100644
+--- a/panel-plugin/plugin.cpp
++++ b/panel-plugin/plugin.cpp
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "plugin.h"
++#include "Antibody.hpp"
+ 
+ #include "applications-page.h"
+ #include "command.h"
+@@ -97,6 +98,7 @@ Plugin::Plugin(XfcePanelPlugin* plugin) :
+ 	widget_add_css(m_button, ".xfce4-panel button { padding: 1px; }");
+ #endif
+ 	g_signal_connect_slot(m_button, "toggled", &Plugin::button_toggled, this);
++	g_signal_connect_slot(m_button, "button-press-event", &Plugin::button_pressed, this);
+ 	gtk_widget_show(m_button);
+ 
+ 	m_button_box = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2));
+@@ -185,6 +187,30 @@ void Plugin::button_toggled(GtkToggleButton* button)
+ 
+ //-----------------------------------------------------------------------------
+ 
++// Antibody start-button-on-press: the menu opens, and closes, when the button is pressed. A toggle button waits until it is
++// let go, and the time that the press lasts was added to the wait for the menu.
++gboolean Plugin::button_pressed(GtkWidget*, GdkEvent* event)
++{
++	GdkEventButton* button_event = reinterpret_cast<GdkEventButton*>(event);
++	if (button_event->button != 1 || antibody_disabled("start-button-on-press"))
++	{
++		return false;
++	}
++	// the other presses of a double click do nothing; a modifier is for the panel
++	if (button_event->type == GDK_BUTTON_PRESS)
++	{
++		if (button_event->state & GDK_CONTROL_MASK)
++		{
++			return false;
++		}
++		GtkToggleButton* button = GTK_TOGGLE_BUTTON(m_button);
++		gtk_toggle_button_set_active(button, !gtk_toggle_button_get_active(button));
++	}
++	return true;
++}
++
++//-----------------------------------------------------------------------------
++
+ void Plugin::menu_hidden()
+ {
+ 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(m_button), false);
+diff --git a/panel-plugin/plugin.h b/panel-plugin/plugin.h
+index f9f97e5..7a686b9 100644
+--- a/panel-plugin/plugin.h
++++ b/panel-plugin/plugin.h
+@@ -48,6 +48,7 @@ public:
+ 
+ private:
+ 	void button_toggled(GtkToggleButton* button);
++	gboolean button_pressed(GtkWidget*, GdkEvent* event);
+ 	void menu_hidden();
+ 	void configure();
+ 	void mode_changed(XfcePanelPlugin*, XfcePanelPluginMode);
+diff --git a/panel-plugin/window.cpp b/panel-plugin/window.cpp
+index eed94ca..bc95fda 100644
+--- a/panel-plugin/window.cpp
++++ b/panel-plugin/window.cpp
+@@ -94,6 +94,7 @@ ZorinMenuLite::Window::Window(Plugin* plugin) :
+ 	// Create the border of the window
+ 	GtkWidget* frame = gtk_frame_new(NULL);
+ 	m_frame = frame;
++	m_prepare_id = 0;
+ 	m_margin = 0;
+ 	m_left = m_top = m_right = m_bottom = 0;
+ 	gtk_container_add(GTK_CONTAINER(m_window), frame);
+@@ -283,6 +284,11 @@ ZorinMenuLite::Window::Window(Plugin* plugin) :
+ 
+ ZorinMenuLite::Window::~Window()
+ {
++	if (m_prepare_id)
++	{
++		g_source_remove(m_prepare_id);
++	}
++
+ 	for (int i = 0; i < 2; ++i)
+ 	{
+ 		g_signal_handler_disconnect(m_commands_button[i], m_command_slots[i]);
+@@ -352,11 +358,13 @@ void ZorinMenuLite::Window::hide()
+ 
+ 	// Switch back to default page
+ 	show_default_page();
++
++	prepare_later(300);
+ }
+ 
+ //-----------------------------------------------------------------------------
+ 
+-void ZorinMenuLite::Window::show(const Position position)
++void ZorinMenuLite::Window::show_buttons()
+ {
+ 	//Make sure User Button is valid and visible
+ 	m_user_button->update_username();
+@@ -381,6 +389,59 @@ void ZorinMenuLite::Window::show(const Position position)
+ 			gtk_widget_set_visible(m_places_button[i], true);
+ 		}
+ 	}
++}
++
++//-----------------------------------------------------------------------------
++
++// Antibody start-menu-ready: what the menu needs is done while it is closed, a moment after the start, after it was closed
++// and after an application was installed or removed: reading the applications, the layout, and the icons.
++void ZorinMenuLite::Window::prepare_later(guint milliseconds)
++{
++	if (antibody_disabled("start-menu-ready"))
++	{
++		return;
++	}
++	if (m_prepare_id)
++	{
++		g_source_remove(m_prepare_id);
++	}
++	m_prepare_id = g_timeout_add_full(G_PRIORITY_LOW, milliseconds,
++		[](gpointer data) -> gboolean { return static_cast<Window*>(data)->prepare(); }, this, NULL);
++}
++
++//-----------------------------------------------------------------------------
++
++gboolean ZorinMenuLite::Window::prepare()
++{
++	m_prepare_id = 0;
++
++	// An open menu is left alone: closing it comes back here. So does the end of reading the applications
++	GtkWidget* widget = GTK_WIDGET(m_window);
++	if (gtk_widget_get_visible(widget) || !m_applications->load_applications())
++	{
++		return G_SOURCE_REMOVE;
++	}
++
++	show_buttons();
++	gtk_widget_show(m_categories->get_widget());
++	show_default_page();
++
++	// The layout
++	gtk_widget_realize(widget);
++	GtkRequisition size;
++	gtk_widget_get_preferred_size(widget, NULL, &size);
++
++	// The icons, which the icon theme keeps from then on
++	m_categories->load_icons();
++
++	return G_SOURCE_REMOVE;
++}
++
++//-----------------------------------------------------------------------------
++
++void ZorinMenuLite::Window::show(const Position position)
++{
++	show_buttons();
+ 
+ 	if (m_applications->load_applications())
+ 	{
+diff --git a/panel-plugin/window.h b/panel-plugin/window.h
+index 90903c5..d0e790e 100644
+--- a/panel-plugin/window.h
++++ b/panel-plugin/window.h
+@@ -67,6 +67,7 @@ public:
+ 
+ 	void hide();
+ 	void show(const Position position);
++	void prepare_later(guint milliseconds);
+ 	void on_context_menu_destroyed();
+ 	void set_categories(const std::vector<Category*>& categories);
+ 	void set_items();
+@@ -86,6 +87,8 @@ private:
+ 	void on_screen_changed_event(GtkWidget* widget, GdkScreen* old_screen);
+ 	gboolean on_draw_event(GtkWidget* widget, cairo_t* cr);
+ 	void update_margin(GtkWidget* widget);
++	gboolean prepare();
++	void show_buttons();
+ 	void apply_margins();
+ 	void on_size_allocate(GtkWidget* widget, GtkAllocation* allocation);
+ 	void show_default_page();
+@@ -96,6 +99,7 @@ private:
+ 
+ 	GtkWindow* m_window;
+ 	GtkWidget* m_frame;
++	guint m_prepare_id;
+ 	GtkStyleContext* m_decoration;
+ 	gint m_margin;
+ 	gint m_left;
