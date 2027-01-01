@@ -55,6 +55,7 @@ ROWS = {
     'down': (('DOWN',), [
         ('desktop', N_('Show the desktop'), (FOLLOW,)),
         ('restore', N_('Restore (Super+Down)'), (super_key('Down'),)),
+        ('shrink', N_('Restore or minimize'), (('WINDOW_MANAGER', {'restoreOrMinimize': 'true'}),)),
         ('minimize', N_('Minimize'), (('MINIMIZE_WINDOW', ACTIVE),)),
         ('none', N_('Nothing'), (None,))]),
     'sideways': (('LEFT', 'RIGHT'), [
@@ -247,6 +248,8 @@ def draw_scene(cr, name, p, side, times):
     back, middle, front = (place for place, _c in PLACES)
     whole, half = (0, 0, SCREEN_W, SCREEN_H - PANEL), SCREEN_W / 2
     draw_desktop(cr)
+    if name == 'shrink':        # in turn: a maximized window, and one that is not
+        name = 'restore' if side < 0 else 'minimize'
     if name == 'workspaces':
         for index in (0, 1, -1):
             shift = (index + side * p) * (SCREEN_W + 6)
@@ -380,7 +383,7 @@ class Thumb(Picture):
         cr.clip()
         cr.scale(w / SCREEN_W, h / SCREEN_H)
         # still, a picture shows best what comes of it, except where that is an empty desktop
-        p = moment(self.time)[0] if self.tick else {'desktop': 0.45, 'minimize': 0.5, 'workspaces': 0.4, 'history': 0.4}.get(self.name, 1.0)
+        p = moment(self.time)[0] if self.tick else {'desktop': 0.45, 'shrink': 0.5, 'minimize': 0.5, 'workspaces': 0.4, 'history': 0.4}.get(self.name, 1.0)
         draw_scene(cr, self.name, p, self.side(), self.times())
 
 

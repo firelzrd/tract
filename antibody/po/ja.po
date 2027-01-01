@@ -462,6 +462,9 @@ msgstr "デスクトップを表示"
 msgid "Restore (Super+Down)"
 msgstr "元に戻す（Win+↓）"
 
+msgid "Restore or minimize"
+msgstr "元に戻す／最小化"
+
 msgid "Minimize"
 msgstr "最小化"
 

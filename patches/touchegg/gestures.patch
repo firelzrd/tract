@@ -4,6 +4,9 @@ Description: The gestures of TRACT
  Default gestures for three and four fingers. Swipes are sent on while the fingers move, so that the xfwm4 of TRACT
  (patches/xfwm4) lets the list of windows, the desktop and the workspaces follow them. A setting of an action keeps
  it on the active window instead of the one under the pointer; steps of a swipe can be set; keys are released in order.
+ A quick swipe makes exactly one step, and a swipe that repeats can go back past the place where it began. A gesture
+ can restore or minimize, and a request to minimize is marked, so that the list of windows takes it for the
+ selected window.
 Forwarded: no
 
 diff -ruN a/debian/changelog b/debian/changelog
@@ -65,7 +68,7 @@ diff -ruN a/installation/touchegg.conf b/installation/touchegg.conf
 -    Configuration for every application.
 -  -->
    <application name="All">
-+    <!-- three fingers: the active window, as Super+Up and Super+Down -->
++    <!-- three fingers: up maximizes the active window as Super+Up, down restores it, or minimizes it when it is not maximized -->
      <gesture type="SWIPE" fingers="3" direction="UP">
 -      <action type="MAXIMIZE_RESTORE_WINDOW">
 -        <animate>true</animate>
@@ -78,7 +81,7 @@ diff -ruN a/installation/touchegg.conf b/installation/touchegg.conf
 -      <action type="MINIMIZE_WINDOW">
 -        <animate>true</animate>
 +      <action type="WINDOW_MANAGER">
-+        <superKey>Down</superKey>
++        <restoreOrMinimize>true</restoreOrMinimize>
        </action>
      </gesture>
 -
@@ -277,14 +280,27 @@ diff -ruN a/src/actions/animated-action.cpp b/src/actions/animated-action.cpp
  void AnimatedAction::onGestureUpdate(const Gesture &gesture) {
    if (this->animation && gesture.elapsedTime() > this->animationDelay) {
 -    this->animation->onUpdate(gesture.percentage());
-+    this->animation->onUpdate(std::min(gesture.percentage(), 100.0));
++    this->animation->onUpdate(std::clamp(gesture.percentage(), 0.0, 100.0));
    }
  }
  
 diff -ruN a/src/actions/repeated-action.cpp b/src/actions/repeated-action.cpp
 --- a/src/actions/repeated-action.cpp
 +++ b/src/actions/repeated-action.cpp
-@@ -41,7 +41,10 @@
+@@ -19,6 +19,12 @@
+ 
+ #include <algorithm>
+ 
++RepeatedAction::~RepeatedAction() {
++  if (this->flickSource != 0) {
++    g_source_remove(this->flickSource);
++  }
++}
++
+ void RepeatedAction::executePrelude() {}
+ void RepeatedAction::executePostlude() {}
+ 
+@@ -41,31 +47,78 @@
    this->executePrelude();
  
    // run action on begin
@@ -295,7 +311,154 @@ diff -ruN a/src/actions/repeated-action.cpp b/src/actions/repeated-action.cpp
 +  if (onBegin &&
        shouldExecuteAction(ExecuteActionOn::BEGIN, this->executeActionOn)) {
      this->executeAction(gesture);
++    this->stepOnBegin = this->repeat;
++    this->step = 1;
++
++    if (this->settings.count("flick") == 1) {
++      this->flick = std::clamp(std::stoi(this->settings.at("flick")), 0, 1000);
++    }
++    if (this->repeat && this->flick > 0) {
++      this->flickSource =
++          g_timeout_add(this->flick, RepeatedAction::onFlickOver, this);
++    }
++  }
++}
++
++gboolean RepeatedAction::onFlickOver(gpointer data) {
++  auto self = static_cast<RepeatedAction *>(data);
++  self->flickSource = 0;
++  if (self->last) {
++    self->follow(*self->last);
    }
++  return G_SOURCE_REMOVE;
+ }
+ 
+ void RepeatedAction::onGestureUpdate(const Gesture &gesture) {
+   AnimatedAction::onGestureUpdate(gesture);
+ 
+   if (this->repeat) {
+-    const bool increased =
+-        (gesture.percentage() >=
+-         (this->repeatPercentage + this->repeatPercentageStep));
+-    const bool decreased =
+-        (gesture.percentage() <=
+-         (this->repeatPercentage - this->repeatPercentageStep));
++    if (this->flickSource != 0) {
++      this->last = std::make_unique<Gesture>(gesture);
++    } else {
++      this->follow(gesture);
++    }
++  }
++}
+ 
+-    if (increased) {
+-      this->executeAction(gesture);
+-      this->repeatPercentage += this->repeatPercentageStep;
++double RepeatedAction::placeOf(int n) const {
++  // The first step may have been made where the gesture begins
++  return (this->stepOnBegin && n > 0 ? n - 1 : n) * this->repeatPercentageStep;
++}
++
++void RepeatedAction::follow(const Gesture &gesture) {
++  const double p = gesture.percentage();
++
++  while (true) {
++    // Further away at the place of the next step, back at that of the one before
++    double up = this->placeOf(this->step + 1);
++    double down = this->placeOf(this->step - 1);
++
++    // Less than 0 is the other side of the place where the fingers were put
++    // down. What was chosen before the gesture gets about as much space there as
++    // any other step, from both sides
++    if (this->stepOnBegin && this->step == 1) {
++      down = -0.01;
++    } else if (this->stepOnBegin && this->step == 0) {
++      up = this->repeatPercentageStep * 2 / 3;
++    } else if (this->stepOnBegin && this->step == -1) {
++      up = -this->repeatPercentageStep / 3;
+     }
+ 
+-    if (decreased) {
++    if (p >= up) {
++      this->executeAction(gesture);
++      this->step++;
++    } else if (p <= down) {
+       this->executeReverse(gesture);
+-      this->repeatPercentage -= this->repeatPercentageStep;
++      this->step--;
++    } else {
++      break;
+     }
+   }
+ }
+diff -ruN a/src/actions/repeated-action.h b/src/actions/repeated-action.h
+--- a/src/actions/repeated-action.h
++++ b/src/actions/repeated-action.h
+@@ -18,13 +18,17 @@
+ #ifndef ACTIONS_REPEATED_ACTION_H_
+ #define ACTIONS_REPEATED_ACTION_H_
+ 
++#include <glib.h>
++
++#include <memory>
++
+ #include "actions/animated-action.h"
+ #include "actions/execute-action-on.h"
+ 
+ class RepeatedAction : public AnimatedAction {
+  public:
+   using AnimatedAction::AnimatedAction;
+-  virtual ~RepeatedAction() = default;
++  virtual ~RepeatedAction();
+ 
+   /**
+    * Execute gesture on begin
+@@ -72,11 +76,6 @@
+   bool repeat = false;
+ 
+   /**
+-   * If "repeat" is true, the total gesture percentage accumulated.
+-   */
+-  double repeatPercentage = 0;
+-
+-  /**
+    * If "repeat" is true, the percentage that should be accumulated to execute
+    * the action.
+    */
+@@ -86,6 +85,33 @@
+    * Whether the action should be executed on gesture begin or end.
+    */
+   ExecuteActionOn executeActionOn = ExecuteActionOn::BEGIN;
++
++ private:
++  /**
++   * (TRACT) Repeat the action until it is where the fingers are.
++   */
++  void follow(const Gesture &gesture);
++
++  /**
++   * (TRACT) The percentage at which a step is made on the way from the
++   * beginning; negative steps are on its other side.
++   */
++  double placeOf(int n) const;
++
++  /**
++   * (TRACT) The steps made, and whether the first one was made on begin.
++   */
++  int step = 0;
++  bool stepOnBegin = false;
++  static gboolean onFlickOver(gpointer data);
++
++  /**
++   * (TRACT) An action executed on begin is not repeated during this time, in
++   * milliseconds: a flick, however long, executes it once.
++   */
++  guint flick = 250;
++  guint flickSource = 0;
++  std::unique_ptr<Gesture> last = nullptr;
+ };
+ 
+ #endif  // ACTIONS_REPEATED_ACTION_H_
 diff -ruN a/src/actions/send-keys.cpp b/src/actions/send-keys.cpp
 --- a/src/actions/send-keys.cpp
 +++ b/src/actions/send-keys.cpp
@@ -315,7 +478,7 @@ diff -ruN a/src/actions/send-keys.cpp b/src/actions/send-keys.cpp
 diff -ruN a/src/actions/window-manager.cpp b/src/actions/window-manager.cpp
 --- a/src/actions/window-manager.cpp
 +++ b/src/actions/window-manager.cpp
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,64 @@
 +/**
 + * Copyright 2011 - 2022 José Expósito <jose.exposito89@gmail.com>
 + *
@@ -342,6 +505,10 @@ diff -ruN a/src/actions/window-manager.cpp b/src/actions/window-manager.cpp
 +    this->windowSystem.sendSuperKey(this->settings.at("superKey"));
 +    return;
 +  }
++  if (this->settings.count("restoreOrMinimize") == 1) {
++    this->windowSystem.sendRestoreOrMinimize();
++    return;
++  }
 +  this->send(gesture, BEGIN);
 +}
 +
@@ -354,7 +521,8 @@ diff -ruN a/src/actions/window-manager.cpp b/src/actions/window-manager.cpp
 +}
 +
 +void WindowManager::send(const Gesture &gesture, Phase phase) const {
-+  if (this->settings.count("superKey") == 1) {
++  if (this->settings.count("superKey") == 1 ||
++      this->settings.count("restoreOrMinimize") == 1) {
 +    return;
 +  }
 +  int direction = 0;
@@ -460,11 +628,39 @@ diff -ruN a/src/gesture-controller/gesture-controller.h b/src/gesture-controller
 diff -ruN a/src/gesture-gatherer/libinput-handler.cpp b/src/gesture-gatherer/libinput-handler.cpp
 --- a/src/gesture-gatherer/libinput-handler.cpp
 +++ b/src/gesture-gatherer/libinput-handler.cpp
-@@ -87,7 +87,8 @@
+@@ -68,26 +68,31 @@
+                                : info.finishThresholdVertical;
+ 
+   double max = startThreshold + finishThreshold;
+-  double current = 0;
++  double way = 0;
+ 
+   switch (direction) {
+     case GestureDirection::UP:
+-      current = std::abs(std::min(0.0, deltaY + startThreshold));
++      way = -deltaY;
+       break;
+     case GestureDirection::DOWN:
+-      current = std::max(0.0, deltaY - startThreshold);
++      way = deltaY;
+       break;
+     case GestureDirection::LEFT:
+-      current = std::abs(std::min(0.0, deltaX + startThreshold));
++      way = -deltaX;
+       break;
+     case GestureDirection::RIGHT:
+-      current = std::max(0.0, deltaX - startThreshold);
++      way = deltaX;
+       break;
+     default:
        break;
    }
  
 -  return std::min((current * 100) / max, 100.0);
++  // (TRACT) less than 0 when the fingers are on the other side of the place
++  // where they began, for the actions that repeat
++  const double current = way < 0 ? way : std::max(0.0, way - startThreshold);
++
 +  // (TRACT) more than 100 when the fingers go on, for the actions that repeat
 +  return (current * 100) / max;
  }
@@ -485,7 +681,7 @@ diff -ruN a/src/window-system/window-system.h b/src/window-system/window-system.
     * Returns the window class name.
     * The class name is not the title of the window, it is the unique name the
     * application has. For example, Chrome's class name is "Google-chrome".
-@@ -167,6 +172,13 @@
+@@ -167,6 +172,19 @@
    virtual void showDesktop(bool show) const = 0;
  
    /**
@@ -494,6 +690,12 @@ diff -ruN a/src/window-system/window-system.h b/src/window-system/window-system.
 +   */
 +  virtual void sendGesture(int direction, int phase, int way) const = 0;
 +  virtual void sendSuperKey(const std::string &key) const = 0;
++
++  /**
++   * (TRACT) Restore the active window when it is maximized or tiled, else
++   * minimize it.
++   */
++  virtual void sendRestoreOrMinimize() const = 0;
 +
 +  /**
     * @returns If the desktop is being shown.
@@ -515,7 +717,20 @@ diff -ruN a/src/window-system/x11.cpp b/src/window-system/x11.cpp
  std::string X11::getWindowClassName(const WindowT &window) const {
    std::string className;
  
-@@ -685,6 +691,21 @@
+@@ -351,9 +357,10 @@
+     return;
+   }
+ 
+-  // Minimize the window
++  // Minimize the window. The second value says that it was a gesture: in its
++  // list of windows, xfwm4 minimizes the selected one instead
+   this->sendEvent(XDefaultRootWindow(this->display), x11Window.window,
+-                  "WM_CHANGE_STATE", {IconicState});
++                  "WM_CHANGE_STATE", {IconicState, 7UL});
+ }
+ 
+ Rectangle X11::minimizeWindowIconSize(const WindowT &window) const {
+@@ -685,6 +692,23 @@
    return toDestop;
  }
  
@@ -534,6 +749,8 @@ diff -ruN a/src/window-system/x11.cpp b/src/window-system/x11.cpp
 +  }
 +}
 +
++void X11::sendRestoreOrMinimize() const { this->sendGesture(6, 0, 0); }
++
  void X11::showDesktop(bool show) const {
    Window rootWindow = XDefaultRootWindow(this->display);
    this->sendEvent(rootWindow, rootWindow, "_NET_SHOWING_DESKTOP",
@@ -548,12 +765,13 @@ diff -ruN a/src/window-system/x11.h b/src/window-system/x11.h
  
    std::string getWindowClassName(const WindowT &window) const override;
    Rectangle getWindowSize(const WindowT &window) const override;
-@@ -72,6 +73,8 @@
+@@ -72,6 +73,9 @@
    Rectangle getDesktopWorkarea() const override;
    void changeDesktop(ActionDirection direction, bool cyclic) const override;
    void showDesktop(bool show) const override;
 +  void sendGesture(int direction, int phase, int way) const override;
 +  void sendSuperKey(const std::string &key) const override;
++  void sendRestoreOrMinimize() const override;
    bool isShowingDesktop() const override;
  
    std::unique_ptr<CairoSurface> createCairoSurface() const override;
