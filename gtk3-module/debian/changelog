@@ -1,3 +1,10 @@
+xfce-lite-tweaks (0.3.12) resolute; urgency=medium
+
+  * After a menu was closed by a tap on the button which had opened it, the next click of the mouse works too: our
+    grab stayed when the finger was lifted, and took that click (antibody menu-click-through).
+
+ -- local <local@localhost>  Sat, 02 Jan 2027 02:40:00 +0900
+
 xfce-lite-tweaks (0.3.11) resolute; urgency=medium
 
   * Only a gap of up to 16 pixels between two buttons of a header bar goes to the nearer one. A wider one,
