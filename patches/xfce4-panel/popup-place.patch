@@ -1,0 +1,81 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: LGPL-2.1+, that of libxfce4panel
+Description: A popup of a panel plugin comes up beside the panel
+ When the panel was hidden before, the place noted for the plugin is the old one outside the screen, and the popup came
+ at the top of the screen. The place is asked from the X server (antibody panel-popup-place).
+Forwarded: no
+
+diff -ruN a/libxfce4panel/xfce-panel-plugin.c b/libxfce4panel/xfce-panel-plugin.c
+--- a/libxfce4panel/xfce-panel-plugin.c	2027-01-01 16:20:19.304543844 +0000
++++ b/libxfce4panel/xfce-panel-plugin.c	2027-01-01 16:20:19.322875928 +0000
+@@ -2547,6 +2547,46 @@
+ 
+ 
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++
++
+ /**
+  * xfce_panel_plugin_position_widget:
+  * @plugin        : an #XfcePanelPlugin.
+@@ -2628,10 +2668,19 @@
+   plug = gtk_widget_get_ancestor (attach_widget, GTK_TYPE_PLUG);
+   if (plug != NULL)
+     {
+-      gdk_window_get_geometry (gtk_plug_get_socket_window (GTK_PLUG (plug)),
+-                               &px, &py, NULL, NULL);
+-      *x += px;
+-      *y += py;
++      /* asked from the X server: the place that GTK has noted for the plug is the one from before the panel
++       * was shown again, and a popup would come at the top of the screen (antibody panel-popup-place) */
++      if (!antibody_disabled ("panel-popup-place"))
++        {
++          gdk_window_get_origin (gtk_widget_get_window (plug), x, y);
++        }
++      else
++        {
++          gdk_window_get_geometry (gtk_plug_get_socket_window (GTK_PLUG (plug)),
++                                   &px, &py, NULL, NULL);
++          *x += px;
++          *y += py;
++        }
+     }
+ #endif
+ 

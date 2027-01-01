@@ -1,0 +1,165 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of docklike
+Description: The window list stays at its place while the panel hides
+ When a window came or went while the list was open and the panel had hidden itself, the list jumped to another edge of
+ the screen. When the window chosen in the list was full screen, or the only one of the list and on another workspace,
+ the list came up again in the corner of the screen: it closes now (antibody dock-list-stays). Needs the patches before it.
+Forwarded: no
+
+diff -ruN -x '*.orig' -x '*.rej' a/src/GroupMenu.cpp b/src/GroupMenu.cpp
+--- a/src/GroupMenu.cpp	2027-01-01 17:27:36.186117954 +0000
++++ b/src/GroupMenu.cpp	2027-01-01 17:27:36.214326541 +0000
+@@ -22,7 +22,9 @@
+ 
+ #include "Group.hpp"
+ #include "GroupMenu.hpp"
++#include "Antibody.hpp"
+ #include "GroupMenuItem.hpp"
++#include "GroupWindow.hpp"
+ #include "Plugin.hpp"
+ 
+ static GtkWidget*
+@@ -145,11 +147,86 @@
+ 		mPopupIdle.start();
+ }
+ 
++// Antibody dock-list-stays: when a window comes or goes while the list is open, the panel may have hidden itself
++// already. It is outside the screen then, and a list placed beside it would jump to another edge of the screen:
++// it stays where it is, with the side towards the panel and its middle.
++bool GroupMenu::panelAway()
++{
++#ifdef ENABLE_X11
++	GdkWindow* button = gtk_widget_get_window(mGroup->mButton);
++	gint ox, oy;
++
++	if (button == nullptr || !GDK_IS_X11_WINDOW(button) || antibody_disabled("dock-list-stays"))
++		return false;
++	gdk_window_get_origin(button, &ox, &oy);
++	return ox <= -5000 || oy <= -5000;
++#else
++	return false;
++#endif
++}
++
++// The choice of this window ends the list: a full screen window takes the place of the panel, and the only window of a
++// list goes out of it and back when the workspace changes
++bool GroupMenu::endsWith(GroupWindow* window)
++{
++	XfwWorkspace* workspace = xfw_window_get_workspace(window->mXfwWindow);
++
++	if (antibody_disabled("dock-list-stays"))
++		return false;
++	return window->getState(XFW_WINDOW_STATE_FULLSCREEN) ||
++		(mGroup->mWindowsCount == 1 && workspace != nullptr &&
++			!(xfw_workspace_get_state(workspace) & XFW_WORKSPACE_STATE_ACTIVE));
++}
++
++bool GroupMenu::keepPosition()
++{
++#ifdef ENABLE_X11
++	GtkRequisition size;
++	GdkRectangle area;
++	gint x, y, w, h;
++
++	if (!panelAway())
++		return false;
++
++	gtk_window_get_position(GTK_WINDOW(mWindow), &x, &y);
++	gdk_window_get_geometry(gtk_widget_get_window(mWindow), nullptr, nullptr, &w, &h);
++	gtk_widget_get_preferred_size(mWindow, &size, nullptr);
++	gdk_monitor_get_geometry(gdk_display_get_monitor_at_point(gtk_widget_get_display(mWindow), x + w / 2, y + h / 2), &area);
++	if (xfce_panel_plugin_get_mode(Plugin::mXfPlugin) == XFCE_PANEL_PLUGIN_MODE_HORIZONTAL)
++	{
++		x += (w - size.width) / 2;
++		if (y + h / 2 > area.y + area.height / 2)
++			y += h - size.height;
++	}
++	else
++	{
++		y += (h - size.height) / 2;
++		if (x + w / 2 > area.x + area.width / 2)
++			x += w - size.width;
++	}
++	x = MAX(area.x, MIN(x, area.x + area.width - size.width));
++	y = MAX(area.y, MIN(y, area.y + area.height - size.height));
++	gtk_window_move(GTK_WINDOW(mWindow), x, y);
++	return true;
++#else
++	return false;
++#endif
++}
++
+ void GroupMenu::popup()
+ {
+ 	if (mGroup->mWindowsCount >= (Settings::noWindowsListIfSingle ? 2 : 1))
+ 	{
+ 		gint wx, wy;
++
++		// Choosing the only window of a list takes it out of the list and back when the workspace changes, which hides the
++		// list. If the panel has hidden itself for it, as for a full screen window, the list is over: shown again it
++		// would come up in the corner of the screen
++		if (!gtk_widget_get_visible(mWindow) && panelAway())
++		{
++			hide();
++			return;
++		}
+ 		mVisible = true;
+ 
+ 		updateOrientation();
+@@ -163,8 +240,11 @@
+ 			gtk_window_resize(GTK_WINDOW(mWindow), 1, 1);
+ 		}
+ 
+-		xfce_panel_plugin_position_widget(Plugin::mXfPlugin, mWindow, mGroup->mButton, &wx, &wy);
+-		updatePosition(wx, wy);
++		if (!keepPosition())
++		{
++			xfce_panel_plugin_position_widget(Plugin::mXfPlugin, mWindow, mGroup->mButton, &wx, &wy);
++			updatePosition(wx, wy);
++		}
+ 		gtk_widget_show(mWindow);
+ 	}
+ }
+diff -ruN -x '*.orig' -x '*.rej' a/src/GroupMenu.hpp b/src/GroupMenu.hpp
+--- a/src/GroupMenu.hpp	2027-01-01 17:27:36.186238055 +0000
++++ b/src/GroupMenu.hpp	2027-01-01 17:27:36.210615302 +0000
+@@ -27,6 +27,7 @@
+ 
+ class Group;
+ class GroupMenuItem;
++class GroupWindow;
+ 
+ class GroupMenu
+ {
+@@ -38,6 +39,9 @@
+ 	void remove(GroupMenuItem* menuItem);
+ 
+ 	void popup();
++	bool keepPosition();
++	bool panelAway();
++	bool endsWith(GroupWindow* window);
+ 	void updateOrientation();
+ 	void updatePosition(gint wx, gint wy);
+ 	void hide();
+diff -ruN -x '*.orig' -x '*.rej' a/src/GroupMenuItem.cpp b/src/GroupMenuItem.cpp
+--- a/src/GroupMenuItem.cpp	2027-01-01 17:27:36.186220583 +0000
++++ b/src/GroupMenuItem.cpp	2027-01-01 17:27:36.202598842 +0000
+@@ -170,8 +170,18 @@
+ 		G_CALLBACK(+[](GtkWidget* widget, GdkEventButton* event, GroupMenuItem* me) {
+ 			if (event->button == GDK_BUTTON_PRIMARY)
+ 			{
++				Group* group = me->mGroupWindow->mGroup;
++				bool over = group->mGroupMenu.endsWith(me->mGroupWindow);
++
+ 				peekWindowEnd();
+ 				me->mGroupWindow->activate((event)->time);
++				if (over)
++				{
++					group->mLeaveTimeout.stop();
++					group->mMenuShowTimeout.stop();
++					group->mGroupMenu.mMouseHover = false;
++					group->mGroupMenu.hide();
++				}
+ 			}
+ 			else if (event->button == GDK_BUTTON_SECONDARY)
+ 			{
