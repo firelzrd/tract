@@ -1,0 +1,2951 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Description: Minimized windows, workspaces and keys in the list of windows; the chosen window shines
+ Minimized windows are shown live in the list, in a row of their own or among the others (minimized_apart), and while
+ Alt+Tab is held. The gestures that restore or minimize work in the list on the selected window. A window dragged in
+ the list goes to another monitor or, by the row of workspaces that comes up, to another workspace. The list takes the
+ whole keyboard, also from a program that holds it. Pictures stay live while the fingers rest. A workspace comes back
+ with the window that was active last. The window chosen with Alt+Tab shines shortly (antibody switch-glow).
+ Needs zzzz-overview-live-and-gestures.patch.
+Forwarded: no
+
+diff --git a/defaults/defaults b/defaults/defaults
+index 53c57cb..ac4ca8e 100644
+--- a/defaults/defaults
++++ b/defaults/defaults
+@@ -40,6 +40,8 @@ raise_on_click=true
+ raise_on_focus=false
+ raise_with_any_button=true
+ repeat_urgent_blink=false
++live_minimized=true
++minimized_apart=true
+ resize_margin=14
+ resize_opacity=100
+ restore_on_move=true
+diff --git a/po/ja.po b/po/ja.po
+index 39172c5..914c4c0 100644
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -585,6 +585,12 @@ msgstr "配置(_P)"
+ msgid "_Enable display compositing"
+ msgstr "コンポジット処理を有効にする(_E)"
+ 
++msgid "Show minimized windows in a _row of their own in the list of windows"
++msgstr "ウィンドウの一覧で、最小化したウィンドウを下に分けて並べる(_R)"
++
++msgid "Show minimized windows _live in the list of windows"
++msgstr "ウィンドウの一覧で、最小化したウィンドウもリアルタイムに表示する(_L)"
++
+ #: settings-dialogs/xfwm4-tweaks-dialog.glade:917
+ msgid "Display _fullscreen overlay windows directly"
+ msgstr "全画面オーバーレイウィンドウを直接表示する(_F)"
+diff --git a/settings-dialogs/tweaks-settings.c b/settings-dialogs/tweaks-settings.c
+index 785b62e..8e90de8 100644
+--- a/settings-dialogs/tweaks-settings.c
++++ b/settings-dialogs/tweaks-settings.c
+@@ -338,6 +338,8 @@ wm_tweaks_dialog_configure_widgets (GtkBuilder *builder)
+ 
+     GtkWidget *unredirect_overlays_check = GTK_WIDGET (gtk_builder_get_object (builder, "unredirect_overlays_check"));
+     GtkWidget *cycle_preview_check = GTK_WIDGET (gtk_builder_get_object (builder, "cycle_preview_check"));
++    GtkWidget *live_minimized_check = GTK_WIDGET (gtk_builder_get_object (builder, "live_minimized_check"));
++    GtkWidget *minimized_apart_check = GTK_WIDGET (gtk_builder_get_object (builder, "minimized_apart_check"));
+     GtkWidget *show_frame_shadow_check = GTK_WIDGET (gtk_builder_get_object (builder, "show_frame_shadow_check"));
+     GtkWidget *show_popup_shadow_check = GTK_WIDGET (gtk_builder_get_object (builder, "show_popup_shadow_check"));
+     GtkWidget *show_dock_shadow_check = GTK_WIDGET (gtk_builder_get_object (builder, "show_dock_shadow_check"));
+@@ -617,6 +619,14 @@ wm_tweaks_dialog_configure_widgets (GtkBuilder *builder)
+                             "/general/cycle_preview",
+                             G_TYPE_BOOLEAN,
+                             (GObject *)cycle_preview_check, "active");
++    xfconf_g_property_bind (xfwm4_channel,
++                            "/general/live_minimized",
++                            G_TYPE_BOOLEAN,
++                            (GObject *)live_minimized_check, "active");
++    xfconf_g_property_bind (xfwm4_channel,
++                            "/general/minimized_apart",
++                            G_TYPE_BOOLEAN,
++                            (GObject *)minimized_apart_check, "active");
+     xfconf_g_property_bind (xfwm4_channel,
+                             "/general/show_frame_shadow",
+                             G_TYPE_BOOLEAN,
+diff --git a/settings-dialogs/xfwm4-tweaks-dialog.glade b/settings-dialogs/xfwm4-tweaks-dialog.glade
+index cb41829..741943f 100644
+--- a/settings-dialogs/xfwm4-tweaks-dialog.glade
++++ b/settings-dialogs/xfwm4-tweaks-dialog.glade
+@@ -1079,6 +1079,38 @@ when switching via keyboard shortcuts</property>
+                                     <property name="position">2</property>
+                                   </packing>
+                                 </child>
++                                <child>
++                                  <object class="GtkCheckButton" id="live_minimized_check">
++                                    <property name="label" translatable="yes">Show minimized windows _live in the list of windows</property>
++                                    <property name="use_action_appearance">False</property>
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">True</property>
++                                    <property name="receives_default">False</property>
++                                    <property name="use_underline">True</property>
++                                    <property name="draw_indicator">True</property>
++                                  </object>
++                                  <packing>
++                                    <property name="expand">False</property>
++                                    <property name="fill">True</property>
++                                    <property name="position">3</property>
++                                  </packing>
++                                </child>
++                                <child>
++                                  <object class="GtkCheckButton" id="minimized_apart_check">
++                                    <property name="label" translatable="yes">Show minimized windows in a _row of their own in the list of windows</property>
++                                    <property name="use_action_appearance">False</property>
++                                    <property name="visible">True</property>
++                                    <property name="can_focus">True</property>
++                                    <property name="receives_default">False</property>
++                                    <property name="use_underline">True</property>
++                                    <property name="draw_indicator">True</property>
++                                  </object>
++                                  <packing>
++                                    <property name="expand">False</property>
++                                    <property name="fill">True</property>
++                                    <property name="position">4</property>
++                                  </packing>
++                                </child>
+                                 <child>
+                                   <object class="GtkCheckButton" id="show_popup_shadow_check">
+                                     <property name="label" translatable="yes">Show shadows under pop_up windows</property>
+@@ -1092,7 +1124,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">True</property>
+-                                    <property name="position">3</property>
++                                    <property name="position">5</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1108,7 +1140,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">True</property>
+-                                    <property name="position">4</property>
++                                    <property name="position">6</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1124,7 +1156,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">True</property>
+-                                    <property name="position">5</property>
++                                    <property name="position">7</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1140,7 +1172,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">True</property>
+-                                    <property name="position">6</property>
++                                    <property name="position">8</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1156,7 +1188,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">True</property>
+-                                    <property name="position">7</property>
++                                    <property name="position">9</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1171,7 +1203,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">True</property>
+-                                    <property name="position">8</property>
++                                    <property name="position">10</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1232,7 +1264,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">9</property>
++                                    <property name="position">11</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1247,7 +1279,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">10</property>
++                                    <property name="position">12</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1308,7 +1340,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">11</property>
++                                    <property name="position">13</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1323,7 +1355,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">12</property>
++                                    <property name="position">14</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1384,7 +1416,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">13</property>
++                                    <property name="position">15</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1399,7 +1431,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">14</property>
++                                    <property name="position">16</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1460,7 +1492,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">15</property>
++                                    <property name="position">17</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1475,7 +1507,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">16</property>
++                                    <property name="position">18</property>
+                                   </packing>
+                                 </child>
+                                 <child>
+@@ -1536,7 +1568,7 @@ when switching via keyboard shortcuts</property>
+                                   <packing>
+                                     <property name="expand">False</property>
+                                     <property name="fill">False</property>
+-                                    <property name="position">17</property>
++                                    <property name="position">19</property>
+                                   </packing>
+                                 </child>
+                               </object>
+diff --git a/src/client.c b/src/client.c
+index 7a8933d..842ed34 100644
+--- a/src/client.c
++++ b/src/client.c
+@@ -2804,6 +2804,8 @@ clientSetWorkspaceSingle (Client *c, guint ws)
+     {
+         TRACE ("setting client \"%s\" (0x%lx) to current_ws %d", c->name, c->window, ws);
+         c->win_workspace = ws;
++        /* it was the last active window of the other workspace, not of this one */
++        FLAG_UNSET (c->xfwm_flags, XFWM_FLAG_FOCUS);
+         if (FLAG_TEST (c->flags, CLIENT_FLAG_STICKY))
+         {
+             setHint (display_info, c->window, NET_WM_DESKTOP, (unsigned long) ALL_WORKSPACES);
+@@ -2874,6 +2876,7 @@ clientShowSingle (Client *c, gboolean deiconify)
+         /* Should we map the window if it is visible? */
+         return;
+     }
++    c->previewed = FALSE;       /* it stays mapped, as any other window */
+ 
+     screen_info = c->screen_info;
+     display_info = screen_info->display_info;
+@@ -4118,6 +4121,76 @@ moveToMonitorPropertiesComp (const MoveToMonitorProperties *a, const MoveToMonit
+     }
+ }
+ 
++/* Antibody window-overview: a window goes to the same place of another monitor, with its dialogs; both monitors are
++ * given in pixels of the screen. One that is larger than the space there gets as large as that. */
++void
++clientMoveBetweenMonitors (Client *c, GdkRectangle *from, GdkRectangle *to)
++{
++    ScreenInfo *screen_info = c->screen_info;
++    GdkRectangle old = *from, new = *to;
++    GList *list, *li;
++
++    geometryMaxSpace (screen_info, &old);
++    geometryMaxSpace (screen_info, &new);
++    list = clientListTransient (c);
++    for (li = list; li; li = g_list_next (li))
++    {
++        Client *c2 = (Client *) li->data;
++        GdkRectangle *saved = &c2->saved_geometry;
++        gint x, y, left, top, width, height;
++        gdouble way_x, way_y;
++
++        x = frameExtentX (c2) + frameExtentWidth (c2) / 2;
++        y = frameExtentY (c2) + frameExtentHeight (c2) / 2;
++        if (c2 != c && (x < from->x || x >= from->x + from->width || y < from->y || y >= from->y + from->height))
++        {
++            continue;       /* a dialog that is somewhere else stays there */
++        }
++        if (FLAG_TEST (c2->flags, CLIENT_FLAG_RESTORE_SIZE_POS))
++        {
++            saved->x = new.x + (gint) ((gdouble) (saved->x - old.x) * new.width / old.width + 0.5);
++            saved->y = new.y + (gint) ((gdouble) (saved->y - old.y) * new.height / old.height + 0.5);
++        }
++        if (FLAG_TEST (c2->flags, CLIENT_FLAG_FULLSCREEN | CLIENT_FLAG_MAXIMIZED) || c2->tile_mode != TILE_NONE)
++        {
++            /* its middle decides which monitor it fills */
++            c2->x += to->x + to->width / 2 - x;
++            c2->y += to->y + to->height / 2 - y;
++            if (FLAG_TEST (c2->flags, CLIENT_FLAG_FULLSCREEN))
++            {
++                clientUpdateFullscreenSize (c2);
++            }
++            else if (FLAG_TEST (c2->flags, CLIENT_FLAG_MAXIMIZED))
++            {
++                clientUpdateMaximizeSize (c2);
++            }
++            else
++            {
++                clientUpdateTileSize (c2);
++            }
++            continue;
++        }
++        /* as far between the two sides as it was; what is around the window belongs to it */
++        left = c2->x - frameExtentX (c2);
++        top = c2->y - frameExtentY (c2);
++        width = frameExtentWidth (c2);
++        height = frameExtentHeight (c2);
++        way_x = old.width > width ? CLAMP ((gdouble) (frameExtentX (c2) - old.x) / (old.width - width), 0.0, 1.0) : 0.5;
++        way_y = old.height > height ? CLAMP ((gdouble) (frameExtentY (c2) - old.y) / (old.height - height), 0.0, 1.0) : 0.5;
++        if (FLAG_TEST (c2->xfwm_flags, XFWM_FLAG_IS_RESIZABLE) && !FLAG_TEST (c2->flags, CLIENT_FLAG_SHADED))
++        {
++            c2->width = clientCheckWidth (c2, c2->width - MAX (0, width - new.width), FALSE);
++            c2->height = clientCheckHeight (c2, c2->height - MAX (0, height - new.height), FALSE);
++            width = frameExtentWidth (c2);
++            height = frameExtentHeight (c2);
++        }
++        c2->x = new.x + left + (gint) (way_x * MAX (0, new.width - width) + 0.5);
++        c2->y = new.y + top + (gint) (way_y * MAX (0, new.height - height) + 0.5);
++        clientReconfigure (c2, CFG_FORCE_REDRAW);
++    }
++    g_list_free (list);
++}
++
+ static void
+ clientMoveToMonitor (Client *c, GdkMonitor *current_monitor, GdkMonitor *target_monitor)
+ {
+@@ -4467,6 +4540,8 @@ clientUpdateAllOpacity (ScreenInfo *screen_info)
+ static Client *peek_target = NULL;
+ static Window peek_requester = None;
+ static gboolean peek_raised = FALSE;
++
++#define PREVIEW_SETTLE          400     /* ms, for a window to draw itself again */
+ static gboolean peek_cycling = FALSE;   /* Antibody alt-tab-peek: not for the dock now */
+ 
+ static gboolean
+@@ -4511,7 +4586,7 @@ clientPeekShow (ScreenInfo *screen_info, Client *target, Window requester)
+     {
+         compositorPeekRaise (screen_info->display_info, old->frame, FALSE);
+     }
+-    peek_raised = target != NULL && FLAG_TEST (target->xfwm_flags, XFWM_FLAG_VISIBLE);
++    peek_raised = target != NULL && (FLAG_TEST (target->xfwm_flags, XFWM_FLAG_VISIBLE) || clientPeekDrawn (target));
+     if (peek_raised)
+     {
+         compositorPeekRaise (screen_info->display_info, target->frame, TRUE);
+@@ -4535,7 +4610,8 @@ clientPeek (ScreenInfo *screen_info, Client *target, Window requester)
+ 
+ /*
+  * Antibody alt-tab-peek: the same for the window that is selected while the windows are
+- * cycled through. A window that is minimized or on another workspace cannot be drawn: the
++ * cycled through. A window that is on another workspace, or minimized and without a preview
++ * (see clientCyclePreviews), cannot be drawn: the
+  * others are almost transparent all the same, and the caller draws a frame at its place.
+  */
+ gboolean
+@@ -4547,8 +4623,70 @@ clientCyclePeekWanted (ScreenInfo *screen_info)
+ void
+ clientCyclePeek (ScreenInfo *screen_info, Client *target)
+ {
++    Client *c;
++    guint i;
++
+     peek_cycling = target != NULL;
++    for (c = screen_info->clients, i = 0; c && i < screen_info->client_count; c = c->next, i++)
++    {
++        guint32 flag = c == target && clientPeekDrawn (c) ? 0 : OPACITY_OVERVIEW;
++
++        if (target != NULL && c->previewed && FLAG_TEST (c->opacity_flags, OPACITY_OVERVIEW) != flag)
++        {
++            clientSetOpacity (c, c->opacity, OPACITY_OVERVIEW, flag);
++        }
++        else if (target == NULL && c->previewed)
++        {
++            clientOverviewPreview (c, FALSE, clientPeekDrawn (c));
++        }
++        if (target == NULL && FLAG_TEST (c->opacity_flags, OPACITY_OVERVIEW))
++        {
++            clientSetOpacity (c, c->opacity, OPACITY_OVERVIEW, 0);
++        }
++    }
+     clientPeekShow (screen_info, target, None);
++    if (target != NULL && !peek_raised && clientPeekDrawn (target))
++    {
++        peek_raised = TRUE;
++        compositorPeekRaise (screen_info->display_info, target->frame, TRUE);
++    }
++}
++
++/*
++ * Antibody alt-tab-peek: the minimized windows of the list are mapped as for the overview, for their programs
++ * to draw them (setting live_minimized). All of them and until the end: a window that is unmapped meanwhile is
++ * taken out of the list, and what was drawn before it is selected is there at once.
++ */
++void
++clientCyclePreviews (ScreenInfo *screen_info, GList *list)
++{
++    for (; screen_info->params->live_minimized && list; list = g_list_next (list))
++    {
++        Client *c = (Client *) list->data;
++
++        if (c->screen_info == screen_info &&
++            (c->win_workspace == screen_info->current_ws || FLAG_TEST (c->flags, CLIENT_FLAG_STICKY)))
++        {
++            clientOverviewPreview (c, TRUE, FALSE);
++        }
++    }
++}
++
++/* Antibody switch-glow: shows by a short light around it which window has been switched to */
++void
++clientSwitchGlow (Client *c)
++{
++    if (!antibody_disabled ("switch-glow"))
++    {
++        compositorGlow (c);
++    }
++}
++
++/* Whether the program of a minimized window has had the time to draw it since it was mapped for a preview */
++gboolean
++clientPeekDrawn (Client *c)
++{
++    return c->previewed && g_get_monotonic_time () - c->preview_time >= PREVIEW_SETTLE * 1000;
+ }
+ 
+ /* Antibody window-overview: while it is shown, the windows are not drawn at their places */
+@@ -4581,6 +4719,55 @@ clientOverviewHide (ScreenInfo *screen_info, OverviewHide hide)
+     }
+ }
+ 
++/*
++ * Antibody window-overview: a minimized window is mapped while the overview is shown, and drawn only there,
++ * so that its program draws it. It counts as minimized all the time (XFWM_FLAG_VISIBLE, WM_STATE); only
++ * _NET_WM_STATE_HIDDEN is taken away meanwhile, as browsers do not draw with it. drawn: the program has had
++ * the time to draw, what is there now may replace the picture from before.
++ */
++void
++clientOverviewPreview (Client *c, gboolean preview, gboolean drawn)
++{
++    DisplayInfo *display_info = c->screen_info->display_info;
++
++    if (preview == c->previewed ||
++        (preview && (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) || !FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED))))
++    {
++        return;
++    }
++    c->previewed = preview;
++    if (preview)
++    {
++        c->preview_time = g_get_monotonic_time ();
++        if (!FLAG_TEST (c->opacity_flags, OPACITY_OVERVIEW))
++        {
++            clientSetOpacity (c, c->opacity, OPACITY_OVERVIEW, OPACITY_OVERVIEW);
++        }
++        clientSetNetState (c);
++        myDisplayErrorTrapPush (display_info);
++        XMapWindow (display_info->dpy, c->frame);
++        if (!FLAG_TEST (c->flags, CLIENT_FLAG_SHADED))
++        {
++            XMapWindow (display_info->dpy, c->window);
++        }
++        myDisplayErrorTrapPopIgnored (display_info);
++    }
++    else
++    {
++        if (!FLAG_TEST (c->flags, CLIENT_FLAG_SHADED))
++        {
++            c->ignore_unmap++;
++        }
++        /* at once, or it would be seen until the event comes */
++        compositorForgetWindow (c->screen_info, c->frame, !drawn);
++        myDisplayErrorTrapPush (display_info);
++        XUnmapWindow (display_info->dpy, c->frame);
++        XUnmapWindow (display_info->dpy, c->window);
++        myDisplayErrorTrapPopIgnored (display_info);
++        clientSetNetState (c);
++    }
++}
++
+ /* The windows that "show desktop" hides, see clientToggleShowDesktop */
+ gboolean
+ clientHidesForDesktop (Client *c)
+diff --git a/src/client.h b/src/client.h
+index 44725a6..f9b1ca1 100644
+--- a/src/client.h
++++ b/src/client.h
+@@ -321,6 +321,8 @@ struct _Client
+     unsigned long serial;
+     unsigned long initial_layer;
+     unsigned int ignore_unmap;
++    gint64 preview_time;        /* since when */
++    gboolean previewed;         /* Antibody window-overview: minimized, but mapped, seen only in the overview */
+     Atom type_atom;
+     Visual *visual;
+     XSizeHints *size;
+@@ -501,6 +503,9 @@ gboolean                 clientToggleMaximizedAtPoint           (Client *,
+                                                                  gint,
+                                                                  int,
+                                                                  gboolean);
++void                     clientMoveBetweenMonitors              (Client *,
++                                                                 GdkRectangle *,
++                                                                 GdkRectangle *);
+ gboolean                 clientMoveToMonitorByDirectionPossible (Client *,
+                                                                  gint);
+ void                     clientMoveToMonitorByDirection         (Client *,
+@@ -527,9 +532,16 @@ gboolean                 clientCyclePeekWanted                  (ScreenInfo *);
+ void                     clientCyclePeek                        (ScreenInfo *,
+                                                                  Client *);
+ gboolean                 clientOverviewWanted                   (ScreenInfo *);
++void                     clientOverviewPreview                  (Client *,
++                                                                 gboolean,
++                                                                 gboolean);
+ void                     clientOverviewHide                     (ScreenInfo *,
+                                                                  OverviewHide);
+ gboolean                 clientHidesForDesktop                  (Client *);
++void                     clientCyclePreviews                    (ScreenInfo *,
++                                                                 GList *);
++void                     clientSwitchGlow                       (Client *);
++gboolean                 clientPeekDrawn                        (Client *);
+ void                     clientPeekWindowGone                   (DisplayInfo *,
+                                                                  Window);
+ void                     clientSetOpacity                       (Client *,
+diff --git a/src/compositor.c b/src/compositor.c
+index 60ac134..6fc904d 100644
+--- a/src/compositor.c
++++ b/src/compositor.c
+@@ -146,6 +146,7 @@ struct _CWindow
+ #endif /* HAVE_NAME_WINDOW_PIXMAP */
+     Picture picture;
+     Picture saved_picture;
++    gboolean keep_saved;        /* Antibody window-overview: what is drawn now is not worth keeping */
+     Picture shadow;
+     Picture alphaPict;
+     Picture alphaBorderPict;
+@@ -897,11 +898,21 @@ free_win_data (CWindow *cw, gboolean delete)
+     }
+     else
+     {
+-        if (cw->saved_picture)
++        if (cw->saved_picture && (cw->keep_saved || cw->picture == None))
+         {
+-            XRenderFreePicture (display_info->dpy, cw->saved_picture);
++            if (cw->picture)
++            {
++                XRenderFreePicture (display_info->dpy, cw->picture);
++            }
++        }
++        else
++        {
++            if (cw->saved_picture)
++            {
++                XRenderFreePicture (display_info->dpy, cw->saved_picture);
++            }
++            cw->saved_picture = cw->picture;
+         }
+-        cw->saved_picture = cw->picture;
+         cw->picture = None;
+     }
+     myDisplayErrorTrapPopIgnored (display_info);
+@@ -2400,6 +2411,227 @@ is_region_empty (Display *dpy, XserverRegion region)
+     return (nrects == 0 || bounds.width == 0 || bounds.height == 0);
+ }
+ 
++/*
++ * Antibody switch-glow: a window that has been switched to shines for a moment around its border, outside of it
++ * only. A window that fills the screen shines inside of its border. The light is drawn with the window, from eight
++ * pictures: four corners, and four edges that are repeated.
++ */
++static void add_damage (ScreenInfo *screen_info, XserverRegion damage);
++
++#define GLOW_TIME               420     /* ms */
++#define GLOW_SIZE               30      /* px, how far it reaches */
++#define GLOW_CORNER             9       /* px, the radius of the corners of the windows */
++#define GLOW_STRENGTH           0.95
++
++static Window glow_window = None;       /* the frame */
++static ScreenInfo *glow_screen = NULL;
++static guint glow_id = 0;
++static gint64 glow_start = 0;
++static gdouble glow_color[3];
++static XRectangle glow_rect;            /* the window as it is seen, without the light */
++static gint glow_size = 0, glow_radius = 0;
++static gboolean glow_inside = FALSE;
++static Picture glow_masks[5];           /* all corners; the edges: left, right, top, bottom */
++
++static Picture
++glow_mask (ScreenInfo *screen_info, gint side)
++{
++    Display *dpy = screen_info->display_info->dpy;
++    gint n = glow_size + glow_radius;
++    gint w = side == 0 ? 2 * n : (side <= 2 ? glow_size : 1);
++    gint h = side == 0 ? 2 * n : (side >= 3 ? glow_size : 1);
++    XRenderPictureAttributes pa;
++    XImage *image;
++    Pixmap pixmap;
++    Picture picture;
++    GC gc;
++    gint x, y;
++
++    image = XCreateImage (dpy, DefaultVisual (dpy, screen_info->screen), 8, ZPixmap, 0, NULL, w, h, 8, 0);
++    if (image == NULL)
++    {
++        return None;
++    }
++    image->data = malloc (image->bytes_per_line * h);
++    for (y = 0; y < h; y++)
++    {
++        for (x = 0; x < w; x++)
++        {
++            gdouble d = 0.0;    /* from the border of the window */
++
++            switch (side)
++            {
++                case 0:
++                    d = hypot (MAX (0.0, fabs (x + 0.5 - n)), MAX (0.0, fabs (y + 0.5 - n))) - glow_radius;
++                    break;
++                case 1:
++                    d = glow_size - x - 0.5;
++                    break;
++                case 2:
++                    d = x + 0.5;
++                    break;
++                case 3:
++                    d = glow_size - y - 0.5;
++                    break;
++                default:
++                    d = y + 0.5;
++                    break;
++            }
++            d = d < 0.0 || d >= glow_size ? 0.0 : pow (1.0 - d / glow_size, 2.2);
++            XPutPixel (image, x, y, (unsigned long) (255.0 * d));
++        }
++    }
++    pixmap = XCreatePixmap (dpy, screen_info->output, w, h, 8);
++    gc = XCreateGC (dpy, pixmap, 0, NULL);
++    XPutImage (dpy, pixmap, gc, image, 0, 0, 0, 0, w, h);
++    pa.repeat = RepeatNormal;
++    picture = XRenderCreatePicture (dpy, pixmap, XRenderFindStandardFormat (dpy, PictStandardA8),
++                                    side == 0 ? 0 : CPRepeat, &pa);
++    XFreeGC (dpy, gc);
++    XFreePixmap (dpy, pixmap);
++    XDestroyImage (image);
++
++    return picture;
++}
++
++static gdouble
++glow_alpha (void)
++{
++    gdouble t = (g_get_monotonic_time () - glow_start) / 1000.0 / GLOW_TIME;
++
++    return t >= 1.0 ? 0.0 : GLOW_STRENGTH * pow (1.0 - t, 2.5);
++}
++
++/* Where the light is, or was last */
++static void
++glow_damage (void)
++{
++    Display *dpy = glow_screen->display_info->dpy;
++    XRectangle all = glow_rect, in = glow_rect;
++    XserverRegion region, inside;
++
++    gint within = glow_inside ? glow_size : glow_radius;
++
++    if (glow_rect.width == 0)
++    {
++        return;
++    }
++    if (!glow_inside)
++    {
++        all.x -= glow_size;
++        all.y -= glow_size;
++        all.width += 2 * glow_size;
++        all.height += 2 * glow_size;
++    }
++    region = XFixesCreateRegion (dpy, &all, 1);
++    if (in.width > 2 * within && in.height > 2 * within)
++    {
++        in.x += within;
++        in.y += within;
++        in.width -= 2 * within;
++        in.height -= 2 * within;
++        inside = XFixesCreateRegion (dpy, &in, 1);
++        XFixesSubtractRegion (dpy, region, region, inside);
++        XFixesDestroyRegion (dpy, inside);
++    }
++    add_damage (glow_screen, region);
++}
++
++static void
++glow_place (CWindow *cw)
++{
++    glow_rect.x = frameExtentX (cw->c);
++    glow_rect.y = frameExtentY (cw->c);
++    glow_rect.width = frameExtentWidth (cw->c);
++    glow_rect.height = frameExtentHeight (cw->c);
++    glow_inside = FLAG_TEST (cw->c->flags, CLIENT_FLAG_FULLSCREEN) ||
++                  FLAG_TEST_ALL (cw->c->flags, CLIENT_FLAG_MAXIMIZED);
++}
++
++static void
++glow_end (void)
++{
++    gint i;
++
++    if (glow_window == None)
++    {
++        return;
++    }
++    glow_window = None;
++    for (i = 0; i < 5; i++)
++    {
++        if (glow_masks[i] != None)
++        {
++            XRenderFreePicture (glow_screen->display_info->dpy, glow_masks[i]);
++            glow_masks[i] = None;
++        }
++    }
++    if (glow_id)
++    {
++        g_source_remove (glow_id);
++        glow_id = 0;
++    }
++}
++
++static gboolean
++glow_tick (gpointer data)
++{
++    CWindow *cw = find_cwindow_in_display (glow_screen->display_info, glow_window);
++
++    glow_damage ();
++    if (cw == NULL || cw->c == NULL || glow_alpha () <= 0.0)
++    {
++        glow_id = 0;
++        glow_end ();
++        return G_SOURCE_REMOVE;
++    }
++    glow_place (cw);
++    glow_damage ();             /* it may have moved */
++    return G_SOURCE_CONTINUE;
++}
++
++/* clip: what is not covered by the windows above */
++static void
++glow_paint (CWindow *cw, Picture paint_buffer, XserverRegion clip)
++{
++    Display *dpy = glow_screen->display_info->dpy;
++    gdouble a = glow_alpha ();
++    gint s = glow_size, r = glow_radius, n = s + r, x = glow_rect.x, y = glow_rect.y, w = glow_rect.width, h = glow_rect.height;
++    XRenderColor color = { glow_color[0] * a * 0xffff, glow_color[1] * a * 0xffff, glow_color[2] * a * 0xffff, a * 0xffff };
++    Picture light, *m = glow_masks;
++
++    if (a <= 0.0 || w < 2 * r || h < 2 * r)
++    {
++        return;
++    }
++    light = XRenderCreateSolidFill (dpy, &color);
++    XFixesSetPictureClipRegion (dpy, paint_buffer, 0, 0, clip);
++    if (glow_inside)
++    {
++        XRenderComposite (dpy, PictOpOver, light, m[2], paint_buffer, 0, 0, 0, 0, x, y, s, h);
++        XRenderComposite (dpy, PictOpOver, light, m[1], paint_buffer, 0, 0, 0, 0, x + w - s, y, s, h);
++        XRenderComposite (dpy, PictOpOver, light, m[4], paint_buffer, 0, 0, 0, 0, x, y, w, s);
++        XRenderComposite (dpy, PictOpOver, light, m[3], paint_buffer, 0, 0, 0, 0, x, y + h - s, w, s);
++        XRenderFreePicture (dpy, light);
++        return;
++    }
++    XRenderComposite (dpy, PictOpOver, light, m[0], paint_buffer, 0, 0, 0, 0, x - s, y - s, n, n);
++    XRenderComposite (dpy, PictOpOver, light, m[0], paint_buffer, 0, 0, n, 0, x + w - r, y - s, n, n);
++    XRenderComposite (dpy, PictOpOver, light, m[0], paint_buffer, 0, 0, 0, n, x - s, y + h - r, n, n);
++    XRenderComposite (dpy, PictOpOver, light, m[0], paint_buffer, 0, 0, n, n, x + w - r, y + h - r, n, n);
++    if (h > 2 * r)
++    {
++        XRenderComposite (dpy, PictOpOver, light, m[1], paint_buffer, 0, 0, 0, 0, x - s, y + r, s, h - 2 * r);
++        XRenderComposite (dpy, PictOpOver, light, m[2], paint_buffer, 0, 0, 0, 0, x + w, y + r, s, h - 2 * r);
++    }
++    if (w > 2 * r)
++    {
++        XRenderComposite (dpy, PictOpOver, light, m[3], paint_buffer, 0, 0, 0, 0, x + r, y - s, w - 2 * r, s);
++        XRenderComposite (dpy, PictOpOver, light, m[4], paint_buffer, 0, 0, 0, 0, x + r, y + h, w - 2 * r, s);
++    }
++    XRenderFreePicture (dpy, light);
++}
++
+ static void
+ paint_all (ScreenInfo *screen_info, XserverRegion region, gushort buffer)
+ {
+@@ -2412,6 +2644,7 @@ paint_all (ScreenInfo *screen_info, XserverRegion region, gushort buffer)
+     gint screen_width;
+     gint screen_height;
+     CWindow *cw;
++    XserverRegion glow_clip = None;     /* what is not covered by the windows above the one that shines */
+ 
+     TRACE ("buffer %d", buffer);
+     g_return_if_fail (screen_info);
+@@ -2507,6 +2740,12 @@ paint_all (ScreenInfo *screen_info, XserverRegion region, gushort buffer)
+         {
+             cw->clientSize = client_size (cw);
+         }
++        if (cw->id == glow_window && glow_clip == None)
++        {
++            /* before its opaque part is painted, and taken out of the region */
++            glow_clip = XFixesCreateRegion (dpy, NULL, 0);
++            XFixesCopyRegion (dpy, glow_clip, paint_region);
++        }
+         if (WIN_IS_OPAQUE(cw))
+         {
+             paint_win (cw, paint_region, paint_buffer, TRUE);
+@@ -2581,6 +2820,11 @@ paint_all (ScreenInfo *screen_info, XserverRegion region, gushort buffer)
+             paint_win (cw, paint_region, paint_buffer, FALSE);
+         }
+ 
++        if (cw->id == glow_window && glow_clip != None)
++        {
++            glow_paint (cw, paint_buffer, glow_clip);
++        }
++
+         if (shadowClip)
+         {
+             XFixesDestroyRegion (dpy, shadowClip);
+@@ -2593,6 +2837,11 @@ paint_all (ScreenInfo *screen_info, XserverRegion region, gushort buffer)
+         }
+     }
+ 
++    if (glow_clip != None)
++    {
++        XFixesDestroyRegion (dpy, glow_clip);
++    }
++
+     TRACE ("copying data back to screen");
+ #ifdef HAVE_EPOXY
+     if (screen_info->use_glx)
+@@ -3415,6 +3664,7 @@ add_win (DisplayInfo *display_info, Window id, Client *c)
+ #endif
+     new->picture = None;
+     new->saved_picture = None;
++    new->keep_saved = FALSE;
+     new->alphaPict = None;
+     new->alphaBorderPict = None;
+     new->borderSize = None;
+@@ -4567,6 +4817,26 @@ compositorNameWindow (ScreenInfo *screen_info, Window id, GdkRectangle *part, Vi
+     return None;
+ }
+ 
++/*
++ * Antibody window-overview: a window is about to be unmapped, and not to be drawn any more from now on.
++ * keep: its picture from before it was mapped stays.
++ */
++void
++compositorForgetWindow (ScreenInfo *screen_info, Window id, gboolean keep)
++{
++#ifdef HAVE_COMPOSITOR
++    CWindow *cw;
++
++    if (compositorIsActive (screen_info) && (cw = find_cwindow_in_screen (screen_info, id)) != NULL &&
++        WIN_IS_VIEWABLE (cw))
++    {
++        cw->keep_saved = keep;
++        unmap_win (cw);
++        cw->keep_saved = FALSE;
++    }
++#endif /* HAVE_COMPOSITOR */
++}
++
+ /*
+  * Antibody window-overview: the picture of a window (its frame) in a size, in a new pixmap of depth
+  * 32, with its transparency. It is halved until it is less than twice as large, as one step with the
+@@ -4590,6 +4860,10 @@ compositorGetWindowThumbnail (ScreenInfo *screen_info, Window id, gint width, gi
+         return None;
+     }
+     source = cw->picture ? cw->picture : cw->saved_picture;
++    if (source == None && !WIN_IS_VIEWABLE (cw))
++    {
++        return None;            /* it has not been seen yet: nothing was kept */
++    }
+     if (source == None)
+     {
+         source = own = get_window_picture (cw);
+@@ -5176,6 +5450,7 @@ compositorUnmanageScreen (ScreenInfo *screen_info)
+     {
+         return;
+     }
++    glow_end ();
+ 
+     if (!screen_info->compositor_active)
+     {
+@@ -5535,6 +5810,63 @@ compositorPeekRaise (DisplayInfo *display_info, Window id, gboolean raise)
+ #endif /* HAVE_COMPOSITOR */
+ }
+ 
++void
++compositorGlow (Client *c)
++{
++#ifdef HAVE_COMPOSITOR
++    ScreenInfo *screen_info = c->screen_info;
++    gboolean animate = TRUE;
++    GdkRGBA color = { 0.25, 0.55, 1.0, 1.0 };
++    GtkWidgetPath *path;
++    GtkStyleContext *context;
++    CWindow *cw;
++    gint i, scale;
++
++    if (!compositorIsUsable (screen_info->display_info))
++    {
++        return;
++    }
++    g_object_get (gtk_settings_get_for_screen (screen_info->gscr), "gtk-enable-animations", &animate, NULL);
++    cw = find_cwindow_in_display (screen_info->display_info, c->frame);
++    if (!animate || cw == NULL || cw->c == NULL)
++    {
++        return;
++    }
++    if (glow_window != None)
++    {
++        glow_damage ();
++        glow_end ();
++    }
++
++    /* the accent colour of the theme, a little lighter */
++    path = gtk_widget_path_new ();
++    gtk_widget_path_append_type (path, GTK_TYPE_WINDOW);
++    context = gtk_style_context_new ();
++    gtk_style_context_set_path (context, path);
++    gtk_style_context_set_screen (context, screen_info->gscr);
++    gtk_style_context_lookup_color (context, "theme_selected_bg_color", &color);
++    g_object_unref (context);
++    gtk_widget_path_free (path);
++    glow_color[0] = color.red + (1.0 - color.red) * 0.3;
++    glow_color[1] = color.green + (1.0 - color.green) * 0.3;
++    glow_color[2] = color.blue + (1.0 - color.blue) * 0.3;
++
++    scale = gdk_window_get_scale_factor (gdk_screen_get_root_window (screen_info->gscr));
++    glow_size = GLOW_SIZE * scale;
++    glow_radius = GLOW_CORNER * scale;
++    glow_screen = screen_info;
++    glow_window = c->frame;
++    for (i = 0; i < 5; i++)
++    {
++        glow_masks[i] = glow_mask (screen_info, i);
++    }
++    glow_start = g_get_monotonic_time ();
++    glow_place (cw);
++    glow_damage ();
++    glow_id = g_timeout_add (16, glow_tick, NULL);
++#endif /* HAVE_COMPOSITOR */
++}
++
+ void
+ compositorWindowSetOpacity (DisplayInfo *display_info, Window id, guint32 opacity)
+ {
+diff --git a/src/compositor.h b/src/compositor.h
+index 903e127..06d93c1 100644
+--- a/src/compositor.h
++++ b/src/compositor.h
+@@ -58,6 +58,9 @@ Pixmap                   compositorNameWindow                   (ScreenInfo *,
+                                                                  Visual **,
+                                                                  gint *,
+                                                                  gint *);
++void                     compositorForgetWindow                 (ScreenInfo *,
++                                                                 Window,
++                                                                 gboolean);
+ Pixmap                   compositorGetWindowThumbnail           (ScreenInfo *,
+                                                                  Window,
+                                                                  gint,
+@@ -79,6 +82,7 @@ void                     compositorUpdateScreenSize             (ScreenInfo *);
+ void                     compositorPeekRaise                    (DisplayInfo *,
+                                                                  Window,
+                                                                  gboolean);
++void                     compositorGlow                         (Client *);
+ void                     compositorWindowSetOpacity             (DisplayInfo *,
+                                                                  Window,
+                                                                  guint32);
+diff --git a/src/cycle.c b/src/cycle.c
+index d1eefb7..8788cb3 100644
+--- a/src/cycle.c
++++ b/src/cycle.c
+@@ -59,6 +59,9 @@ struct _ClientCycleData
+     /* Antibody alt-tab-peek */
+     gboolean peek;
+     guint peek_timeout;
++    guint drawn_timeout;        /* until a minimized window has been drawn */
++    gboolean cancelled;
++    GList **clients;
+ };
+ 
+ /* a quick Alt+Tab to the last window does not make the screen flash */
+@@ -230,6 +233,8 @@ clientCycleActivate (Client *c)
+ 
+ /* Antibody alt-tab-peek: the selected window in front, the others almost transparent; a frame
+  * only for a window that is not on the screen */
++static gboolean clientCycleDrawnTimeout (gpointer data);
++
+ static void
+ clientCycleShowPeek (Client *c, ClientCycleData *passdata)
+ {
+@@ -238,8 +243,13 @@ clientCycleShowPeek (Client *c, ClientCycleData *passdata)
+         g_source_remove (passdata->peek_timeout);
+         passdata->peek_timeout = 0;
+     }
++    clientCyclePreviews (c->screen_info, *passdata->clients);
+     clientCyclePeek (c->screen_info, c);
+-    if (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE))
++    if (c->previewed && !clientPeekDrawn (c) && !passdata->drawn_timeout)
++    {
++        passdata->drawn_timeout = g_timeout_add (20, clientCycleDrawnTimeout, passdata);
++    }
++    if (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) || clientPeekDrawn (c))
+     {
+         if (passdata->wireframe)
+         {
+@@ -257,6 +267,24 @@ clientCycleShowPeek (Client *c, ClientCycleData *passdata)
+     }
+ }
+ 
++static gboolean
++clientCycleDrawnTimeout (gpointer data)
++{
++    ClientCycleData *passdata = (ClientCycleData *) data;
++    Client *c = tabwinGetSelected (passdata->tabwin);
++
++    if (c && c->previewed && !clientPeekDrawn (c))
++    {
++        return TRUE;
++    }
++    passdata->drawn_timeout = 0;
++    if (c && c->previewed)
++    {
++        clientCycleShowPeek (c, passdata);
++    }
++    return FALSE;
++}
++
+ static gboolean
+ clientCyclePeekTimeout (gpointer data)
+ {
+@@ -345,6 +373,7 @@ clientCycleEventFilter (XfwmEvent *event, gpointer data)
+                 if (event->key.keycode == cancel)
+                 {
+                     c2 = tabwinSelectHead (passdata->tabwin);
++                    passdata->cancelled = TRUE;
+                     cycling = FALSE;
+                 }
+                 else if (event->key.keycode == up)
+@@ -575,6 +604,9 @@ clientCycle (Client * c, XfwmEventKey *event)
+     passdata.inside = FALSE;
+     passdata.peek = screen_info->params->cycle_draw_frame && clientCyclePeekWanted (screen_info);
+     passdata.peek_timeout = 0;
++    passdata.drawn_timeout = 0;
++    passdata.cancelled = FALSE;
++    passdata.clients = &client_list;
+ 
+     TRACE ("entering cycle loop");
+     if (screen_info->params->cycle_raise)
+@@ -600,6 +632,10 @@ clientCycle (Client * c, XfwmEventKey *event)
+         g_source_remove (passdata.peek_timeout);
+         passdata.peek_timeout = 0;
+     }
++    if (passdata.drawn_timeout)
++    {
++        g_source_remove (passdata.drawn_timeout);
++    }
+     if (passdata.wireframe)
+     {
+         wireframeDelete (passdata.wireframe);
+@@ -631,6 +667,10 @@ clientCycle (Client * c, XfwmEventKey *event)
+         /* after the window is raised, so that the old order is not seen in between */
+         clientCyclePeek (screen_info, NULL);
+     }
++    if (c && !passdata.cancelled)
++    {
++        clientSwitchGlow (c);   /* this is the one now */
++    }
+ }
+ 
+ gboolean
+diff --git a/src/events.c b/src/events.c
+index 4ebc089..b853a50 100644
+--- a/src/events.c
++++ b/src/events.c
+@@ -342,6 +342,24 @@ clientKeyTile (Client *c, tilePositionType tile)
+     }
+ }
+ 
++/* Antibody: a maximized or tiled window gets its size and place back; another one is minimized, if wanted */
++static void
++restoreWindow (Client *c, gboolean or_minimize)
++{
++    if (FLAG_TEST (c->flags, CLIENT_FLAG_MAXIMIZED))
++    {
++        clientToggleMaximized (c, c->flags & CLIENT_FLAG_MAXIMIZED, TRUE);
++    }
++    else if (c->tile_mode != TILE_NONE)
++    {
++        clientToggleTile (c, c->tile_mode);
++    }
++    else if (or_minimize && CLIENT_CAN_HIDE_WINDOW (c))
++    {
++        clientWithdraw (c, c->win_workspace, TRUE);
++    }
++}
++
+ static eventFilterStatus
+ handleKeyPress (DisplayInfo *display_info, XfwmEventKey *event)
+ {
+@@ -411,18 +429,7 @@ handleKeyPress (DisplayInfo *display_info, XfwmEventKey *event)
+                 break;
+             case KEY_RESTORE_WINDOW:
+             case KEY_RESTORE_OR_MINIMIZE:
+-                if (FLAG_TEST (c->flags, CLIENT_FLAG_MAXIMIZED))
+-                {
+-                    clientToggleMaximized (c, c->flags & CLIENT_FLAG_MAXIMIZED, TRUE);
+-                }
+-                else if (c->tile_mode != TILE_NONE)
+-                {
+-                    clientToggleTile (c, c->tile_mode);
+-                }
+-                else if (key == KEY_RESTORE_OR_MINIMIZE && CLIENT_CAN_HIDE_WINDOW (c))
+-                {
+-                    clientWithdraw (c, c->win_workspace, TRUE);
+-                }
++                restoreWindow (c, key == KEY_RESTORE_OR_MINIMIZE);
+                 break;
+             case KEY_MAXIMIZE_HORIZ:
+                 clientToggleMaximized (c, CLIENT_FLAG_MAXIMIZED_HORIZ, TRUE);
+@@ -2139,6 +2146,16 @@ handleClientMessage (DisplayInfo *display_info, XClientMessageEvent * ev)
+             {
+                 handleGestureKey (screen_info, (KeySym) ev->data.l[2]);
+             }
++            else if (ev->data.l[0] == 6)
++            {
++                Client *focus = clientGetFocus ();
++
++                /* not while a window is moved or chosen, as above */
++                if (focus && display_info->xfilter->filterstack->filter == xfwm4_event_filter)
++                {
++                    restoreWindow (focus, TRUE);
++                }
++            }
+             else if (ev->data.l[0] == 5)
+             {
+                 if (display_info->xfilter->filterstack->filter == xfwm4_event_filter)
+diff --git a/src/focus.c b/src/focus.c
+index dd3e240..b65107f 100644
+--- a/src/focus.c
++++ b/src/focus.c
+@@ -509,6 +509,11 @@ clientUpdateFocus (ScreenInfo *screen_info, Client * c, unsigned short flags)
+     if (c)
+     {
+         user_focus = c;
++        if ((c->type & WINDOW_REGULAR_FOCUSABLE) && !FLAG_TEST (c->flags, CLIENT_FLAG_STICKY))
++        {
++            /* noted now and not when the workspace is left: the panel or nothing may have the focus by then */
++            clientInitFocusFlag (c);
++        }
+         clientInstallColormaps (c);
+         if (flags & FOCUS_SORT)
+         {
+diff --git a/src/moveresize.c b/src/moveresize.c
+index c7172b7..e3867fc 100644
+--- a/src/moveresize.c
++++ b/src/moveresize.c
+@@ -94,6 +94,7 @@ typedef struct _MoveResizeData MoveResizeData;
+ struct _MoveResizeData
+ {
+     Client *c;
++    ScreenInfo *screen_info;
+     WireFrame *wireframe;
+     gboolean use_keys;
+     gboolean grab;
+@@ -904,13 +905,10 @@ static eventFilterStatus
+ clientButtonReleaseFilter (XfwmEvent *event, gpointer data)
+ {
+     MoveResizeData *passdata = (MoveResizeData *) data;
+-    ScreenInfo *screen_info;
+-    Client *c;
+-
+-    c = passdata->c;
+-    screen_info = c->screen_info;
++    ScreenInfo *screen_info = passdata->screen_info;
+ 
+-    TRACE ("client \"%s\" (0x%lx)", c->name, c->window);
++    /* not the client: its window may have gone while the button is still held */
++    TRACE ("entering");
+ 
+     if ((event->meta.type == XFWM_EVENT_BUTTON && !event->button.pressed &&
+         (passdata->button == AnyButton || passdata->button == event->button.button)) ||
+@@ -1510,6 +1508,7 @@ clientMove (Client * c, XfwmEventButton *event)
+     changes = CWX | CWY;
+ 
+     passdata.c = c;
++    passdata.screen_info = c->screen_info;
+     passdata.cancel_x = passdata.ox = c->x;
+     passdata.cancel_y = passdata.oy = c->y;
+     passdata.cancel_w = c->width;
+@@ -2077,6 +2076,7 @@ clientResize (Client * c, int handle, XfwmEventButton *event)
+     TRACE ("client \"%s\" (0x%lx)", c->name, c->window);
+ 
+     passdata.c = c;
++    passdata.screen_info = c->screen_info;
+     passdata.cancel_x = passdata.ox = c->x;
+     passdata.cancel_y = passdata.oy = c->y;
+     passdata.cancel_w = passdata.ow = c->width;
+diff --git a/src/netwm.c b/src/netwm.c
+index a43c040..ac6f3c3 100644
+--- a/src/netwm.c
++++ b/src/netwm.c
+@@ -121,7 +121,7 @@ clientSetNetState (Client * c)
+         TRACE ("below");
+         data[i++] = display_info->atoms[NET_WM_STATE_BELOW];
+     }
+-    if (FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED))
++    if (FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED) && !c->previewed)
+     {
+         TRACE ("hidden");
+         data[i++] = display_info->atoms[NET_WM_STATE_HIDDEN];
+diff --git a/src/overview.c b/src/overview.c
+index 75b3cff..89e1ad3 100644
+--- a/src/overview.c
++++ b/src/overview.c
+@@ -47,6 +47,7 @@
+ #include "overview.h"
+ #include "screen.h"
+ #include "settings.h"
++#include "stacking.h"
+ #include "transients.h"
+ #include "workspaces.h"
+ #include <common/xfwm-common.h>
+@@ -57,12 +58,24 @@
+ #define OVERVIEW_MARGIN         40
+ #define OVERVIEW_LABEL          36
+ #define OVERVIEW_ICON           24
++#define OVERVIEW_BIG_ICON       48      /* instead of a picture */
++#define OVERVIEW_MINIMIZED      0.20    /* of the height of the monitor, for the minimized windows */
++#define OVERVIEW_MINIMIZED_DIM  0.75    /* their opacity, times that of the others */
++#define MINIMIZED_ROW           1000
+ #define OVERVIEW_CLOSE          13      /* radius of the close button at the corner */
+ #define OVERVIEW_MIN_WIDTH      140
+ #define OVERVIEW_SYNC_DELAY     30      /* ms, for the first sizes of a new window */
+ #define OVERVIEW_ICON_DELAY     1000    /* ms, between two looks at the icon of a new window */
+ #define OVERVIEW_SETTLE         400     /* ms, for the windows of a workspace to draw themselves again */
++#define OVERVIEW_REST           80      /* ms, after which fingers that are still on the touchpad count as resting */
++#define OVERVIEW_REST_MOVE      0.01    /* of the way: resting fingers tremble */
+ #define OVERVIEW_TIME           180     /* ms, for the whole way without fingers */
++#define OVERVIEW_DRAG            8       /* so far a pressed window does not move yet */
++#define OVERVIEW_TARGET         0.30    /* how dark the monitor is where the window would go */
++#define STRIP_HEIGHT            0.14    /* of the monitor: a workspace in the row that appears while a window is dragged */
++#define STRIP_GAP               16
++#define STRIP_LABEL             22
++#define GRAB_WAIT               1000    /* ms, for another program to give the keyboard back */
+ #define OVERVIEW_TIME_MIN       70
+ #define PAGE_GAP                32
+ #define PAGE_DOT                4
+@@ -86,9 +99,14 @@ typedef struct
+     GdkRectangle full_part;
+     GdkPixbuf *icon;
+     gint64 icon_time;
++    gboolean minimized;         /* in the row at the bottom */
++    gint64 settle_time;         /* mapped for its picture to follow: not before it has been drawn */
++    GdkPixbuf *big_icon;
+     gboolean live;              /* it came or changed meanwhile: it may still get its icon */
+     gboolean stale;             /* it has drawn something that its picture does not show */
+     gboolean seen;
++    gboolean shifting;          /* on the way from this place to its thumb */
++    GdkRectangle old;
+ } OverviewItem;
+ 
+ typedef struct
+@@ -102,6 +120,15 @@ typedef struct
+     gboolean drawn;
+ } OverviewWindow;
+ 
++/* A window in the small pictures of the workspaces */
++typedef struct
++{
++    Client *c;
++    GdkRectangle win;
++    cairo_surface_t *surface;
++    Pixmap pixmap;
++} StripWindow;
++
+ typedef struct _Overview
+ {
+     ScreenInfo *screen_info;
+@@ -126,6 +153,22 @@ typedef struct _Overview
+     gdouble page, page_from, page_to, page_base;
+     gboolean page_tracking, page_moving;
+     OverviewItem *hot;          /* the pointer is on its close button */
++    OverviewItem *drag;         /* the button is held on it; dragging: it follows the pointer */
++    gboolean dragging;
++    gboolean drag_over;         /* given up, but the button is still held */
++    gint drag_x, drag_y;        /* where it was pressed, then the pointer */
++    gint grab_x, grab_y;        /* the pointer on the picture */
++    gint drag_ws;               /* the workspace under the pointer, or -1 */
++    gboolean drag_armed;        /* it has gone far enough for the workspaces to take it */
++    gint press_x, press_y;
++    gdouble drag_scale;         /* smaller on a workspace */
++    guint drag_id;
++    GList *strip;               /* the windows of all workspaces, from the bottom to the top */
++    gdouble strip_alpha;
++    gint drag_to;               /* the monitor under the pointer */
++    gboolean moving;            /* a window goes to another monitor: the old pictures serve meanwhile */
++    guint shift_id;             /* the windows go to new places */
++    gint64 shift_start;
+     OverviewItem *pressed;      /* to be closed if the button is released there too */
+     gint other_ws;              /* the one that comes or goes, or -1 */
+     gboolean paged;             /* it may be empty then */
+@@ -134,17 +177,24 @@ typedef struct _Overview
+     gdouble page_duration;
+     gdouble goal;               /* pages: where this swipe leads, or the same place if there is none */
+     gboolean grabbed;
++    guint grab_id;              /* another program still holds the keyboard */
++    gint64 grab_until;
++    Client *focus;              /* it gets the focus back */
+     gboolean done;
+     gdouble progress;
+     gboolean tracking;          /* the fingers are on it */
+     gdouble base, sign;         /* where they began, and which way they go */
+     gdouble velocity;           /* per second */
+     gint64 last_time;
++    gdouble rest_at;            /* where the fingers are resting, and since when */
++    gint64 rest_time;
+     gdouble from, to;           /* the way without fingers */
+     gint64 start_time;
+     gdouble duration;
+ } Overview;
+ 
++static gint monitor_of (Overview *o, GdkRectangle *rect);
++
+ static Overview *current;
+ static guint show_again_id;     /* see overview_end */
+ 
+@@ -274,9 +324,8 @@ place_rows (GList *rows, gdouble s, GdkRectangle *area, gint scale, gint *w, gin
+ }
+ 
+ static void
+-layout_monitor (GList *items, GdkRectangle *monitor, gint scale)
++layout_area (GList *items, GdkRectangle area, gint scale)
+ {
+-    GdkRectangle area;
+     GList *sorted, *rows;
+     gint n = g_list_length (items), n_rows, best_rows = 1, w, h, i;
+     gdouble best = -1.0;
+@@ -285,10 +334,6 @@ layout_monitor (GList *items, GdkRectangle *monitor, gint scale)
+     {
+         return;
+     }
+-    area.x = monitor->x + OVERVIEW_MARGIN * scale;
+-    area.y = monitor->y + OVERVIEW_MARGIN * scale;
+-    area.width = MAX (1, monitor->width - 2 * OVERVIEW_MARGIN * scale);
+-    area.height = MAX (1, monitor->height - 2 * OVERVIEW_MARGIN * scale);
+     sorted = g_list_sort (g_list_copy (items), compare_y);
+ 
+     /* the number of rows at which the windows are largest, and that scale */
+@@ -329,6 +374,47 @@ layout_monitor (GList *items, GdkRectangle *monitor, gint scale)
+     g_list_free (sorted);
+ }
+ 
++/* The windows, and smaller below them those that are minimized */
++static void
++layout_monitor (GList *items, GdkRectangle *monitor, gint scale, gboolean apart)
++{
++    GList *shown = NULL, *minimized = NULL, *li;
++    GdkRectangle area, below;
++
++    for (li = items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++
++        if (item->minimized && apart)
++        {
++            minimized = g_list_prepend (minimized, item);
++        }
++        else
++        {
++            shown = g_list_prepend (shown, item);
++        }
++    }
++    area.x = monitor->x + OVERVIEW_MARGIN * scale;
++    area.y = monitor->y + OVERVIEW_MARGIN * scale;
++    area.width = MAX (1, monitor->width - 2 * OVERVIEW_MARGIN * scale);
++    area.height = MAX (1, monitor->height - 2 * OVERVIEW_MARGIN * scale);
++    if (minimized)
++    {
++        below = area;
++        below.height = MAX (1, (gint) (monitor->height * OVERVIEW_MINIMIZED));
++        below.y = area.y + area.height - below.height;
++        area.height = MAX (1, area.height - below.height - OVERVIEW_GAP * scale);
++        layout_area (minimized, below, scale);
++        for (li = minimized; li; li = li->next)
++        {
++            ((OverviewItem *) li->data)->row += MINIMIZED_ROW;
++        }
++    }
++    layout_area (shown, area, scale);
++    g_list_free (shown);
++    g_list_free (minimized);
++}
++
+ static void
+ item_drop_full (Overview *o, OverviewItem *item)
+ {
+@@ -340,6 +426,8 @@ item_drop_full (Overview *o, OverviewItem *item)
+     }
+ }
+ 
++static void item_take_copy (Overview *o, OverviewItem *item);
++
+ static void
+ item_take_full (Overview *o, OverviewItem *item)
+ {
+@@ -354,7 +442,15 @@ item_take_full (Overview *o, OverviewItem *item)
+                                                 visual, width, height);
+         return;
+     }
+-    /* on another workspace: a copy of what the compositor has kept */
++    item_take_copy (o, item);
++}
++
++/* On another workspace, or minimized: a copy of what the compositor has kept */
++static void
++item_take_copy (Overview *o, OverviewItem *item)
++{
++    Visual *visual;
++
+     item->full_part.x = item->full_part.y = 0;
+     item->full_part.width = item->win.width;
+     item->full_part.height = item->win.height;
+@@ -425,6 +521,7 @@ item_drop_picture (Overview *o, OverviewItem *item)
+ {
+     item_drop_surface (o, item);
+     g_clear_object (&item->icon);
++    g_clear_object (&item->big_icon);
+ }
+ 
+ static void
+@@ -443,6 +540,10 @@ item_take_picture (Overview *o, OverviewItem *item, OverviewWindow *win)
+         item->surface = cairo_xlib_surface_create (myScreenGetXDisplay (screen_info), item->pixmap, visual,
+                                                    item->thumb.width, item->thumb.height);
+     }
++    else if (item->minimized && !item->big_icon)
++    {
++        item->big_icon = getAppIcon (item->c, OVERVIEW_BIG_ICON * win->scale, OVERVIEW_BIG_ICON * win->scale);
++    }
+     if (!item->icon || (item->live && now - item->icon_time > OVERVIEW_ICON_DELAY * 1000))
+     {
+         g_clear_object (&item->icon);
+@@ -462,6 +563,11 @@ item_free (Overview *o, OverviewItem *item)
+     {
+         o->pressed = NULL;
+     }
++    if (o->drag == item)
++    {
++        o->drag = NULL;
++        o->dragging = FALSE;
++    }
+     item_drop_picture (o, item);
+     item_drop_full (o, item);
+     g_free (item);
+@@ -482,11 +588,63 @@ window_of_monitor (Overview *o, gint monitor)
+     return NULL;
+ }
+ 
++/* A part of the screen, in its pixels, is drawn again on each monitor */
++static void
++redraw_area (Overview *o, gint x, gint y, gint width, gint height)
++{
++    GList *li;
++
++    for (li = o->windows; li; li = li->next)
++    {
++        OverviewWindow *win = li->data;
++        gint s = win->scale;
++
++        gtk_widget_queue_draw_area (win->widget, floor ((x - win->geometry.x) / (gdouble) s) - 1,
++                                    floor ((y - win->geometry.y) / (gdouble) s) - 1, width / s + 3, height / s + 3);
++    }
++}
++
++/* Where the picture of an item is now: it may be under the pointer, or on the way to a new place */
++static gdouble
++item_place (Overview *o, OverviewItem *item, gdouble *x, gdouble *y, gdouble *w, gdouble *h)
++{
++    gdouble t = 1.0;
++
++    *x = item->thumb.x;
++    *y = item->thumb.y;
++    *w = item->thumb.width;
++    *h = item->thumb.height;
++    if (item == o->drag && o->dragging)
++    {
++        *x = o->drag_x - o->grab_x * o->drag_scale;
++        *y = o->drag_y - o->grab_y * o->drag_scale;
++        *w = item->thumb.width * o->drag_scale;
++        *h = item->thumb.height * o->drag_scale;
++    }
++    else if (item->shifting)
++    {
++        t = MIN (1.0, (g_get_monotonic_time () - o->shift_start) / 1000.0 / OVERVIEW_TIME);
++        t = 1.0 - pow (1.0 - t, 3.0);
++        *x = item->old.x + t * (*x - item->old.x);
++        *y = item->old.y + t * (*y - item->old.y);
++        *w = item->old.width + t * (*w - item->old.width);
++        *h = item->old.height + t * (*h - item->old.height);
++    }
++    return t;
++}
++
+ static void
+ redraw_item (Overview *o, OverviewItem *item)
+ {
+     OverviewWindow *win = item ? window_of_monitor (o, item->monitor) : NULL;
+ 
++    if (item && item == o->drag && o->dragging)
++    {
++        gdouble x, y, w, h;
++
++        item_place (o, item, &x, &y, &w, &h);
++        redraw_area (o, floor (x), floor (y), w + 2, h + 2);
++    }
+     if (win)
+     {
+         gint s = win->scale;
+@@ -769,6 +927,22 @@ draw_close (OverviewWindow *win, OverviewItem *item, cairo_t *cr, gboolean selec
+     cairo_stroke (cr);
+ }
+ 
++/* A minimized window that has not been seen yet has no picture */
++static void
++draw_no_picture (OverviewWindow *win, OverviewItem *item, cairo_t *cr, gdouble x, gdouble y, gdouble w, gdouble h, gdouble alpha)
++{
++    cairo_set_source_rgba (cr, 0.5, 0.5, 0.5, alpha * (item->minimized ? 0.35 : 1.0));
++    cairo_rectangle (cr, x, y, w, h);
++    cairo_fill (cr);
++    if (item->minimized && item->big_icon)
++    {
++        gdk_cairo_set_source_pixbuf (cr, item->big_icon,
++                                     floor (x + (w - gdk_pixbuf_get_width (item->big_icon)) / 2.0),
++                                     floor (y + (h - gdk_pixbuf_get_height (item->big_icon)) / 2.0));
++        cairo_paint_with_alpha (cr, alpha);
++    }
++}
++
+ static gboolean
+ item_touches (OverviewItem *item, OverviewWindow *win, GdkRectangle *clip)
+ {
+@@ -779,6 +953,257 @@ item_touches (OverviewItem *item, OverviewWindow *win, GdkRectangle *clip)
+     return gdk_rectangle_intersect (&all, clip, NULL);
+ }
+ 
++static gboolean
++surface_fits (OverviewItem *item)
++{
++    return cairo_xlib_surface_get_width (item->surface) == item->thumb.width &&
++           cairo_xlib_surface_get_height (item->surface) == item->thumb.height;
++}
++
++static void
++draw_surface (cairo_t *cr, OverviewItem *item, gdouble x, gdouble y, gdouble w, gdouble h, gdouble alpha)
++{
++    GdkRectangle all = { 0, 0, cairo_xlib_surface_get_width (item->surface),
++                         cairo_xlib_surface_get_height (item->surface) };
++
++    draw_picture (cr, item->surface, &all, x, y, w, h, alpha);
++}
++
++/* The place of a workspace in the row at the top of a monitor */
++static void
++strip_tile (Overview *o, OverviewWindow *win, gint ws, GdkRectangle *tile)
++{
++    gint n = o->screen_info->workspace_count, gap = STRIP_GAP * win->scale;
++    gdouble height = win->geometry.height * STRIP_HEIGHT;
++    gdouble width = height * win->geometry.width / win->geometry.height;
++
++    width = MAX (4.0, MIN (width, (win->geometry.width - (n + 1) * gap) / (gdouble) n));
++    tile->width = width;
++    tile->height = MAX (4, (gint) (width * win->geometry.height / win->geometry.width));
++    tile->x = win->geometry.x + (win->geometry.width - n * tile->width - (n - 1) * gap) / 2 + ws * (tile->width + gap);
++    tile->y = win->geometry.y + gap;
++}
++
++static gint
++strip_height (OverviewWindow *win, GdkRectangle *tile)
++{
++    return tile->height + (2 * STRIP_GAP + STRIP_LABEL) * win->scale;
++}
++
++/* The workspace at a point, or -1 */
++static gint
++strip_at (Overview *o, gint x, gint y)
++{
++    gint ws;
++    GList *li;
++
++    for (li = o->windows; li && o->strip_alpha > 0.0; li = li->next)
++    {
++        for (ws = 0; ws < (gint) o->screen_info->workspace_count; ws++)
++        {
++            GdkRectangle tile;
++            gint more = STRIP_GAP * ((OverviewWindow *) li->data)->scale / 2;
++
++            strip_tile (o, li->data, ws, &tile);
++            if (x >= tile.x - more && x < tile.x + tile.width + more && y >= tile.y - 2 * more && y < tile.y + tile.height + 2 * more)
++            {
++                return ws;
++            }
++        }
++    }
++    return -1;
++}
++
++static void
++strip_free (Overview *o)
++{
++    Display *dpy = myScreenGetXDisplay (o->screen_info);
++    GList *li;
++
++    for (li = o->strip; li; li = li->next)
++    {
++        StripWindow *small = li->data;
++
++        if (small->surface)
++        {
++            cairo_surface_destroy (small->surface);
++            XFreePixmap (dpy, small->pixmap);
++        }
++        g_free (small);
++    }
++    g_list_free (o->strip);
++    o->strip = NULL;
++}
++
++static void
++strip_create (Overview *o)
++{
++    Visual *visual = GDK_VISUAL_XVISUAL (gdk_screen_get_rgba_visual (o->screen_info->gscr));
++    GList *li;
++
++    strip_free (o);
++    if (o->screen_info->workspace_count < 2)
++    {
++        return;
++    }
++    for (li = o->screen_info->windows_stack; li; li = li->next)
++    {
++        Client *c = li->data;
++        StripWindow *small;
++        OverviewWindow *win;
++        GdkRectangle tile;
++        gint width, height;
++
++        if (!(c->type & WINDOW_REGULAR_FOCUSABLE) || FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED) ||
++            FLAG_TEST (c->xfwm_flags, XFWM_FLAG_WAS_SHOWN))
++        {
++            continue;
++        }
++        small = g_new0 (StripWindow, 1);
++        small->c = c;
++        small->win.x = frameExtentX (c);
++        small->win.y = frameExtentY (c);
++        small->win.width = MAX (1, frameExtentWidth (c));
++        small->win.height = MAX (1, frameExtentHeight (c));
++        win = window_of_monitor (o, monitor_of (o, &small->win));
++        strip_tile (o, win, 0, &tile);
++        width = MAX (1, small->win.width * tile.width / win->geometry.width);
++        height = MAX (1, small->win.height * tile.height / win->geometry.height);
++        small->pixmap = compositorGetWindowThumbnail (o->screen_info, c->frame, width, height);
++        if (small->pixmap != None)
++        {
++            small->surface = cairo_xlib_surface_create (myScreenGetXDisplay (o->screen_info), small->pixmap, visual,
++                                                        width, height);
++        }
++        o->strip = g_list_prepend (o->strip, small);
++    }
++    o->strip = g_list_reverse (o->strip);
++}
++
++static void
++draw_strip (Overview *o, OverviewWindow *win, cairo_t *cr)
++{
++    gint ws, s = win->scale;
++    GdkRectangle tile;
++    GdkRGBA accent = { 0.2, 0.5, 0.9, 1.0 };
++    GList *li;
++
++    gtk_style_context_lookup_color (gtk_widget_get_style_context (win->widget), "theme_selected_bg_color", &accent);
++    strip_tile (o, win, 0, &tile);
++    cairo_push_group (cr);
++    cairo_rectangle (cr, win->geometry.x, win->geometry.y, win->geometry.width, strip_height (win, &tile));
++    cairo_set_source_rgba (cr, 0.08, 0.08, 0.10, 0.85);
++    cairo_fill (cr);
++    for (ws = 0; ws < (gint) o->screen_info->workspace_count; ws++)
++    {
++        gboolean target = ws == o->drag_ws && win->monitor == o->drag_to, here = ws == (gint) o->screen_info->current_ws;
++        PangoLayout *layout;
++        gchar *text;
++        gint text_w, text_h;
++
++        strip_tile (o, win, ws, &tile);
++        cairo_save (cr);
++        cairo_rectangle (cr, tile.x, tile.y, tile.width, tile.height);
++        cairo_clip (cr);
++        cairo_set_source_rgb (cr, 0.24, 0.26, 0.30);
++        cairo_paint (cr);
++        if (target)
++        {
++            cairo_set_source_rgba (cr, accent.red, accent.green, accent.blue, 0.45);
++            cairo_paint (cr);
++        }
++        for (li = o->strip; li; li = li->next)
++        {
++            StripWindow *small = li->data;
++            gdouble fx = tile.width / (gdouble) win->geometry.width, fy = tile.height / (gdouble) win->geometry.height;
++            gdouble x = tile.x + (small->win.x - win->geometry.x) * fx, y = tile.y + (small->win.y - win->geometry.y) * fy;
++            gdouble w = small->win.width * fx, h = small->win.height * fy;
++
++            if (!g_list_find (o->screen_info->windows_stack, small->c))
++            {
++                continue;       /* it has gone meanwhile */
++            }
++            if (((gint) small->c->win_workspace != ws && !FLAG_TEST (small->c->flags, CLIENT_FLAG_STICKY)) ||
++                (o->dragging && o->drag && o->drag->c == small->c))
++            {
++                continue;
++            }
++            if (small->surface)
++            {
++                GdkRectangle all = { 0, 0, cairo_xlib_surface_get_width (small->surface),
++                                     cairo_xlib_surface_get_height (small->surface) };
++
++                draw_picture (cr, small->surface, &all, x, y, w, h, 1.0);
++            }
++            else
++            {
++                cairo_rectangle (cr, x + 0.5 * s, y + 0.5 * s, w - s, h - s);
++                cairo_set_source_rgb (cr, 0.55, 0.57, 0.60);
++                cairo_fill_preserve (cr);
++                cairo_set_source_rgb (cr, 0.8, 0.8, 0.8);
++                cairo_set_line_width (cr, s);
++                cairo_stroke (cr);
++            }
++        }
++        cairo_restore (cr);
++        if (target || here)
++        {
++            gdouble line = (target ? 3.0 : 2.0) * s;
++
++            cairo_rectangle (cr, tile.x - line / 2, tile.y - line / 2, tile.width + line, tile.height + line);
++            cairo_set_line_width (cr, line);
++            if (target)
++            {
++                cairo_set_source_rgb (cr, accent.red, accent.green, accent.blue);
++            }
++            else
++            {
++                cairo_set_source_rgba (cr, 1, 1, 1, 0.8);
++            }
++            cairo_stroke (cr);
++        }
++        text = ws < o->screen_info->workspace_names_items && o->screen_info->workspace_names &&
++               o->screen_info->workspace_names[ws] && *o->screen_info->workspace_names[ws] ?
++               g_strdup (o->screen_info->workspace_names[ws]) : g_strdup_printf ("%d", ws + 1);
++        layout = gtk_widget_create_pango_layout (win->widget, text);
++        pango_layout_set_width (layout, tile.width / s * PANGO_SCALE);
++        pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
++        pango_layout_set_alignment (layout, PANGO_ALIGN_CENTER);
++        pango_layout_get_pixel_size (layout, &text_w, &text_h);
++        cairo_save (cr);
++        cairo_translate (cr, tile.x, tile.y + tile.height + 6 * s);
++        cairo_scale (cr, s, s);
++        cairo_set_source_rgba (cr, 1, 1, 1, target || here ? 1.0 : 0.75);
++        pango_cairo_show_layout (cr, layout);
++        cairo_restore (cr);
++        g_object_unref (layout);
++        g_free (text);
++    }
++    cairo_pop_group_to_source (cr);
++    cairo_paint_with_alpha (cr, o->strip_alpha);
++}
++
++static void
++draw_dragged (Overview *o, OverviewWindow *win, cairo_t *cr)
++{
++    OverviewItem *item = o->drag;
++    gdouble x, y, w, h;
++
++    item_place (o, item, &x, &y, &w, &h);
++    if (item->surface)
++    {
++        draw_surface (cr, item, x, y, w, h, 0.9);
++    }
++    else if (item->full)
++    {
++        draw_picture (cr, item->full, &item->full_part, x, y, w, h, 0.9);
++    }
++    else
++    {
++        draw_no_picture (win, item, cr, x, y, w, h, 0.9);
++    }
++}
++
+ static gboolean
+ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+ {
+@@ -796,7 +1221,9 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+         clip.height *= win->scale;
+     }
+     cairo_set_operator (cr, CAIRO_OPERATOR_SOURCE);
+-    cairo_set_source_rgba (cr, 0, 0, 0, o->passing ? 0.0 : OVERVIEW_BACKGROUND * p);
++    cairo_set_source_rgba (cr, 0, 0, 0, o->passing ? 0.0 :
++                           (o->dragging && o->drag && o->drag_ws < 0 && o->drag_to == win->monitor && o->drag->monitor != win->monitor ?
++                            OVERVIEW_TARGET : OVERVIEW_BACKGROUND) * p);
+     cairo_paint (cr);
+     cairo_set_operator (cr, CAIRO_OPERATOR_OVER);
+     cairo_scale (cr, 1.0 / win->scale, 1.0 / win->scale);
+@@ -807,8 +1234,14 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+         OverviewItem *item = li->data;
+         gboolean selected = item == o->selected;
+         gdouble x = item->win.x, y = item->win.y, w = item->win.width, h = item->win.height, alpha;
++        gdouble to_x, to_y, to_w, to_h, arrived = item_place (o, item, &to_x, &to_y, &to_w, &to_h);
+ 
+-        if (!o->passing && p >= 1.0 && !o->page_moving && !o->page_tracking && !item_touches (item, win, &clip))
++        if (item == o->drag && o->dragging)
++        {
++            continue;       /* in front of all others, below */
++        }
++        if (!o->passing && p >= 1.0 && !o->page_moving && !o->page_tracking && !item->shifting &&
++            !item_touches (item, win, &clip))
+         {
+             continue;       /* only some windows are drawn again */
+         }
+@@ -837,11 +1270,24 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+         }
+         else
+         {
+-            x += p * (item->thumb.x - x);
+-            y += p * (item->thumb.y - y);
+-            w += p * (item->thumb.width - w);
+-            h += p * (item->thumb.height - h);
++            x += p * (to_x - x);
++            y += p * (to_y - y);
++            w += p * (to_w - w);
++            h += p * (to_h - h);
+             alpha = selected ? 1.0 : 1.0 + p * (OVERVIEW_OTHERS - 1.0);
++            if (item->minimized)
++            {
++                /* it has no place on the screen to come from */
++                x = to_x;
++                y = to_y;
++                w = to_w;
++                h = to_h;
++                alpha = p * (selected ? 1.0 : OVERVIEW_OTHERS * OVERVIEW_MINIMIZED_DIM);
++                if (item->monitor != win->monitor && !item->shifting)
++                {
++                    continue;
++                }
++            }
+             if (o->page_moving || o->page_tracking)
+             {
+                 gdouble distance = page_way (o, item->ws, o->page);
+@@ -862,6 +1308,10 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+                 {
+                     draw_picture (cr, item->full, &item->full_part, x, y, w, h, alpha);
+                 }
++                else if (item->minimized)
++                {
++                    draw_no_picture (win, item, cr, x, y, w, h, alpha);
++                }
+                 draw_label (win, item, cr, selected, 1.0);
+                 draw_close (win, item, cr, selected, FALSE, 1.0);
+                 cairo_restore (cr);
+@@ -885,16 +1335,14 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+                 clip_docks (o, win, cr);
+             }
+         }
+-        if (!o->passing && p >= 1.0 && item->surface)
++        if (!o->passing && p >= 1.0 && item->surface && !item->shifting && surface_fits (item))
+         {
+             cairo_set_source_surface (cr, item->surface, item->thumb.x, item->thumb.y);
+             cairo_paint_with_alpha (cr, alpha);
+         }
+         else if (item->surface && (!item->full || w < 1.25 * item->thumb.width))
+         {
+-            GdkRectangle all = { 0, 0, item->thumb.width, item->thumb.height };
+-
+-            draw_picture (cr, item->surface, &all, x, y, w, h, alpha);
++            draw_surface (cr, item, x, y, w, h, alpha);
+         }
+         else if (item->full)
+         {
+@@ -902,9 +1350,7 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+         }
+         else if (!o->desktop)
+         {
+-            cairo_set_source_rgba (cr, 0.5, 0.5, 0.5, alpha);
+-            cairo_rectangle (cr, x, y, w, h);
+-            cairo_fill (cr);
++            draw_no_picture (win, item, cr, x, y, w, h, alpha);
+         }
+         if (o->passing)
+         {
+@@ -916,10 +1362,21 @@ overview_draw (GtkWidget *widget, cairo_t *cr, gpointer data)
+         }
+         if (!o->passing && p > 0.5 && item->monitor == win->monitor)
+         {
+-            draw_label (win, item, cr, selected, 2.0 * p - 1.0);
+-            draw_close (win, item, cr, selected, item == o->hot, 2.0 * p - 1.0);
++            draw_label (win, item, cr, selected, arrived * (2.0 * p - 1.0));
++            if (!item->shifting)
++            {
++                draw_close (win, item, cr, selected, item == o->hot, 2.0 * p - 1.0);
++            }
+         }
+     }
++    if (o->strip_alpha > 0.0 && o->screen_info->workspace_count > 1 && !o->passing && p > 0.5)
++    {
++        draw_strip (o, win, cr);
++    }
++    if (o->drag && o->dragging)
++    {
++        draw_dragged (o, win, cr);
++    }
+ 
+     if (o->pages || o->page_moving || o->page_tracking)
+     {
+@@ -986,24 +1443,153 @@ overview_set_input (Overview *o, gboolean input)
+     }
+ }
+ 
++static void overview_go (Overview *o, gdouble to);
++
++/* A program that takes all keys for itself while it is used (a remote desktop, a virtual machine) gives them
++ * back when it loses the focus or the pointer, and the overview is above it by now. If it does not, as a menu
++ * that is open, there is no overview, as the keys would not come here. */
++static gboolean
++overview_grab_again (gpointer data)
++{
++    Overview *o = data;
++    gboolean late = g_get_monotonic_time () > o->grab_until;
++
++    o->grabbed = myScreenGrabKeyboard (o->screen_info, KeyPressMask | KeyReleaseMask, CurrentTime);
++    if (!o->grabbed)
++    {
++        myScreenUngrabKeyboard (o->screen_info, CurrentTime);
++    }
++    if (o->grabbed || (late && !o->tracking))
++    {
++        o->grab_id = 0;
++        if (!o->grabbed)
++        {
++            myDisplayBeep (o->screen_info->display_info);
++            overview_go (o, 0.0);
++        }
++        return G_SOURCE_REMOVE;
++    }
++    return G_SOURCE_CONTINUE;
++}
++
++static void
++overview_grab_wait (Overview *o)
++{
++    o->focus = clientGetFocusOrPending ();
++    clientSetFocus (o->screen_info, NULL, CurrentTime, NO_FOCUS_FLAG);
++    o->grab_until = g_get_monotonic_time () + GRAB_WAIT * 1000;
++    o->grab_id = g_timeout_add (15, overview_grab_again, o);
++}
++
++/* The focus goes back to where it was, unless another window has been chosen */
++static void
++overview_focus_back (Overview *o)
++{
++    Client *c = o->focus;
++
++    o->focus = NULL;
++    if (c && !clientGetFocusOrPending () && g_list_find (o->screen_info->windows_stack, c) &&
++        FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE))
++    {
++        clientSetFocus (o->screen_info, c, CurrentTime, FOCUS_FORCE);
++    }
++}
++
+ static void
+ overview_grab (Overview *o, gboolean grab)
+ {
+-    DisplayInfo *display_info = o->screen_info->display_info;
++    ScreenInfo *screen_info = o->screen_info;
++    gint tries = 0;
+ 
+-    if (grab != o->grabbed)
++    if (o->grab_id && !grab)
+     {
+-        updateXserverTime (display_info);
+-        if (grab)
++        g_source_remove (o->grab_id);
++        o->grab_id = 0;
++    }
++    if (grab == o->grabbed || o->grab_id)
++    {
++        return;
++    }
++    /* CurrentTime, as a swipe or the button in the panel brings no time: with the last one known here, the
++     * server refuses if another program has held the keyboard since, and would not release it either */
++    if (!grab)
++    {
++        myScreenUngrabKeyboard (screen_info, CurrentTime);
++        o->grabbed = FALSE;
++        return;
++    }
++    while (!(o->grabbed = myScreenGrabKeyboard (screen_info, KeyPressMask | KeyReleaseMask, CurrentTime)))
++    {
++        /* a grab that failed is counted as well: the next ones would do nothing, and the keys would go
++         * to the windows */
++        myScreenUngrabKeyboard (screen_info, CurrentTime);
++        if (++tries >= 10)
+         {
+-            grab = myScreenGrabKeyboard (o->screen_info, KeyPressMask | KeyReleaseMask,
+-                                         myDisplayGetCurrentTime (display_info));
++            break;
+         }
+-        else
++        g_usleep (10000);       /* a menu that is closing holds it for a moment */
++    }
++}
++
++static void
++overview_moved (Overview *o, gdouble p, gboolean begin)
++{
++    if (begin || fabs (p - o->rest_at) > OVERVIEW_REST_MOVE)
++    {
++        o->rest_at = p;
++        o->rest_time = g_get_monotonic_time ();
++    }
++}
++
++static gboolean
++overview_resting (Overview *o)
++{
++    return g_get_monotonic_time () - o->rest_time > OVERVIEW_REST * 1000;
++}
++
++/* The minimized windows in view are mapped while it stands still, for their programs to draw them (setting
++ * live_minimized), and only then: nothing draws in vain for the rest of the time */
++static void
++overview_previews (Overview *o)
++{
++    gboolean wanted = !o->done && !o->passing && o->screen_info->params->live_minimized &&
++                      (o->tracking ? o->progress >= 0.5 && overview_resting (o) : o->progress >= 1.0 && o->to >= 1.0) &&
++                      !o->page_moving && !o->page_tracking;
++    gint64 now = g_get_monotonic_time ();
++    GList *li;
++    Client *c;
++    guint i;
++
++    for (li = o->items; li && wanted; li = li->next)
++    {
++        OverviewItem *item = li->data;
++
++        if (item->minimized && item->ws == (gint) o->screen_info->current_ws && !item->c->previewed)
+         {
+-            myScreenUngrabKeyboard (o->screen_info, myDisplayGetCurrentTime (display_info));
++            clientOverviewPreview (item->c, TRUE, FALSE);
++            item->settle_time = now + OVERVIEW_SETTLE * 1000;
++        }
++    }
++    for (c = o->screen_info->clients, i = 0; c && i < o->screen_info->client_count; c = c->next, i++)
++    {
++        OverviewItem *item = NULL;
++
++        if (!c->previewed)
++        {
++            continue;
++        }
++        for (li = o->items; li && !item; li = li->next)
++        {
++            if (((OverviewItem *) li->data)->c == c)
++            {
++                item = li->data;
++            }
++        }
++        if (o->done || !item || (o->page_moving || o->page_tracking ? FALSE : item->ws != (gint) o->screen_info->current_ws))
++        {
++            /* it is only worth keeping if the program has drawn it */
++            clientOverviewPreview (c, FALSE, item != NULL && item->settle_time == 0);
+         }
+-        o->grabbed = grab;
+     }
+ }
+ 
+@@ -1033,6 +1619,7 @@ overview_end (Overview *o)
+         g_source_remove (o->hide_id);
+         o->hide_id = 0;
+     }
++    overview_previews (o);
+     if (o->desktop && o->progress >= 1.0)
+     {
+         screen_info->show_desktop = TRUE;
+@@ -1053,6 +1640,7 @@ overview_end (Overview *o)
+ }
+ 
+ static void sync_items (Overview *o, gboolean live);
++static void overview_want_live (Overview *o);
+ 
+ /* The overview of one workspace is in view, the other one goes */
+ static void
+@@ -1105,6 +1693,10 @@ overview_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+     {
+         overview_end (o);
+     }
++    else
++    {
++        overview_previews (o);
++    }
+     return G_SOURCE_REMOVE;
+ }
+ 
+@@ -1140,6 +1732,10 @@ overview_go (Overview *o, gdouble to)
+     }
+     if (!o->passing)
+     {
++        if (to <= 0.0)
++        {
++            overview_focus_back (o);
++        }
+         /* what is typed or clicked on the way back is for the windows */
+         overview_grab (o, to > 0.0);
+         overview_set_input (o, to > 0.0);
+@@ -1150,6 +1746,240 @@ overview_go (Overview *o, gdouble to)
+     }
+ }
+ 
++/* The windows go from the places noted by shift_begin to those that they have now */
++static gboolean
++shift_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
++{
++    Overview *o = data;
++    gboolean go_on = !o->done && g_get_monotonic_time () - o->shift_start < OVERVIEW_TIME * 1000;
++    GList *li;
++
++    for (li = o->items; li && !go_on; li = li->next)
++    {
++        ((OverviewItem *) li->data)->shifting = FALSE;
++    }
++    overview_redraw (o);
++    if (!go_on)
++    {
++        o->shift_id = 0;
++    }
++    return go_on;
++}
++
++static void
++shift_begin (Overview *o)
++{
++    GList *li;
++
++    for (li = o->items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++        gdouble x, y, w, h;
++
++        item_place (o, item, &x, &y, &w, &h);
++        item->old.x = x;
++        item->old.y = y;
++        item->old.width = w;
++        item->old.height = h;
++    }
++}
++
++static void
++shift_go (Overview *o)
++{
++    gboolean animate = TRUE;
++    GList *li;
++
++    g_object_get (gtk_settings_get_for_screen (o->screen_info->gscr), "gtk-enable-animations", &animate, NULL);
++    for (li = o->items; li; li = li->next)
++    {
++        OverviewItem *item = li->data;
++
++        /* one that has just come has no old place */
++        item->shifting = animate && item->old.width > 0 && !gdk_rectangle_equal (&item->old, &item->thumb);
++    }
++    o->shift_start = g_get_monotonic_time ();
++    if (o->shift_id == 0)
++    {
++        o->shift_id = gtk_widget_add_tick_callback (((OverviewWindow *) o->windows->data)->widget, shift_tick, o, NULL);
++    }
++    overview_redraw (o);
++}
++
++static void
++drag_cursor (Overview *o, gboolean on)
++{
++    GdkCursor *cursor = on ? gdk_cursor_new_from_name (gdk_screen_get_display (o->screen_info->gscr), "grabbing") : NULL;
++    GList *li;
++
++    for (li = o->windows; li; li = li->next)
++    {
++        gdk_window_set_cursor (gtk_widget_get_window (((OverviewWindow *) li->data)->widget), cursor);
++    }
++    g_clear_object (&cursor);
++}
++
++/* While a window is dragged: the row of workspaces appears, and the picture becomes small on it; then the row goes */
++static gboolean
++drag_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
++{
++    Overview *o = data;
++    gdouble scale = 1.0, alpha = o->dragging ? 1.0 : 0.0, old = o->strip_alpha;
++
++    if (o->done)
++    {
++        o->drag_id = 0;
++        return G_SOURCE_REMOVE;
++    }
++    o->strip_alpha = alpha > old ? MIN (alpha, old + 0.15) : MAX (alpha, old - 0.10);
++    if (o->strip_alpha != old)
++    {
++        overview_redraw (o);
++    }
++    if (!o->dragging)
++    {
++        if (o->strip_alpha > 0.0)
++        {
++            return G_SOURCE_CONTINUE;
++        }
++        strip_free (o);
++        o->drag_id = 0;
++        return G_SOURCE_REMOVE;
++    }
++    if (o->drag_ws >= 0)
++    {
++        GdkRectangle tile;
++
++        strip_tile (o, window_of_monitor (o, o->drag_to), 0, &tile);
++        scale = MIN (1.0, 0.5 * MIN (tile.width / (gdouble) o->drag->thumb.width,
++                                     tile.height / (gdouble) o->drag->thumb.height));
++    }
++    if (fabs (scale - o->drag_scale) > 0.001)
++    {
++        redraw_item (o, o->drag);
++        o->drag_scale = fabs (scale - o->drag_scale) < 0.02 ? scale : o->drag_scale + 0.35 * (scale - o->drag_scale);
++        redraw_item (o, o->drag);
++    }
++    return G_SOURCE_CONTINUE;
++}
++
++/* The dragged window is let go: it stays on the workspace or the monitor where it is, or goes back to its place */
++static void
++drag_end (Overview *o, gboolean drop)
++{
++    OverviewItem *item = o->drag;
++    OverviewWindow *from = item ? window_of_monitor (o, item->monitor) : NULL, *to = window_of_monitor (o, o->drag_to);
++    Client *c = item ? item->c : NULL;
++    gint ws = o->drag_ws;
++
++    if (o->dragging)
++    {
++        drag_cursor (o, FALSE);
++        o->drag_over = !drop;
++    }
++    if (item && o->dragging)
++    {
++        shift_begin (o);
++        o->drag = NULL;
++        o->dragging = FALSE;
++        o->moving = TRUE;
++        if (drop && from && to && from != to)
++        {
++            clientMoveBetweenMonitors (c, &from->geometry, &to->geometry);
++        }
++        if (drop && ws >= 0 && ws != (gint) c->win_workspace && !FLAG_TEST (c->flags, CLIENT_FLAG_STICKY))
++        {
++            GList *strip;
++
++            if (c == clientGetFocusOrPending ())
++            {
++                GList *with = clientListTransientOrModal (c);
++
++                clientPassFocus (o->screen_info, c, with);
++                g_list_free (with);
++            }
++            clientSetWorkspace (c, ws, TRUE);
++            for (strip = o->strip; strip; strip = strip->next)
++            {
++                StripWindow *small = strip->data;
++
++                if (small->c == c)
++                {
++                    small->win.x = frameExtentX (c);
++                    small->win.y = frameExtentY (c);
++                }
++            }
++            o->paged = TRUE;    /* it stays, also without windows */
++        }
++        if (drop)
++        {
++            sync_items (o, TRUE);
++        }
++        o->moving = FALSE;
++        shift_go (o);
++    }
++    o->drag = NULL;
++    o->dragging = FALSE;
++    o->drag_ws = -1;
++}
++
++/* Whether the pointer moves a window */
++static gboolean
++drag_motion (Overview *o, gint x, gint y)
++{
++    OverviewItem *item = o->drag;
++    OverviewWindow *win = item ? window_of_monitor (o, item->monitor) : NULL;
++    GdkRectangle point = { x, y, 1, 1 }, tile;
++    gint monitor, ws;
++
++    if (!win)
++    {
++        return FALSE;
++    }
++    if (!o->dragging)
++    {
++        if (hypot (x - o->drag_x, y - o->drag_y) < OVERVIEW_DRAG * win->scale)
++        {
++            return TRUE;
++        }
++        o->dragging = TRUE;
++        o->drag_to = item->monitor;
++        o->drag_ws = -1;
++        o->drag_scale = 1.0;
++        o->press_x = o->drag_x;
++        o->press_y = o->drag_y;
++        o->grab_x = o->drag_x - item->thumb.x;
++        o->grab_y = o->drag_y - item->thumb.y;
++        strip_create (o);
++        /* a window that lies under the row is not taken by it at once */
++        strip_tile (o, win, 0, &tile);
++        o->drag_armed = y >= win->geometry.y + strip_height (win, &tile);
++        drag_cursor (o, TRUE);
++        if (o->drag_id == 0)
++        {
++            o->drag_id = gtk_widget_add_tick_callback (((OverviewWindow *) o->windows->data)->widget, drag_tick, o, NULL);
++        }
++        overview_redraw (o);
++    }
++    redraw_item (o, item);
++    o->drag_x = x;
++    o->drag_y = y;
++    redraw_item (o, item);
++    monitor = monitor_of (o, &point);
++    win = window_of_monitor (o, monitor);
++    strip_tile (o, win, 0, &tile);
++    o->drag_armed = o->drag_armed || y >= win->geometry.y + strip_height (win, &tile) ||
++                    hypot (x - o->press_x, y - o->press_y) > tile.width / 2;
++    ws = o->drag_armed ? strip_at (o, x, y) : -1;
++    if (monitor != o->drag_to || ws != o->drag_ws)
++    {
++        o->drag_to = monitor;
++        o->drag_ws = ws;
++        overview_redraw (o);
++    }
++    return TRUE;
++}
++
+ static gboolean
+ overview_leaving (Overview *o)
+ {
+@@ -1161,11 +1991,21 @@ overview_close (Overview *o, gboolean activate)
+ {
+     if (!overview_leaving (o))
+     {
++        drag_end (o, FALSE);
+         page_finish (o);
+         overview_grab (o, FALSE);
+         if (activate && o->selected)
+         {
+-            clientCycleActivate (o->selected->c);
++            OverviewItem *item = o->selected;
++
++            if (item->minimized)
++            {
++                /* the picture that there is, for the way: the window itself may not be drawn yet */
++                item_drop_full (o, item);
++                item_take_copy (o, item);
++            }
++            clientCycleActivate (item->c);
++            item->minimized = item->minimized && FLAG_TEST (item->c->flags, CLIENT_FLAG_ICONIFIED);
+             overview_sort (o);
+         }
+         overview_go (o, 0.0);
+@@ -1217,6 +2057,7 @@ overview_page (Overview *o, gint direction, gint phase, gdouble way)
+ 
+     if (phase == GESTURE_BEGIN)
+     {
++        drag_end (o, FALSE);
+         if (screen_info->workspace_count < 2)
+         {
+             return;
+@@ -1243,6 +2084,8 @@ overview_page (Overview *o, gint direction, gint phase, gdouble way)
+             o->other_ws = page_workspace (o, o->goal);
+             sync_items (o, FALSE);
+         }
++        overview_moved (o, o->page, TRUE);
++        overview_want_live (o);
+     }
+     else if (o->page_tracking)
+     {
+@@ -1261,6 +2104,7 @@ overview_page (Overview *o, gint direction, gint phase, gdouble way)
+         {
+             o->velocity = 0.0;
+         }
++        overview_moved (o, p, FALSE);
+         o->page = p;
+         overview_redraw (o);
+         if (phase == GESTURE_END)
+@@ -1271,6 +2115,58 @@ overview_page (Overview *o, gint direction, gint phase, gdouble way)
+     }
+ }
+ 
++/* The gestures to restore (or minimize) and to maximize, where the minimized windows have a row of their own:
++ * the window goes down to it, or comes back from it. It is the selected one; if that is there already, the one under the pointer, so that one
++ * after the other can be put away without moving the pointer. */
++static void
++overview_put (Overview *o, gboolean down)
++{
++    ScreenInfo *screen_info = o->screen_info;
++    OverviewItem *item = o->selected;
++    Client *c;
++
++    if (!screen_info->params->minimized_apart || o->passing || o->tracking || overview_leaving (o) ||
++        o->page_moving || o->page_tracking)
++    {
++        return;
++    }
++    drag_end (o, FALSE);
++    if (!item || item->minimized == down)
++    {
++        Window root, child;
++        int x = 0, y = 0, wx, wy;
++        unsigned int mask;
++
++        if (!XQueryPointer (myScreenGetXDisplay (screen_info), screen_info->xroot, &root, &child, &x, &y, &wx, &wy, &mask))
++        {
++            return;
++        }
++        item = item_at (o, x, y);
++    }
++    if (!item || item->minimized == down || (down && !CLIENT_CAN_HIDE_WINDOW (item->c)))
++    {
++        return;
++    }
++    c = item->c;
++    select_item (o, item);
++    shift_begin (o);
++    o->moving = TRUE;
++    if (down)
++    {
++        clientWithdraw (c, c->win_workspace, TRUE);
++    }
++    else
++    {
++        clientShow (c, TRUE);
++        clientRaise (c, None);
++        clientSetFocus (screen_info, c, myDisplayGetCurrentTime (screen_info->display_info), NO_FOCUS_FLAG);
++        overview_hide_windows (o);      /* it is drawn only here for now, as the others */
++    }
++    sync_items (o, TRUE);
++    o->moving = FALSE;
++    shift_go (o);
++}
++
+ /* The windows one after the other as they are seen: by monitors, rows, and from left to right */
+ static gint
+ compare_seen (gconstpointer a, gconstpointer b)
+@@ -1314,6 +2210,7 @@ overview_gesture (Overview *o, gint direction, gint phase, gdouble way)
+ 
+     if (phase == GESTURE_BEGIN)
+     {
++        drag_end (o, FALSE);
+         page_finish (o);
+         o->base = o->progress;
+         if (o->pages)
+@@ -1341,6 +2238,8 @@ overview_gesture (Overview *o, gint direction, gint phase, gdouble way)
+         o->tracking = TRUE;
+         o->velocity = 0.0;
+         o->last_time = now;
++        overview_moved (o, o->progress, TRUE);
++        overview_want_live (o);
+     }
+     else if (o->tracking)
+     {
+@@ -1366,6 +2265,7 @@ overview_gesture (Overview *o, gint direction, gint phase, gdouble way)
+         {
+             o->velocity = 0.0;      /* the fingers rested before they were lifted */
+         }
++        overview_moved (o, p, FALSE);
+         if (p != o->progress)
+         {
+             o->progress = p;
+@@ -1398,6 +2298,15 @@ overview_motion (GtkWidget *widget, GdkEventMotion *event, gpointer data)
+     {
+         return TRUE;
+     }
++    if (o->drag && !(event->state & GDK_BUTTON1_MASK))
++    {
++        drag_end (o, FALSE);        /* the release went somewhere else */
++        o->pointer_x = o->pointer_y = -10000;
++    }
++    if (drag_motion (o, x, y))
++    {
++        return TRUE;
++    }
+     if (ABS (x - o->pointer_x) > 2 || ABS (y - o->pointer_y) > 2)
+     {
+         OverviewItem *hot = close_at (o, x, y);
+@@ -1428,6 +2337,15 @@ overview_press (GtkWidget *widget, GdkEventButton *event, gpointer data)
+         {
+             o->pressed = close_at (o, x, y);
+         }
++        drag_end (o, FALSE);
++        o->drag_over = FALSE;
++        if (event->button == 1 && !o->pressed && o->progress >= 1.0 &&
++            (o->windows->next || o->screen_info->workspace_count > 1))
++        {
++            o->drag = item_at (o, x, y);    /* there is somewhere to go */
++            o->drag_x = x;
++            o->drag_y = y;
++        }
+     }
+     return TRUE;
+ }
+@@ -1439,6 +2357,21 @@ overview_button (GtkWidget *widget, GdkEventButton *event, gpointer data)
+     Overview *o = win->overview;
+     OverviewItem *item = item_at (o, event->x * win->scale + win->geometry.x, event->y * win->scale + win->geometry.y);
+ 
++    if (o->dragging)
++    {
++        if (event->button == 1)
++        {
++            drag_end (o, TRUE);
++            o->pointer_x = o->pointer_y = -10000;
++        }
++        return TRUE;
++    }
++    o->drag = NULL;
++    if (o->drag_over && event->button == 1)
++    {
++        o->drag_over = FALSE;
++        return TRUE;
++    }
+     /* at the release, so that the window below does not get one without a press */
+     /* the close button, or the middle button anywhere on the window; the overview stays */
+     if (o->pressed || event->button == 2)
+@@ -1491,6 +2424,11 @@ client_is_shown (Client *c)
+ {
+     guint range = clientIsModal (c) ? SEARCH_INCLUDE_SKIP_TASKBAR | SEARCH_INCLUDE_SKIP_PAGER : 0;
+ 
++    if (FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED))
++    {
++        return !FLAG_TEST (c->xfwm_flags, XFWM_FLAG_WAS_SHOWN) &&
++               clientSelectMask (c, NULL, range | SEARCH_INCLUDE_HIDDEN, WINDOW_REGULAR_FOCUSABLE);
++    }
+     return FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) &&
+            clientSelectMask (c, NULL, range, WINDOW_REGULAR_FOCUSABLE);
+ }
+@@ -1553,42 +2491,67 @@ overview_pictures (gpointer data)
+     return FALSE;
+ }
+ 
+-/* The pictures of the windows that have drawn something, with each frame, but not while anything moves */
++/* The pictures of the windows that have drawn something, with each frame, but not while anything moves. Fingers
++ * that rest on the touchpad, at the end of the way or on it, do not move anything. */
+ static gboolean
+ overview_live (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+ {
+     Overview *o = data;
+     gint64 start = g_get_monotonic_time ();
+-    gboolean taken = FALSE;
++    gboolean held = o->tracking || o->page_tracking, taken = FALSE, waiting = FALSE;
+     GList *li;
+ 
+-    if (o->done)
++    if (o->done || (o->passing && !held))
+     {
+         o->live_id = 0;
+         return G_SOURCE_REMOVE;
+     }
+-    if (o->progress < 1.0 || o->tracking || o->page_moving || o->page_tracking || o->picture_id != 0 ||
++    if ((held ? !overview_resting (o) : o->progress < 1.0) || o->page_moving || o->picture_id != 0 ||
+         start < o->settle_time || start < o->picture_time + o->picture_delay)
+     {
+         return G_SOURCE_CONTINUE;
+     }
++    if (held)
++    {
++        overview_previews (o);
++    }
+     for (li = o->items; li; li = li->next)
+     {
+         OverviewItem *item = li->data;
+         OverviewWindow *win = window_of_monitor (o, item->monitor);
+ 
+-        if (item->stale && win)
++        if (item->stale && win && item->settle_time > start)
+         {
+-            item_take_picture (o, item, win);
+-            redraw_item (o, item);
++            waiting = TRUE;
++        }
++        else if (item->stale && win)
++        {
++            item->settle_time = 0;
++            if (o->passing)
++            {
++                item->stale = FALSE;    /* drawn from the window itself */
++            }
++            else
++            {
++                item_take_picture (o, item, win);
++                redraw_item (o, item);
++            }
+             taken = TRUE;
+         }
+     }
++    if (!taken && (waiting || held))
++    {
++        return G_SOURCE_CONTINUE;
++    }
+     if (!taken)
+     {
+         o->live_id = 0;
+         return G_SOURCE_REMOVE;
+     }
++    if (o->passing || o->progress < 1.0 || o->page_tracking)
++    {
++        overview_redraw (o);            /* they are not at their places in the overview */
++    }
+     /* a slow X server gets time for other things */
+     XSync (myScreenGetXDisplay (o->screen_info), FALSE);
+     o->picture_time = start;
+@@ -1599,7 +2562,7 @@ overview_live (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+ static void
+ overview_want_live (Overview *o)
+ {
+-    if (o->live_id == 0 && !o->passing && !o->done && o->windows)
++    if (o->live_id == 0 && !o->done && o->windows && (!o->passing || o->tracking))
+     {
+         o->live_id = gtk_widget_add_tick_callback (((OverviewWindow *) o->windows->data)->widget,
+                                                    overview_live, o, NULL);
+@@ -1625,7 +2588,7 @@ client_belongs (Overview *o, Client *c, gint ws)
+     }
+     return ((gint) c->win_workspace == ws || FLAG_TEST (c->flags, CLIENT_FLAG_STICKY)) &&
+            !FLAG_TEST (c->xfwm_flags, XFWM_FLAG_WAS_SHOWN) &&
+-           clientSelectMask (c, NULL, SEARCH_INCLUDE_ALL_WORKSPACES |
++           clientSelectMask (c, NULL, SEARCH_INCLUDE_ALL_WORKSPACES | SEARCH_INCLUDE_HIDDEN |
+                              (clientIsModal (c) ? SEARCH_INCLUDE_SKIP_TASKBAR | SEARCH_INCLUDE_SKIP_PAGER : 0),
+                              WINDOW_REGULAR_FOCUSABLE);
+ }
+@@ -1655,7 +2618,7 @@ sync_items (Overview *o, gboolean live)
+         }
+         for (li = o->windows; li; li = li->next)
+         {
+-            ((OverviewWindow *) li->data)->changed = FALSE;
++            ((OverviewWindow *) li->data)->changed = o->moving;
+         }
+         for (c = screen_info->clients, i = 0; c && i < screen_info->client_count; c = c->next, i++)
+         {
+@@ -1663,6 +2626,7 @@ sync_items (Overview *o, gboolean live)
+             OverviewWindow *win;
+             GdkRectangle now;
+             gint monitor;
++            gboolean minimized = !o->passing && FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED);
+ 
+             if (!client_belongs (o, c, ws))
+             {
+@@ -1689,7 +2653,8 @@ sync_items (Overview *o, gboolean live)
+                 o->items = g_list_prepend (o->items, item);
+             }
+             item->seen = TRUE;
+-            if (item->monitor != monitor || item->win.width != now.width || item->win.height != now.height)
++            if (item->monitor != monitor || item->win.width != now.width || item->win.height != now.height ||
++                item->minimized != minimized)
+             {
+                 if ((win = window_of_monitor (o, item->monitor)) != NULL)
+                 {
+@@ -1701,6 +2666,7 @@ sync_items (Overview *o, gboolean live)
+                 }
+                 item_drop_full (o, item);
+                 item->live = live;
++                item->minimized = minimized;
+             }
+             item->win = now;
+             item->monitor = monitor;
+@@ -1724,18 +2690,17 @@ sync_items (Overview *o, gboolean live)
+                     here = g_list_prepend (here, item);
+                 }
+             }
+-            layout_monitor (here, &win->geometry, win->scale);
++            layout_monitor (here, &win->geometry, win->scale, screen_info->params->minimized_apart);
+             for (lj = here; lj; lj = lj->next)
+             {
+                 OverviewItem *item = lj->data;
+ 
+-                if (!o->pages && !item->full)
++                if (!o->pages && !item->full && !item->minimized)
+                 {
+                     item_take_full (o, item);
+                 }
+                 item->stale = TRUE;
+-                if (item->surface && (cairo_xlib_surface_get_width (item->surface) != item->thumb.width ||
+-                                      cairo_xlib_surface_get_height (item->surface) != item->thumb.height))
++                if (item->surface && !surface_fits (item) && (!o->moving || (o->page_moving || o->page_tracking)))
+                 {
+                     item_drop_picture (o, item);
+                 }
+@@ -1769,6 +2734,7 @@ sync_items (Overview *o, gboolean live)
+         o->picture_id = g_idle_add (overview_pictures, o);
+     }
+     overview_want_live (o);
++    overview_previews (o);
+ }
+ 
+ static gboolean
+@@ -1864,7 +2830,16 @@ overview_event_filter (XfwmEvent *event, gpointer data)
+             overview_close (o, FALSE);      /* the button in the panel again */
+             return EVENT_FILTER_STOP;
+         }
+-        if (ev->data.l[0] <= GESTURE_RIGHT && (ev->data.l[0] >= GESTURE_LEFT) == o->pages)
++        /* the gestures that are set to restore, or to restore or minimize, with any number of fingers */
++        if (ev->data.l[0] == 6 || (ev->data.l[0] == 4 && ev->data.l[2] == XK_Down))
++        {
++            overview_put (o, TRUE);
++        }
++        else if (ev->data.l[0] == 4 && ev->data.l[2] == XK_Up)      /* the one set to maximize */
++        {
++            overview_put (o, FALSE);
++        }
++        else if (ev->data.l[0] <= GESTURE_RIGHT && (ev->data.l[0] >= GESTURE_LEFT) == o->pages)
+         {
+             overview_gesture (o, ev->data.l[0], ev->data.l[1], ev->data.l[2] / 1000.0);
+         }
+@@ -1880,6 +2855,15 @@ overview_event_filter (XfwmEvent *event, gpointer data)
+         }
+         return EVENT_FILTER_STOP;
+     }
++    if (!o->passing && event->meta.type == XFWM_EVENT_XEVENT && event->meta.xevent->type == ClientMessage &&
++        event->meta.xevent->xclient.message_type == display_info->atoms[WM_CHANGE_STATE] &&
++        event->meta.xevent->xclient.data.l[0] == IconicState && event->meta.xevent->xclient.data.l[1] == 7)
++    {
++        /* the gesture that is set to minimize, marked by Touchegg: it names the active window, but here it is for
++         * the selected one. A program that minimizes its own window does not have the mark. */
++        overview_put (o, TRUE);
++        return EVENT_FILTER_STOP;
++    }
+     if ((o->passing || overview_leaving (o)) &&
+         ((event->meta.type == XFWM_EVENT_KEY && event->key.pressed) ||
+          (event->meta.type == XFWM_EVENT_BUTTON && event->button.pressed) ||
+@@ -1966,6 +2950,12 @@ overview_event_filter (XfwmEvent *event, gpointer data)
+                         overview_close (o, TRUE);
+                         break;
+                     case XK_Escape:
++                        if (o->dragging)
++                        {
++                            drag_end (o, FALSE);
++                            o->pointer_x = o->pointer_y = -10000;
++                            break;
++                        }
+                         overview_close (o, FALSE);
+                         break;
+                     default:
+@@ -2008,9 +2998,13 @@ overview_event_filter (XfwmEvent *event, gpointer data)
+                     break;
+                 case UnmapNotify:
+                     c = myScreenGetClientFromWindow (screen_info, event->meta.xevent->xunmap.window, SEARCH_WINDOW);
+-                    if (c && c->ignore_unmap && (o->pages || o->page_moving || o->page_tracking))
++                    if (c && ((c->ignore_unmap && (o->pages || o->page_moving || o->page_tracking)) ||
++                              (!o->passing && FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED))))
+                     {
+-                        c = NULL;       /* the workspace has changed, it is still on the way out */
++                        /* the workspace has changed, it is still on the way out; or it stays as a minimized one
++                         * (the event comes twice, from the frame as well) */
++                        c = NULL;
++                        sync = TRUE;
+                     }
+                     break;
+                 case ConfigureNotify:
+@@ -2124,6 +3118,7 @@ overview_run (ScreenInfo *screen_info, gint direction, XfwmEventKey *key)
+ 
+     o.screen_info = screen_info;
+     o.other_ws = -1;
++    o.drag_ws = -1;
+     o.page = o.page_to = screen_info->current_ws;
+     o.desktop = desktop;
+     o.pages = direction >= GESTURE_LEFT;
+@@ -2135,7 +3130,7 @@ overview_run (ScreenInfo *screen_info, gint direction, XfwmEventKey *key)
+     if (!o.passing)
+     {
+         overview_grab (&o, TRUE);
+-        if (!o.grabbed)
++        if (!o.grabbed && key && key->keycode)
+         {
+             myDisplayBeep (display_info);
+             return;
+@@ -2167,6 +3162,10 @@ overview_run (ScreenInfo *screen_info, gint direction, XfwmEventKey *key)
+         if (!o.passing)
+         {
+             select_first (&o);
++            if (!o.grabbed)
++            {
++                overview_grab_wait (&o);
++            }
+         }
+         for (li = o.windows; li; li = li->next)
+         {
+@@ -2198,10 +3197,24 @@ overview_run (ScreenInfo *screen_info, gint direction, XfwmEventKey *key)
+         clientOverviewHide (screen_info, OVERVIEW_HIDE_NONE);
+     }
+ 
++    if (o.grab_id)
++    {
++        g_source_remove (o.grab_id);
++    }
++    overview_focus_back (&o);
+     if (o.sync_id)
+     {
+         g_source_remove (o.sync_id);
+     }
++    if (o.drag_id)
++    {
++        gtk_widget_remove_tick_callback (((OverviewWindow *) o.windows->data)->widget, o.drag_id);
++    }
++    strip_free (&o);
++    if (o.shift_id)
++    {
++        gtk_widget_remove_tick_callback (((OverviewWindow *) o.windows->data)->widget, o.shift_id);
++    }
+     if (o.picture_id)
+     {
+         g_source_remove (o.picture_id);
+diff --git a/src/settings.c b/src/settings.c
+index b0badb5..a6896f5 100644
+--- a/src/settings.c
++++ b/src/settings.c
+@@ -801,6 +801,8 @@ loadSettings (ScreenInfo *screen_info)
+         {"raise_with_any_button", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"repeat_urgent_blink", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"resize_margin", NULL, G_TYPE_INT, TRUE},
++        {"live_minimized", NULL, G_TYPE_BOOLEAN, TRUE},
++        {"minimized_apart", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"resize_opacity", NULL, G_TYPE_INT, TRUE},
+         {"scroll_workspaces", NULL, G_TYPE_BOOLEAN, TRUE},
+         {"shadow_delta_height", NULL, G_TYPE_INT, TRUE},
+@@ -946,6 +948,10 @@ loadSettings (ScreenInfo *screen_info)
+         getBoolValue ("snap_to_windows", rc);
+     screen_info->params->snap_resist =
+         getBoolValue ("snap_resist", rc);
++    screen_info->params->live_minimized =
++        getBoolValue ("live_minimized", rc);
++    screen_info->params->minimized_apart =
++        getBoolValue ("minimized_apart", rc);
+     screen_info->params->resize_margin =
+         getIntValue ("resize_margin", rc);
+     screen_info->params->snap_width =
+@@ -1581,6 +1587,14 @@ cb_xfwm4_channel_property_changed(XfconfChannel *channel, const gchar *property_
+                 {
+                     screen_info->params->toggle_workspaces = g_value_get_boolean (value);
+                 }
++                else if (!strcmp (name, "live_minimized"))
++                {
++                    screen_info->params->live_minimized = g_value_get_boolean (value);
++                }
++                else if (!strcmp (name, "minimized_apart"))
++                {
++                    screen_info->params->minimized_apart = g_value_get_boolean (value);
++                }
+                 else if (!strcmp (name, "unredirect_overlays"))
+                 {
+                     screen_info->params->unredirect_overlays = g_value_get_boolean (value);
+diff --git a/src/settings.h b/src/settings.h
+index 54a43fb..84db433 100644
+--- a/src/settings.h
++++ b/src/settings.h
+@@ -217,6 +217,8 @@ struct _XfwmParams
+     int shadow_delta_y;
+     int shadow_opacity;
+     int resize_margin;
++    gboolean live_minimized;
++    gboolean minimized_apart;
+     int thixo_snap_full;
+     int thixo_snap_reset;
+     int thixo_snap_start;
+diff --git a/src/tabwin.c b/src/tabwin.c
+index a5ab85d..1e8a278 100644
+--- a/src/tabwin.c
++++ b/src/tabwin.c
+@@ -983,6 +983,10 @@ tabwinRemoveClient (Tabwin *tabwin, Client *c)
+             if (client_list == tabwin->selected)
+             {
+                 tabwinSelectNext (tabwin);
++                if (client_list == tabwin->selected)
++                {
++                    tabwin->selected = NULL;    /* Antibody: it was the last one */
++                }
+             }
+             *tabwin->client_list = g_list_delete_link (*tabwin->client_list, client_list);
+             break;
+diff --git a/src/workspaces.c b/src/workspaces.c
+index c385c14..2e45442 100644
+--- a/src/workspaces.c
++++ b/src/workspaces.c
+@@ -334,7 +334,7 @@ workspaceSwitch (ScreenInfo *screen_info, gint new_ws, Client * c2, gboolean upd
+         {
+             if (c == previous)
+             {
+-                FLAG_SET (previous->xfwm_flags, XFWM_FLAG_FOCUS);
++                clientInitFocusFlag (previous);
+                 clientSetFocus (screen_info, NULL, timestamp, FOCUS_IGNORE_MODAL);
+             }
+             if (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) && !FLAG_TEST (c->flags, CLIENT_FLAG_STICKY))
+@@ -362,11 +362,12 @@ workspaceSwitch (ScreenInfo *screen_info, gint new_ws, Client * c2, gboolean upd
+         }
+         else if (new_ws == (gint) c->win_workspace)
+         {
+-            if ((!new_focus) && FLAG_TEST (c->xfwm_flags, XFWM_FLAG_FOCUS))
++            /* the flag stays: it says which window was the last active one here (see clientUpdateFocus), also if
++             * this workspace is left again before the window has received the focus */
++            if ((!new_focus) && FLAG_TEST (c->xfwm_flags, XFWM_FLAG_FOCUS) && FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE))
+             {
+                 new_focus = c;
+             }
+-            FLAG_UNSET (c->xfwm_flags, XFWM_FLAG_FOCUS);
+         }
+     }
+ 
