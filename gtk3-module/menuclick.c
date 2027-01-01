@@ -226,6 +226,12 @@ handle_press (XIDeviceEvent *event)
         XSync (GDK_DISPLAY_XDISPLAY (display), False);
     }
     XIAllowEvents (grab_dpy, event->deviceid, mode, event->time);
+    /*
+     * The grab of a press ends when the button is released. For a finger we get no release, unless its press was
+     * replayed, and the grab stayed: the next click came to us instead of to the window below it. So it ends here.
+     */
+    if (mode == XIAsyncDevice && (event->flags & XIPointerEmulated))
+        XIUngrabDevice (grab_dpy, event->deviceid, CurrentTime);
     XFlush (grab_dpy);
     if (menus == NULL && active_popup () == NULL)
         release_buttons ();
