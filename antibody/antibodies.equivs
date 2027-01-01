@@ -42,6 +42,7 @@ Files: antibodies /usr/bin/
  intents/settings.intent /usr/share/antibody/intents/
  intents/gtk-click-stays.intent /usr/share/antibody/intents/
  intents/super-tap.intent /usr/share/antibody/intents/
+ intents/start-menu.intent /usr/share/antibody/intents/
  intents/thunar-remote.intent /usr/share/antibody/intents/
  intents/gvfs-reads.intent /usr/share/antibody/intents/
  intents/image-viewer.intent /usr/share/antibody/intents/

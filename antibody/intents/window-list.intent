@@ -3,7 +3,7 @@ Program=Panel
 Program[ja]=パネル
 Title=A window list of the taskbar that follows the pointer and the hand
 Title[ja]=タスクバーのウィンドウ一覧を、ポインターと操作に素直に従わせる
-Antibodies=dock-peek-delay;dock-peek-window;dock-hide-peek-on-press;dock-middle-click-close
+Antibodies=dock-peek-delay;dock-peek-window;dock-hide-peek-on-press;dock-middle-click-close;dock-list-stays;panel-popup-place
 Restart=xfce4-panel -r
 
 [dock-peek-delay]
@@ -29,3 +29,15 @@ Description=A middle click on a window in the list closes it
 Description[ja]=一覧のウィンドウを中クリックすると、そのウィンドウを閉じる
 Kind=patch
 Fix=patches/xfce4-docklike-plugin/window-list-delay-and-close.patch
+
+[dock-list-stays]
+Description=The window list stays at its place when a window comes or goes while the panel has hidden itself; it jumped to another edge of the screen. It closes when the window chosen in it takes the place of the panel (full screen) or is the only one of the list and on another workspace; it came up again in the corner of the screen
+Description[ja]=パネルが隠れた後にウィンドウが増減しても、開いているウィンドウ一覧は元の場所にとどまる。元は画面の別の端へ飛んだ。一覧で選んだウィンドウがパネルの場所を覆う(全画面)時や、別のワークスペースにある唯一のウィンドウの時は、一覧を閉じる。元は画面の隅に出直した
+Kind=patch
+Fix=patches/xfce4-docklike-plugin/zz-window-list-stays.patch
+
+[panel-popup-place]
+Description=The window list of a panel that was hidden comes up beside the panel; it came at the top of the screen
+Description[ja]=隠れていたパネルのウィンドウ一覧などが、パネルの横に出る。元は画面の上端に出ることがあった
+Kind=patch
+Fix=patches/xfce4-panel/popup-place.patch

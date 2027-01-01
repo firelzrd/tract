@@ -3,24 +3,37 @@ Program=Window manager
 Program[ja]=ウィンドウマネージャー
 Title=See the windows themselves while choosing one
 Title[ja]=ウィンドウの中身を見ながら選ぶ
-Antibodies=alt-tab-peek;window-overview;window-overview-button
+Antibodies=alt-tab-peek;switch-glow;window-overview;window-overview-button;workspace-last-window
 Restart=xfwm4 --replace
 
 [alt-tab-peek]
-Description=While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window still gets the frame. Needs the compositor
-Description[ja]=Alt+Tab を押している間、選択中のウィンドウをその場所で手前に出し、ほかをほとんど透明にする (タスクバーのウィンドウ一覧と同じ見せ方)。元は青い枠だけだった。素早い Alt+Tab では途中の画面は変わらない。最小化中のウィンドウには枠を出す。コンポジターが必要
+Description=While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window is shown too, live. Needs the compositor
+Description[ja]=Alt+Tab を押している間、選択中のウィンドウをその場所で手前に出し、ほかをほとんど透明にする (タスクバーのウィンドウ一覧と同じ見せ方)。元は青い枠だけだった。素早い Alt+Tab では途中の画面は変わらない。最小化中のウィンドウも中身を見せる。コンポジターが必要
 Kind=patch
-Fix=patches/xfwm4/z-alt-tab-peek.patch
+Fix=patches/xfwm4/z-alt-tab-peek.patch;patches/xfwm4/zzzzz-minimized-workspaces-glow.patch
 
 [window-overview]
-Description=Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. The key can be changed in the settings. Needs the compositor
-Description[ja]=Win+S で、ワークスペースのウィンドウを、それぞれのあるディスプレイに重ねずに並べる。中身はリアルタイムで動く。矢印キーと Enter、マウス、タップで選び、右上の丸い × か中クリックで閉じる。一覧は Esc、Win+S、何もない所のクリックで閉じる。アクティブなウィンドウか、ポインターのあるディスプレイから始まる。タッチパッドのスワイプでは指に付いて動く。キーは設定で変えられる。コンポジターが必要
+Description=Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. Minimized windows stand in a row below, or among the others, as set in the settings. A window dragged in the list goes to another monitor, or to another workspace by the row of workspaces that comes up. A gesture that restores or minimizes acts on the selected window. The key can be changed in the settings. Needs the compositor
+Description[ja]=Win+S で、ワークスペースのウィンドウを、それぞれのあるディスプレイに重ねずに並べる。中身はリアルタイムで動く。矢印キーと Enter、マウス、タップで選び、右上の丸い × か中クリックで閉じる。一覧は Esc、Win+S、何もない所のクリックで閉じる。アクティブなウィンドウか、ポインターのあるディスプレイから始まる。タッチパッドのスワイプでは指に付いて動く。最小化したウィンドウは下の列に分けて、または他と混ぜて並べる（設定で選ぶ）。一覧の中でウィンドウをドラッグすると、別のディスプレイや、その時に出るワークスペースの列で別のワークスペースに移せる。元に戻す・最小化のジェスチャーは選択中のウィンドウに効く。キーは設定で変えられる。コンポジターが必要
 Kind=patch
-Fix=patches/xfwm4/zz-window-overview.patch;patches/xfwm4/zzzz-overview-live-and-gestures.patch
+Fix=patches/xfwm4/zz-window-overview.patch;patches/xfwm4/zzzz-overview-live-and-gestures.patch;patches/xfwm4/zzzzz-minimized-workspaces-glow.patch
 
 [window-overview-button]
 Description=A button beside the start button shows the list of windows. It is added once to a panel that you already have, and stays away if you remove it
 Description[ja]=スタートボタンの隣に、ウィンドウの一覧を出すボタンを置く。すでにあるパネルには一度だけ追加し、外せば再び付くことはない
 Kind=config
 Fix=antibody/session/first-login
+Switch=none
+
+[switch-glow]
+Description=The window chosen with Alt+Tab or a swipe of three fingers shines around its border for less than half a second; a maximized or full screen window shines inside its edge. Needs the compositor
+Description[ja]=Alt+Tab や3本指のスワイプで選んだウィンドウの縁のまわりが、0.5秒足らず光って消える。最大化・全画面のウィンドウでは縁の内側が光る。コンポジターが必要
+Kind=patch
+Fix=patches/xfwm4/zzzzz-minimized-workspaces-glow.patch
+
+[workspace-last-window]
+Description=A workspace comes back with the window that was active there last, also after passing it quickly or when the panel had the focus; before, another window could become active
+Description[ja]=ワークスペースに戻ると、そこで最後にアクティブだったウィンドウがアクティブになる。素早く通り過ぎた後や、パネルにフォーカスがあった後でも同じ。元は別のウィンドウになることがあった
+Kind=patch
+Fix=patches/xfwm4/zzzzz-minimized-workspaces-glow.patch
 Switch=none

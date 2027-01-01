@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-88)
+- [All antibodies](#all-antibodies-94)
 
 ## Menus and clicks
 
@@ -40,8 +40,10 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Settings and other dialogs of GNOME applications are windows of their own**, not sheets inside the application.
 
 **Choosing a window**
-- **Alt+Tab shows the window itself:** the selected one in front, the others almost transparent, instead of a blue frame.
-- **Win+S, the button beside the start button or four fingers up show all windows side by side**, live and each on its monitor; choose with the arrow keys, the mouse or a tap, or close one with its round button or a middle click.
+- **Alt+Tab shows the window itself:** the selected one in front, the others almost transparent, instead of a blue frame. The one you choose shines shortly.
+- **Win+S, the button beside the start button or four fingers up show all windows side by side**, live and each on its monitor; choose with the arrow keys, the mouse or a tap, or close one with its round button or a middle click. Minimized windows are there too.
+- **Drag a window in that list to another workspace or monitor.**
+- **A workspace comes back with the window you used last.**
 
 **Moving and snapping**
 - **Snap only when you mean it.** A window snaps to screen borders and other windows while you move it slowly; move it fast and it passes freely. The timing and speed can be set.
@@ -83,6 +85,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **Speaker and microphone sliders have their own icons.**
 
 **Start menu**
+- **It opens the moment you press the button,** not when you let go, and is prepared beforehand, also for its first opening.
 - **Pin to the taskbar** from the right-click menu of any application.
 - **Rounded corners and shadow** like other menus.
 - A plain grid icon as the start button.
@@ -122,7 +125,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - **All shortcuts of an action work** when it has several, and more window actions can be given keys.
 - **Keyboard Remapper:** pick a key on a picture of your keyboard and choose what it does: another key or shortcut, a sequence, or nothing.
 - **The pointer hides while you use a touch screen**, and comes back when you move the mouse.
-- **Touchpad gestures that follow your fingers:** three fingers maximize, restore and switch windows; four fingers show the list of windows or the desktop and switch workspaces. *Touchpad Gestures* in the settings shows each one as a moving picture and lets you choose another.
+- **Touchpad gestures that follow your fingers:** three fingers maximize, restore, minimize and switch windows; four fingers show the list of windows or the desktop and switch workspaces. *Touchpad Gestures* in the settings shows each one as a moving picture and lets you choose another.
 - **Tap to click** on touchpads, also on the login screen.
 - **Tab in the terminal ignores upper and lower case:** `cd dow` + Tab finds Downloads.
 
@@ -189,7 +192,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (88)
+## All antibodies (94)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -363,6 +366,8 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `dock-peek-window`: While the pointer is on a window of the list, that window is shown in front at its place and every other window almost transparent, at once; leaving the list, a click or the list closing ends it. Needs the compositor
 - `dock-hide-peek-on-press`: A click outside the dock, such as on the start button, or a key closes the window list at once
 - `dock-middle-click-close`: A middle click on a window in the list closes it
+- `dock-list-stays`: The window list stays at its place when a window comes or goes while the panel has hidden itself; it jumped to another edge of the screen. It closes when the window chosen in it takes the place of the panel (full screen) or is the only one of the list and on another workspace; it came up again in the corner of the screen
+- `panel-popup-place`: The window list of a panel that was hidden comes up beside the panel; it came at the top of the screen
 
 ### Power manager
 
@@ -390,6 +395,11 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 - `settings-click-stays`: A click in the settings window does not move the list under the pointer
 
 ### Start menu
+
+**The start menu opens at once**
+
+- `start-button-on-press`: The start menu opens when the start button is pressed, and a second press closes it; before, it waited until the button was let go
+- `start-menu-ready`: The list of applications, the layout and the icons of the start menu are prepared while it is closed: after login, after it was closed and after applications were installed or removed; before, the first opening waited for them
 
 **Pin an application to the dock from the start menu**
 
@@ -461,13 +471,15 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 
 **See the windows themselves while choosing one**
 
-- `alt-tab-peek`: While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window still gets the frame. Needs the compositor
-- `window-overview`: Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. The key can be changed in the settings. Needs the compositor
+- `alt-tab-peek`: While Alt+Tab is held, the selected window is shown in front at its place and every other window almost transparent, as for the window list of the taskbar, instead of a blue frame; a quick Alt+Tab changes nothing on the screen in between. A minimized window is shown too, live. Needs the compositor
+- `switch-glow`: The window chosen with Alt+Tab or a swipe of three fingers shines around its border for less than half a second; a maximized or full screen window shines inside its edge. Needs the compositor
+- `window-overview`: Win+S shows the windows of the workspace side by side, each on the monitor it is on, with their contents live. The arrow keys and Enter, the mouse or a tap choose one; the round button at its corner or a middle click closes it; Esc, Win+S or a click beside them closes the list. It begins at the active window, or on the monitor with the pointer. With swipes on the touchpad it follows the fingers. Minimized windows stand in a row below, or among the others, as set in the settings. A window dragged in the list goes to another monitor, or to another workspace by the row of workspaces that comes up. A gesture that restores or minimizes acts on the selected window. The key can be changed in the settings. Needs the compositor
 - `window-overview-button`: A button beside the start button shows the list of windows. It is added once to a panel that you already have, and stays away if you remove it
+- `workspace-last-window`: A workspace comes back with the window that was active there last, also after passing it quickly or when the panel had the focus; before, another window could become active
 
 **Swipes with three and four fingers**
 
-- `touchpad-gestures`: Three fingers up and down maximize and restore the window, to the sides they switch windows; four fingers up and down show the list of windows and the desktop, to the sides they switch workspaces, and all of these follow the fingers. A tap with two fingers on a touch screen is a right click. "Touchpad Gestures" in the settings gives each swipe another action. Made by Touchégg
+- `touchpad-gestures`: Three fingers up maximize the window, down restore it or, when it is not maximized, minimize it, to the sides they switch windows; four fingers up and down show the list of windows and the desktop, to the sides they switch workspaces, and all of these follow the fingers. A tap with two fingers on a touch screen is a right click. A quick swipe to the side with three fingers switches exactly one window. "Touchpad Gestures" in the settings gives each swipe another action. Made by Touchégg
 
 **No pointer in the way on a touch screen**
 

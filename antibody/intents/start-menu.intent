@@ -1,0 +1,19 @@
+[Intent]
+Program=Panel
+Program[ja]=パネル
+Title=The start menu opens at once
+Title[ja]=スタートメニューをすぐに開く
+Antibodies=start-button-on-press;start-menu-ready
+Restart=xfce4-panel -r
+
+[start-button-on-press]
+Description=The start menu opens when the start button is pressed, and a second press closes it; before, it waited until the button was let go
+Description[ja]=スタートボタンを押した瞬間にスタートメニューが開き、もう一度押した瞬間に閉じる。元はボタンを離すまで待っていた
+Kind=patch
+Fix=patches/xfce4-zorinmenulite-plugin/start-button-on-press.patch
+
+[start-menu-ready]
+Description=The list of applications, the layout and the icons of the start menu are prepared while it is closed: after login, after it was closed and after applications were installed or removed; before, the first opening waited for them
+Description[ja]=スタートメニューのアプリ一覧・配置・アイコンを、閉じている間に用意しておく。ログイン後、閉じた後、アプリの追加や削除の後に行う。元は初めて開く時に待たされた
+Kind=patch
+Fix=patches/xfce4-zorinmenulite-plugin/start-button-on-press.patch
