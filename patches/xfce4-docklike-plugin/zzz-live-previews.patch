@@ -1,0 +1,196 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-3+, that of docklike
+Description: Live pictures in the window list
+ The pictures follow the windows as long as the list is open; they did so only while the pointer was on the button of
+ the taskbar. The xfwm4 of TRACT is asked to map minimized windows and those of other workspaces meanwhile, so that
+ there is something to take a picture of (antibody dock-live-previews). Needs the patches before it.
+Forwarded: no
+
+diff -ruN a/src/GroupMenu.cpp b/src/GroupMenu.cpp
+--- a/src/GroupMenu.cpp	2027-01-02 02:18:48.082349559 +0900
++++ b/src/GroupMenu.cpp	2027-01-02 03:37:58.918765486 +0900
+@@ -74,6 +74,11 @@
+ 		return false;
+ 	});
+ 
++	mLiveTimeout.setup(250, [this]() {
++		wantLive();
++		return true;
++	});
++
+ 	//--------------------------------------------------
+ 
+ 	g_signal_connect(G_OBJECT(mWindow), "enter-notify-event",
+@@ -124,6 +129,7 @@
+ GroupMenu::~GroupMenu()
+ {
+ 	mPopupIdle.stop();
++	mLiveTimeout.stop();
+ 	gtk_widget_destroy(mWindow);
+ }
+ 
+@@ -246,9 +252,38 @@
+ 			updatePosition(wx, wy);
+ 		}
+ 		gtk_widget_show(mWindow);
++		if (Settings::showPreviews)
++		{
++			mLiveTicks = 0;
++			wantLive();
++			mLiveTimeout.start();
++		}
+ 	}
+ }
+ 
++// The pictures follow the windows as long as the list is open. They were taken only while the pointer was on the button
++// of the taskbar; the windows of other workspaces and the minimized ones have to be asked for (dock-live-previews)
++void GroupMenu::wantLive()
++{
++	uint every = MAX(1, (Settings::previewSleep ? Settings::previewSleep : 1000) / 250), tick = mLiveTicks++;
++	bool take = tick >= 2 && (tick - 2) % every == 0;
++	GtkRequisition before, after;
++
++	// it is hidden for a moment when its only window goes and comes back with the workspace
++	if (!gtk_widget_get_visible(mWindow))
++		return;
++	gtk_widget_get_preferred_size(mWindow, nullptr, &before);
++	mGroup->mWindows.forEach([this, take](GroupWindow* w) -> void {
++		w->mGroupMenuItem->wantLive(mWindow);
++		if (take)
++			w->mGroupMenuItem->updatePreview();
++	});
++	// the first picture of a window makes the list larger: it must not grow over the panel
++	gtk_widget_get_preferred_size(mWindow, nullptr, &after);
++	if (before.width != after.width || before.height != after.height)
++		mPopupIdle.start();
++}
++
+ void GroupMenu::updateOrientation()
+ {
+ 	XfcePanelPluginMode panelMode = xfce_panel_plugin_get_mode(Plugin::mXfPlugin);
+@@ -314,7 +349,11 @@
+ 	if (mVisible)
+ 		peekWindowEnd();
+ 	mVisible = false;
++	mLiveTimeout.stop();
+ 	gtk_widget_hide(mWindow);
++	mGroup->mWindows.forEach([](GroupWindow* w) -> void {
++		w->mGroupMenuItem->wantLive(nullptr);
++	});
+ }
+ 
+ void GroupMenu::showPreviewsChanged()
+diff -ruN a/src/GroupMenu.hpp b/src/GroupMenu.hpp
+--- a/src/GroupMenu.hpp	2027-01-02 02:18:48.080380492 +0900
++++ b/src/GroupMenu.hpp	2027-01-02 03:37:44.560012956 +0900
+@@ -46,6 +46,7 @@
+ 	void updatePosition(gint wx, gint wy);
+ 	void hide();
+ 	void showPreviewsChanged();
++	void wantLive();
+ 
+ 	uint getPointerDistance();
+ 
+@@ -58,6 +59,8 @@
+ 	bool mMouseHover;
+ 
+ 	Help::Gtk::Idle mPopupIdle;
++	Help::Gtk::Timeout mLiveTimeout;
++	uint mLiveTicks;
+ };
+ 
+ #endif // GROUP_MENU_HPP
+diff -ruN a/src/GroupMenuItem.cpp b/src/GroupMenuItem.cpp
+--- a/src/GroupMenuItem.cpp	2027-01-02 02:17:52.603457938 +0900
++++ b/src/GroupMenuItem.cpp	2027-01-02 03:37:44.559847632 +0900
+@@ -36,7 +36,7 @@
+ {
+ 	guint sPeekEndSource = 0;
+ 
+-	void peekSend(Window target, GtkWidget* list)
++	void peekSend(Window target, GtkWidget* list, const char* message = "_ANTIBODY_PEEK")
+ 	{
+ #ifdef ENABLE_X11
+ 		GdkDisplay* display = gdk_display_get_default();
+@@ -49,7 +49,7 @@
+ 		dpy = GDK_DISPLAY_XDISPLAY(display);
+ 		ev.xclient.type = ClientMessage;
+ 		ev.xclient.window = DefaultRootWindow(dpy);
+-		ev.xclient.message_type = gdk_x11_get_xatom_by_name_for_display(display, "_ANTIBODY_PEEK");
++		ev.xclient.message_type = gdk_x11_get_xatom_by_name_for_display(display, message);
+ 		ev.xclient.format = 32;
+ 		ev.xclient.data.l[0] = (long)target;
+ 		ev.xclient.data.l[1] = (long)(target != None && gdkList != nullptr && GDK_IS_X11_WINDOW(gdkList) ? GDK_WINDOW_XID(gdkList) : None);
+@@ -114,6 +114,7 @@
+ GroupMenuItem::GroupMenuItem(GroupWindow* groupWindow)
+ {
+ 	mGroupWindow = groupWindow;
++	mLiveSince = 0;
+ 
+ 	// This needs work to survive porting to GTK4.
+ 	// GtkEventBox is removed, all events are supported by all widgets.
+@@ -294,10 +295,43 @@
+ 	}
+ }
+ 
++/*
++ * Antibody dock-live-previews: a minimized window, or one of another workspace, is not mapped, so there is nothing to take
++ * a picture from. The window manager (xfwm4 of TRACT) maps it unseen while the list is open, if it is asked for it
++ * (_ANTIBODY_LIVE: the window, and the window of the list, whose unmapping ends it). Its program gets a moment to draw it
++ * before the picture is taken; without such a window manager there is none, and the old picture stays.
++ */
++static bool isAway(GroupWindow* window)
++{
++	XfwWorkspace* workspace = xfw_window_get_workspace(window->mXfwWindow);
++
++	return window->getState(XFW_WINDOW_STATE_MINIMIZED) ||
++		(workspace != nullptr && !xfw_window_is_pinned(window->mXfwWindow) &&
++			!(xfw_workspace_get_state(workspace) & XFW_WORKSPACE_STATE_ACTIVE));
++}
++
++void GroupMenuItem::wantLive(GtkWidget* list)
++{
++#ifdef ENABLE_X11
++	static int disabled = -1;
++
++	if (disabled < 0)
++		disabled = antibody_disabled("dock-live-previews");
++	if (disabled || list == nullptr || !isAway(mGroupWindow) || !GDK_IS_X11_DISPLAY(Plugin::mDisplay))
++	{
++		mLiveSince = 0;
++		return;
++	}
++	if (mLiveSince == 0)
++		mLiveSince = g_get_monotonic_time();
++	peekSend(xfw_window_x11_get_xid(mGroupWindow->mXfwWindow), list, "_ANTIBODY_LIVE");
++#endif
++}
++
+ void GroupMenuItem::updatePreview()
+ {
+-	if (mGroupWindow->getState(XFW_WINDOW_STATE_MINIMIZED))
+-		return; // minimized windows never need a new thumbnail
++	if (isAway(mGroupWindow) && (mLiveSince == 0 || g_get_monotonic_time() - mLiveSince < 450 * 1000))
++		return;
+ 
+ #ifdef ENABLE_X11
+ 	// This needs work to survive porting to GTK4 and/or Wayland.
+diff -ruN a/src/GroupMenuItem.hpp b/src/GroupMenuItem.hpp
+--- a/src/GroupMenuItem.hpp	2027-01-02 00:04:43.246197804 +0900
++++ b/src/GroupMenuItem.hpp	2027-01-02 03:37:44.559006526 +0900
+@@ -40,6 +40,7 @@
+ 	void updateLabel();
+ 	void updateIcon();
+ 	void updatePreview();
++	void wantLive(GtkWidget* list);
+ 
+ 	GroupWindow* mGroupWindow;
+ 
+@@ -51,6 +52,7 @@
+ 	GtkImage* mPreview;
+ 
+ 	Help::Gtk::Timeout mPreviewTimeout;
++	gint64 mLiveSince;
+ };
+ 
+ #endif // GROUP_MENU_ITEM_HPP

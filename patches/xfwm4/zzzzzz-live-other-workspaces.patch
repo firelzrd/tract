@@ -1,0 +1,469 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Description: Live pictures of the windows of other workspaces
+ A window of another workspace is not mapped, so its program does not draw it. It is mapped unseen and without input
+ while its picture is shown: in the row of workspaces that comes up while a window is dragged in the list of windows,
+ and in the window list of the dock, which asks for it with a client message _ANTIBODY_LIVE (antibody
+ dock-live-previews), for minimized windows too. Follows the setting live_minimized.
+ Needs zzzzz-minimized-workspaces-glow.patch.
+Forwarded: no
+
+diff -ruN a/po/ja.po b/po/ja.po
+--- a/po/ja.po	2027-01-01 23:57:19.719671169 +0900
++++ b/po/ja.po	2027-01-02 03:47:51.715932365 +0900
+@@ -588,8 +588,8 @@
+ msgid "Show minimized windows in a _row of their own in the list of windows"
+ msgstr "ウィンドウの一覧で、最小化したウィンドウを下に分けて並べる(_R)"
+ 
+-msgid "Show minimized windows _live in the list of windows"
+-msgstr "ウィンドウの一覧で、最小化したウィンドウもリアルタイムに表示する(_L)"
++msgid "Keep the pictures of minimized windows and of other workspaces _live"
++msgstr "最小化中や別のワークスペースのウィンドウの絵も動かす(_L)"
+ 
+ #: settings-dialogs/xfwm4-tweaks-dialog.glade:917
+ msgid "Display _fullscreen overlay windows directly"
+diff -ruN a/settings-dialogs/xfwm4-tweaks-dialog.glade b/settings-dialogs/xfwm4-tweaks-dialog.glade
+--- a/settings-dialogs/xfwm4-tweaks-dialog.glade	2027-01-01 23:57:19.719473322 +0900
++++ b/settings-dialogs/xfwm4-tweaks-dialog.glade	2027-01-02 03:47:51.713127758 +0900
+@@ -1081,7 +1081,7 @@
+                                 </child>
+                                 <child>
+                                   <object class="GtkCheckButton" id="live_minimized_check">
+-                                    <property name="label" translatable="yes">Show minimized windows _live in the list of windows</property>
++                                    <property name="label" translatable="yes">Keep the pictures of minimized windows and of other workspaces _live</property>
+                                     <property name="use_action_appearance">False</property>
+                                     <property name="visible">True</property>
+                                     <property name="can_focus">True</property>
+diff -ruN a/src/client.c b/src/client.c
+--- a/src/client.c	2027-01-02 00:58:17.007106480 +0900
++++ b/src/client.c	2027-01-02 03:37:23.951156030 +0900
+@@ -2863,6 +2863,32 @@
+     g_list_free (list_of_windows);
+ }
+ 
++/* A window that is mapped only for its picture takes no clicks where it is, afterwards it takes them as before */
++static void
++clientPreviewInput (Client *c)
++{
++    DisplayInfo *display_info = c->screen_info->display_info;
++
++    if (!myDisplayHaveShapeInput (display_info))
++    {
++        return;
++    }
++    myDisplayErrorTrapPush (display_info);
++    if (c->previewed)
++    {
++        XShapeCombineRectangles (display_info->dpy, c->frame, ShapeInput, 0, 0, NULL, 0, ShapeSet, 0);
++    }
++    else if (c->input_shaped)
++    {
++        frameSetShapeInput (c);
++    }
++    else
++    {
++        XShapeCombineMask (display_info->dpy, c->frame, ShapeInput, 0, 0, None, ShapeSet);
++    }
++    myDisplayErrorTrapPopIgnored (display_info);
++}
++
+ static void
+ clientShowSingle (Client *c, gboolean deiconify)
+ {
+@@ -2876,8 +2902,6 @@
+         /* Should we map the window if it is visible? */
+         return;
+     }
+-    c->previewed = FALSE;       /* it stays mapped, as any other window */
+-
+     screen_info = c->screen_info;
+     display_info = screen_info->display_info;
+ 
+@@ -2885,6 +2909,17 @@
+     {
+         TRACE ("showing client \"%s\" (0x%lx)", c->name, c->window);
+         FLAG_SET (c->xfwm_flags, XFWM_FLAG_VISIBLE);
++        if (c->previewed)
++        {
++            /* it stays mapped, as any other window */
++            c->previewed = FALSE;
++            clientPreviewInput (c);
++            if (c->live_requester != None)
++            {
++                c->live_requester = None;
++                clientSetOpacity (c, c->opacity, OPACITY_OVERVIEW, 0);
++            }
++        }
+         myDisplayErrorTrapPush (display_info);
+         XMapWindow (display_info->dpy, c->frame);
+         if (!FLAG_TEST (c->flags, CLIENT_FLAG_SHADED))
+@@ -2949,6 +2984,7 @@
+     display_info = screen_info->display_info;
+ 
+     clientPassFocus(c->screen_info, c, exclude_list);
++    clientOverviewPreview (c, FALSE, FALSE);
+     if (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE))
+     {
+         FLAG_UNSET (c->xfwm_flags, XFWM_FLAG_VISIBLE);
+@@ -4720,8 +4756,8 @@
+ }
+ 
+ /*
+- * Antibody window-overview: a minimized window is mapped while the overview is shown, and drawn only there,
+- * so that its program draws it. It counts as minimized all the time (XFWM_FLAG_VISIBLE, WM_STATE); only
++ * Antibody window-overview: a minimized window, or one of another workspace, is mapped while the overview is shown, and
++ * drawn only there, so that its program draws it. It counts as minimized all the time (XFWM_FLAG_VISIBLE, WM_STATE); only
+  * _NET_WM_STATE_HIDDEN is taken away meanwhile, as browsers do not draw with it. drawn: the program has had
+  * the time to draw, what is there now may replace the picture from before.
+  */
+@@ -4729,13 +4765,18 @@
+ clientOverviewPreview (Client *c, gboolean preview, gboolean drawn)
+ {
+     DisplayInfo *display_info = c->screen_info->display_info;
++    gboolean live = c->live_requester != None;
+ 
++    c->live_requester = None;
+     if (preview == c->previewed ||
+-        (preview && (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) || !FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED))))
++        (preview && (FLAG_TEST (c->xfwm_flags, XFWM_FLAG_VISIBLE) || !FLAG_TEST (c->xfwm_flags, XFWM_FLAG_MANAGED) ||
++                     !(FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED) ||
++                       (c->win_workspace != c->screen_info->current_ws && !FLAG_TEST (c->flags, CLIENT_FLAG_STICKY))))))
+     {
+         return;
+     }
+     c->previewed = preview;
++    clientPreviewInput (c);
+     if (preview)
+     {
+         c->preview_time = g_get_monotonic_time ();
+@@ -4765,6 +4806,36 @@
+         XUnmapWindow (display_info->dpy, c->window);
+         myDisplayErrorTrapPopIgnored (display_info);
+         clientSetNetState (c);
++        if (live)
++        {
++            clientSetOpacity (c, c->opacity, OPACITY_OVERVIEW, 0);
++        }
++    }
++}
++
++/*
++ * Antibody dock-live-previews: the same for the small pictures in the window list of the dock, which it takes from the
++ * windows themselves. It asks with a client message _ANTIBODY_LIVE to the root window, again and again while the list
++ * is open: data.l[0] the window, data.l[1] the window of the list, which ends it when it is unmapped or destroyed.
++ */
++void
++clientLive (Client *c, Window requester)
++{
++    ScreenInfo *screen_info = c->screen_info;
++
++    if (requester == None || overview_shown || peek_cycling || !screen_info->params->live_minimized ||
++        antibody_disabled ("dock-live-previews") || !compositorIsUsable (screen_info->display_info) ||
++        (c->previewed && c->live_requester == None))
++    {
++        return;
++    }
++    if (!c->previewed)
++    {
++        clientOverviewPreview (c, TRUE, FALSE);
++    }
++    if (c->previewed)
++    {
++        c->live_requester = requester;
+     }
+ }
+ 
+@@ -4780,6 +4851,22 @@
+ void
+ clientPeekWindowGone (DisplayInfo *display_info, Window w)
+ {
++    GSList *screens;
++
++    for (screens = display_info->screens; screens && w != None; screens = g_slist_next (screens))
++    {
++        ScreenInfo *screen_info = screens->data;
++        Client *c;
++        guint i;
++
++        for (c = screen_info->clients, i = 0; c && i < screen_info->client_count; c = c->next, i++)
++        {
++            if (c->live_requester == w)
++            {
++                clientOverviewPreview (c, FALSE, clientPeekDrawn (c));
++            }
++        }
++    }
+     if (peek_target != NULL && w != None &&
+         (w == peek_requester || w == peek_target->window || w == peek_target->frame))
+     {
+diff -ruN a/src/client.h b/src/client.h
+--- a/src/client.h	2027-01-02 00:58:17.007514131 +0900
++++ b/src/client.h	2027-01-02 03:37:23.950102533 +0900
+@@ -322,7 +322,9 @@
+     unsigned long initial_layer;
+     unsigned int ignore_unmap;
+     gint64 preview_time;        /* since when */
+-    gboolean previewed;         /* Antibody window-overview: minimized, but mapped, seen only in the overview */
++    gboolean previewed;         /* Antibody window-overview: minimized or on another workspace, but mapped, seen only in the overview */
++    gboolean input_shaped;      /* its window has a shape for input of its own */
++    Window live_requester;      /* Antibody dock-live-previews: the list of the dock it is mapped for */
+     Atom type_atom;
+     Visual *visual;
+     XSizeHints *size;
+@@ -531,6 +533,8 @@
+ gboolean                 clientCyclePeekWanted                  (ScreenInfo *);
+ void                     clientCyclePeek                        (ScreenInfo *,
+                                                                  Client *);
++void                     clientLive                             (Client *,
++                                                                 Window);
+ gboolean                 clientOverviewWanted                   (ScreenInfo *);
+ void                     clientOverviewPreview                  (Client *,
+                                                                  gboolean,
+diff -ruN a/src/display.c b/src/display.c
+--- a/src/display.c	2027-01-01 21:48:04.663542857 +0900
++++ b/src/display.c	2027-01-02 03:37:23.949851712 +0900
+@@ -168,7 +168,8 @@
+         "_XSETROOT_ID",
+         "_GTK_READ_RCFILES",
+         "_ANTIBODY_PEEK",
+-        "_ANTIBODY_GESTURE"
++        "_ANTIBODY_GESTURE",
++        "_ANTIBODY_LIVE"
+     };
+ 
+     g_assert (ATOM_COUNT == G_N_ELEMENTS (atom_names));
+diff -ruN a/src/display.h b/src/display.h
+--- a/src/display.h	2027-01-01 21:48:04.663613717 +0900
++++ b/src/display.h	2027-01-02 03:37:23.949988584 +0900
+@@ -274,6 +274,7 @@
+     GTK_READ_RCFILES,
+     ANTIBODY_PEEK,
+     ANTIBODY_GESTURE,
++    ANTIBODY_LIVE,
+     ATOM_COUNT
+ };
+ 
+diff -ruN a/src/events.c b/src/events.c
+--- a/src/events.c	2027-01-01 23:17:47.595684755 +0900
++++ b/src/events.c	2027-01-02 03:37:23.950316507 +0900
+@@ -2181,6 +2181,15 @@
+             }
+             clientPeek (screen_info, target, (Window) ev->data.l[1]);
+         }
++        else if ((ev->message_type == display_info->atoms[ANTIBODY_LIVE]) && (ev->format == 32))
++        {
++            Client *target = myDisplayGetClientFromWindow (display_info, (Window) ev->data.l[0], SEARCH_WINDOW);
++
++            if (target != NULL)
++            {
++                clientLive (target, (Window) ev->data.l[1]);
++            }
++        }
+         else if ((ev->message_type == display_info->atoms[NET_SHOWING_DESKTOP]) && (ev->format == 32))
+         {
+             TRACE ("root has received a NET_SHOWING_DESKTOP event");
+@@ -2281,7 +2290,11 @@
+         update = FALSE;
+         if (ev->kind == ShapeInput)
+         {
+-            frameSetShapeInput (c);
++            c->input_shaped = TRUE;
++            if (!c->previewed)
++            {
++                frameSetShapeInput (c);
++            }
+             update = TRUE;
+         }
+         else if (ev->kind == ShapeBounding)
+diff -ruN a/src/overview.c b/src/overview.c
+--- a/src/overview.c	2027-01-02 01:12:12.580131508 +0900
++++ b/src/overview.c	2027-01-02 03:37:44.558854617 +0900
+@@ -127,6 +127,8 @@
+     GdkRectangle win;
+     cairo_surface_t *surface;
+     Pixmap pixmap;
++    gint width, height;
++    gboolean stale;             /* it has drawn something since */
+ } StripWindow;
+ 
+ typedef struct _Overview
+@@ -1036,9 +1038,77 @@
+ }
+ 
+ static void
++strip_take_picture (Overview *o, StripWindow *small)
++{
++    Display *dpy = myScreenGetXDisplay (o->screen_info);
++    Pixmap pixmap = compositorGetWindowThumbnail (o->screen_info, small->c->frame, small->width, small->height);
++
++    small->stale = FALSE;
++    if (pixmap == None)
++    {
++        return;
++    }
++    if (small->surface)
++    {
++        cairo_surface_destroy (small->surface);
++        XFreePixmap (dpy, small->pixmap);
++    }
++    small->pixmap = pixmap;
++    small->surface = cairo_xlib_surface_create (dpy, pixmap, GDK_VISUAL_XVISUAL (gdk_screen_get_rgba_visual (o->screen_info->gscr)),
++                                                small->width, small->height);
++}
++
++/* The row follows what the windows draw. Those of other workspaces draw only as long as the row is there, see
++ * overview_previews(), and their old pictures stay until they have had the time for it */
++static gboolean
++strip_live (Overview *o, gboolean *waiting)
++{
++    gboolean taken = FALSE;
++    GList *li;
++
++    for (li = o->strip; li; li = li->next)
++    {
++        StripWindow *small = li->data;
++
++        if (!small->stale || !g_list_find (o->screen_info->windows_stack, small->c))
++        {
++            continue;
++        }
++        if (small->c->previewed && !clientPeekDrawn (small->c))
++        {
++            *waiting = TRUE;
++        }
++        else if (small->c->previewed || FLAG_TEST (small->c->xfwm_flags, XFWM_FLAG_VISIBLE))
++        {
++            strip_take_picture (o, small);
++            taken = TRUE;
++        }
++        else
++        {
++            small->stale = FALSE;
++        }
++    }
++    return taken;
++}
++
++static StripWindow *
++strip_window (Overview *o, Client *c)
++{
++    GList *li;
++
++    for (li = o->strip; li; li = li->next)
++    {
++        if (((StripWindow *) li->data)->c == c)
++        {
++            return li->data;
++        }
++    }
++    return NULL;
++}
++
++static void
+ strip_create (Overview *o)
+ {
+-    Visual *visual = GDK_VISUAL_XVISUAL (gdk_screen_get_rgba_visual (o->screen_info->gscr));
+     GList *li;
+ 
+     strip_free (o);
+@@ -1052,7 +1122,6 @@
+         StripWindow *small;
+         OverviewWindow *win;
+         GdkRectangle tile;
+-        gint width, height;
+ 
+         if (!(c->type & WINDOW_REGULAR_FOCUSABLE) || FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED) ||
+             FLAG_TEST (c->xfwm_flags, XFWM_FLAG_WAS_SHOWN))
+@@ -1067,14 +1136,9 @@
+         small->win.height = MAX (1, frameExtentHeight (c));
+         win = window_of_monitor (o, monitor_of (o, &small->win));
+         strip_tile (o, win, 0, &tile);
+-        width = MAX (1, small->win.width * tile.width / win->geometry.width);
+-        height = MAX (1, small->win.height * tile.height / win->geometry.height);
+-        small->pixmap = compositorGetWindowThumbnail (o->screen_info, c->frame, width, height);
+-        if (small->pixmap != None)
+-        {
+-            small->surface = cairo_xlib_surface_create (myScreenGetXDisplay (o->screen_info), small->pixmap, visual,
+-                                                        width, height);
+-        }
++        small->width = MAX (1, small->win.width * tile.width / win->geometry.width);
++        small->height = MAX (1, small->win.height * tile.height / win->geometry.height);
++        strip_take_picture (o, small);
+         o->strip = g_list_prepend (o->strip, small);
+     }
+     o->strip = g_list_reverse (o->strip);
+@@ -1548,7 +1612,7 @@
+ }
+ 
+ /* The minimized windows in view are mapped while it stands still, for their programs to draw them (setting
+- * live_minimized), and only then: nothing draws in vain for the rest of the time */
++ * live_minimized), those of other workspaces while the row of workspaces is there, and only then: nothing draws in vain for the rest of the time */
+ static void
+ overview_previews (Overview *o)
+ {
+@@ -1574,10 +1638,20 @@
+     {
+         OverviewItem *item = NULL;
+ 
++        if (wanted && o->strip && strip_window (o, c))
++        {
++            clientOverviewPreview (c, TRUE, FALSE);
++            continue;
++        }
+         if (!c->previewed)
+         {
+             continue;
+         }
++        if (!FLAG_TEST (c->flags, CLIENT_FLAG_ICONIFIED))
++        {
++            clientOverviewPreview (c, FALSE, clientPeekDrawn (c));
++            continue;
++        }
+         for (li = o->items; li && !item; li = li->next)
+         {
+             if (((OverviewItem *) li->data)->c == c)
+@@ -1843,6 +1917,7 @@
+             return G_SOURCE_CONTINUE;
+         }
+         strip_free (o);
++        overview_previews (o);
+         o->drag_id = 0;
+         return G_SOURCE_REMOVE;
+     }
+@@ -1955,6 +2030,7 @@
+         strip_tile (o, win, 0, &tile);
+         o->drag_armed = y >= win->geometry.y + strip_height (win, &tile);
+         drag_cursor (o, TRUE);
++        overview_previews (o);
+         if (o->drag_id == 0)
+         {
+             o->drag_id = gtk_widget_add_tick_callback (((OverviewWindow *) o->windows->data)->widget, drag_tick, o, NULL);
+@@ -2539,6 +2615,11 @@
+             taken = TRUE;
+         }
+     }
++    if (o->strip && strip_live (o, &waiting))
++    {
++        overview_redraw (o);
++        taken = TRUE;
++    }
+     if (!taken && (waiting || held))
+     {
+         return G_SOURCE_CONTINUE;
+@@ -2766,6 +2847,16 @@
+             overview_want_live (o);
+         }
+     }
++    for (li = o->strip; li; li = li->next)
++    {
++        StripWindow *small = li->data;
++
++        if (g_list_find (o->screen_info->windows_stack, small->c) && small->c->frame == drawable)
++        {
++            small->stale = TRUE;
++            overview_want_live (o);
++        }
++    }
+ }
+ 
+ static gboolean
