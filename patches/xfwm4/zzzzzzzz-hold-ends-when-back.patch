@@ -1,0 +1,115 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Description: A window put back while the screen waits for its new size is shown at once
+ While a window gets a new size, the screen is held until the program has drawn it, 250 ms at most. When the window got its
+ old size back meanwhile (dragged to the top and off again, or maximized and restored), the screen still waited for the
+ picture of the maximized window, which was no longer wanted. It goes on at once now: the window was already drawn at that
+ size. With any other size it waits as before (antibody xfwm4-maximize-at-once).
+ Needs zzzzzzz-own-time.patch.
+Forwarded: no
+
+diff -ruN a/src/client.c b/src/client.c
+--- a/src/client.c	2027-01-02 12:02:47.479260523 +0900
++++ b/src/client.c	2027-01-02 14:09:29.275099121 +0900
+@@ -3922,7 +3922,7 @@
+         && (c->width != c->applied_geometry.width || c->height != c->applied_geometry.height)
+         && !antibody_disabled ("xfwm4-maximize-at-once"))
+     {
+-        compositorHold (c->screen_info, c->frame, 250);
++        compositorHold (c->screen_info, c->frame, c->applied_geometry.width, c->applied_geometry.height, 250);
+         clientXSyncRequest (c);
+         c->held_xsync_value = c->next_xsync_value;
+     }
+@@ -3942,9 +3942,19 @@
+ 
+     if (!antibody_disabled ("xfwm4-maximize-at-once"))
+     {
+-        clientHoldUntilDrawn (c);
++        /* back at the size it had when the screen was held: nothing to wait for any more, as it was drawn at that size */
++        gboolean back = compositorHeldAt (c->screen_info, c->frame, c->width, c->height);
++
++        if (!back)
++        {
++            clientHoldUntilDrawn (c);
++        }
+         clientSetNetState (c);
+         clientReconfigure (c, flags);
++        if (back)
++        {
++            compositorRelease (c->screen_info, c->frame);
++        }
+     }
+     else
+     {
+diff -ruN a/src/compositor.c b/src/compositor.c
+--- a/src/compositor.c	2027-01-02 01:13:47.250919978 +0900
++++ b/src/compositor.c	2027-01-02 14:09:29.276146887 +0900
+@@ -4959,9 +4959,9 @@
+     return None;
+ }
+ 
+-/* Antibody xfwm4-maximize-at-once: stop painting for at most ms milliseconds */
++/* Antibody xfwm4-maximize-at-once: stop painting for at most ms milliseconds; the window is seen with the given size */
+ void
+-compositorHold (ScreenInfo *screen_info, Window window, guint ms)
++compositorHold (ScreenInfo *screen_info, Window window, gint width, gint height, guint ms)
+ {
+ #ifdef HAVE_COMPOSITOR
+     g_return_if_fail (screen_info != NULL);
+@@ -4969,11 +4969,27 @@
+     if (screen_info->compositor_active && screen_info->compositor_hold_id == 0)
+     {
+         screen_info->compositor_hold_window = window;
++        screen_info->compositor_hold_width = width;
++        screen_info->compositor_hold_height = height;
+         screen_info->compositor_hold_id = g_timeout_add (ms, compositor_hold_over, screen_info);
+     }
+ #endif /* HAVE_COMPOSITOR */
+ }
+ 
++/* Is the screen held for this window, and is it seen there with this size? */
++gboolean
++compositorHeldAt (ScreenInfo *screen_info, Window window, gint width, gint height)
++{
++#ifdef HAVE_COMPOSITOR
++    g_return_val_if_fail (screen_info != NULL, FALSE);
++
++    return screen_info->compositor_hold_id != 0 && screen_info->compositor_hold_window == window &&
++           screen_info->compositor_hold_width == width && screen_info->compositor_hold_height == height;
++#else
++    return FALSE;
++#endif /* HAVE_COMPOSITOR */
++}
++
+ void
+ compositorRelease (ScreenInfo *screen_info, Window window)
+ {
+diff -ruN a/src/compositor.h b/src/compositor.h
+--- a/src/compositor.h	2027-01-02 00:57:57.788946305 +0900
++++ b/src/compositor.h	2027-01-02 14:04:44.640488841 +0900
+@@ -94,7 +94,13 @@
+ 
+ void                     compositorHold                         (ScreenInfo *,
+                                                                  Window,
++                                                                 gint,
++                                                                 gint,
+                                                                  guint);
++gboolean                 compositorHeldAt                       (ScreenInfo *,
++                                                                 Window,
++                                                                 gint,
++                                                                 gint);
+ void                     compositorRelease                      (ScreenInfo *,
+                                                                  Window);
+ 
+diff -ruN a/src/screen.h b/src/screen.h
+--- a/src/screen.h	2027-01-01 21:48:04.631430152 +0900
++++ b/src/screen.h	2027-01-02 14:04:44.640570752 +0900
+@@ -220,6 +220,8 @@
+     /* Antibody xfwm4-maximize-at-once: nothing is painted while this timer runs */
+     guint compositor_hold_id;
+     Window compositor_hold_window;
++    gint compositor_hold_width;     /* as it is seen meanwhile */
++    gint compositor_hold_height;
+ 
+     XTransform transform;
+     gboolean zoomed;
