@@ -1,0 +1,13 @@
+[Intent]
+Program=Window manager
+Program[ja]=ウィンドウマネージャー
+Title=The window that comes to the front gets the keys
+Title[ja]=前に出たウィンドウにキー入力が届く
+Antibodies=xfwm4-own-time
+Restart=xfwm4 --replace
+
+[xfwm4-own-time]
+Description=A window of another workspace chosen in the taskbar gets the keys, the shortcuts and the gestures; before, it came to the front, but they went on to the window that was active there before. The window manager gives the focus and takes the keyboard with the real time of the X server, so that no later decision is lost to an earlier one
+Description[ja]=タスクバーで選んだ別のワークスペースのウィンドウに、キー入力もショートカットもジェスチャーも届く。元は前に出るだけで、そこで以前アクティブだったウィンドウに届いていた。フォーカスの変更やキーボードの確保に X サーバーの本当の時刻を使い、後から決めたことが前のことに負けて消えないようにした
+Kind=patch
+Fix=patches/xfwm4/zzzzzzz-own-time.patch

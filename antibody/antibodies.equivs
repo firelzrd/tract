@@ -24,6 +24,7 @@ Files: antibodies /usr/bin/
  intents/adw-dialogs.intent /usr/share/antibody/intents/
  intents/dialog-placement.intent /usr/share/antibody/intents/
  intents/modal-flash.intent /usr/share/antibody/intents/
+ intents/window-focus.intent /usr/share/antibody/intents/
  intents/gtk4-window-size.intent /usr/share/antibody/intents/
  intents/drop-actions.intent /usr/share/antibody/intents/
  intents/file-manager.intent /usr/share/antibody/intents/

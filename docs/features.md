@@ -20,7 +20,7 @@ TRACT is Ubuntu 26.04 LTS with an Xfce desktop based on Zorin OS 18.2 Lite. This
 - [Kernel, memory and system](#kernel-memory-and-system)
 - [Hardware support](#hardware-support)
 - [The ISO and the installer](#the-iso-and-the-installer)
-- [All antibodies](#all-antibodies-95)
+- [All antibodies](#all-antibodies-96)
 
 ## Menus and clicks
 
@@ -193,7 +193,7 @@ What TRACT's kernel does for certain hardware, on top of Linux itself. It is par
 - **btrfs with compression**, if you choose btrfs.
 - **Unused firmware and wallpapers left out.**
 
-## All antibodies (95)
+## All antibodies (96)
 
 Each fix below has a name and can be switched off on its own, in the *Antibodies* application or by writing the name to `~/.config/antibody/disabled`. What is listed above and not here is a choice of TRACT (software, defaults, looks), not a fix.
 
@@ -430,6 +430,10 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 **A window which waits for a dialog shows that dialog when it is pressed**
 
 - `xfwm4-modal-flash`: A press on a window which waits for its modal dialog raises the dialog and makes its title bar blink three times, as on Windows; before, nothing happened and the user was left to find out why the window did not answer
+
+**The window that comes to the front gets the keys**
+
+- `xfwm4-own-time`: A window of another workspace chosen in the taskbar gets the keys, the shortcuts and the gestures; before, it came to the front, but they went on to the window that was active there before. The window manager gives the focus and takes the keyboard with the real time of the X server, so that no later decision is lost to an earlier one
 
 **Maximize and snap windows without an in-between picture**
 
