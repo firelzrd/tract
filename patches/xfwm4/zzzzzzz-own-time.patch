@@ -1,0 +1,274 @@
+Author: Masahito Suzuki <firelzrd@gmail.com>
+License: GPL-2+, that of xfwm4
+Description: The focus and the grabs take effect in the order they are decided
+ The X server ignores a request for the focus or a grab with a time earlier than that of the last one. xfwm4 took the time
+ of the last event for the present, so that a later decision could come with an earlier time and got lost: a window of
+ another workspace chosen in the taskbar came to the front, but the keys and the shortcuts went on to the window that
+ was active there before. Now all of them pass two places which use the time of the X server itself. Only the request of
+ a program is still judged by the time it gives (antibody xfwm4-own-time).
+ Needs zzzzzz-live-other-workspaces.patch.
+Forwarded: no
+
+diff -ruN a/src/client.c b/src/client.c
+--- a/src/client.c	2027-01-02 11:41:04.799455862 +0900
++++ b/src/client.c	2027-01-02 12:02:47.479260523 +0900
+@@ -1412,7 +1412,7 @@
+             }
+             else
+             {
+-                clientActivate (c, getXServerTime (display_info), TRUE);
++                clientActivate (c, getXServerTimeNow (display_info), TRUE);
+             }
+         }
+     }
+@@ -3215,7 +3215,7 @@
+                  such as panels for example
+              */
+ 
+-            clientSetFocus (screen_info, c, timestamp, NO_FOCUS_FLAG);
++            clientSetFocus (screen_info, c, timestamp, source_is_application ? FOCUS_CLIENT_TIME : NO_FOCUS_FLAG);
+         }
+     }
+     else
+diff -ruN a/src/device.c b/src/device.c
+--- a/src/device.c	2027-01-02 11:41:04.795289200 +0900
++++ b/src/device.c	2027-01-02 12:02:47.477436433 +0900
+@@ -340,6 +340,54 @@
+     : (core_mask))
+ #endif
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* Antibody xfwm4-own-time: the X server refuses what comes with a time earlier than that of the last grab or change of
++ * the focus. The time known here is that of the last event, so that a later decision of the window manager could come
++ * with an earlier time than the one before, and got lost: no keyboard for the list of windows, or a keyboard that was
++ * not let go. All grabs pass here (and the focus passes clientSetFocus): they take effect in the order they are made. */
++static Time
++own_time (Time time)
++{
++    return antibody_disabled ("xfwm4-own-time") ? time : CurrentTime;
++}
++
+ gboolean
+ xfwm_device_grab (XfwmDevices *devices, XfwmDevice *device, Display *display,
+                   Window grab_window, gboolean owner_events, guint event_mask,
+@@ -351,6 +399,7 @@
+     XIEventMask xievent_mask;
+ #endif
+ 
++    time = own_time (time);
+ #ifdef HAVE_XI2
+     if (device->xi2_device != None)
+     {
+@@ -380,6 +429,7 @@
+ void
+ xfwm_device_ungrab (XfwmDevices *devices, XfwmDevice *device, Display *display, Time time)
+ {
++    time = own_time (time);
+ #ifdef HAVE_XI2
+     if (device->xi2_device != None)
+     {
+diff -ruN a/src/focus.c b/src/focus.c
+--- a/src/focus.c	2027-01-02 11:41:04.799304724 +0900
++++ b/src/focus.c	2027-01-02 12:03:22.665330900 +0900
+@@ -547,6 +547,82 @@
+     pending_focus = NULL;
+ }
+ 
++/* Antibody: this fix can be turned off at run time, to compare with the old behaviour, by naming
++ * it in ANTIBODY_DISABLE (separated by commas) or on a line of /etc/antibody/disabled or
++ * ~/.config/antibody/disabled. */
++static gboolean
++antibody_disabled (const gchar *name)
++{
++  static gchar **disabled = NULL;
++  gint i;
++
++  if (disabled == NULL)
++    {
++      GString *all = g_string_new (g_getenv ("ANTIBODY_DISABLE"));
++      gchar *files[2] = { g_strdup ("/etc/antibody/disabled"),
++                          g_build_filename (g_get_user_config_dir (), "antibody", "disabled", NULL) };
++
++      for (i = 0; i < 2; i++)
++        {
++          gchar *text;
++          if (g_file_get_contents (files[i], &text, NULL, NULL))
++            {
++              g_string_append_printf (all, ",%s", text);
++              g_free (text);
++            }
++          g_free (files[i]);
++        }
++      g_strdelimit (all->str, "\n", ',');
++      disabled = g_strsplit (all->str, ",", -1);
++      for (i = 0; disabled[i] != NULL; i++)
++        g_strstrip (disabled[i]);
++      g_string_free (all, TRUE);
++    }
++
++  for (i = 0; disabled[i] != NULL; i++)
++    if (g_strcmp0 (disabled[i], name) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* Antibody xfwm4-own-time: the X server ignores a request for the focus with a time earlier than that of the last one.
++ * The time known here is that of the last event: a later decision of the window manager could come with an earlier time
++ * than the one before, and got lost. So whoever asks for the focus with whatever time, the X server and the window get
++ * the time at which it is given here, and all decisions take effect in the order they are made.
++ * Only the request of a program is still judged by its time: one from before the last change of the focus comes too late
++ * (the program was slow, and the user has gone on). Returns FALSE then. */
++static gboolean
++focus_time (ScreenInfo *screen_info, guint32 *timestamp, unsigned short flags)
++{
++    static guint32 last = CurrentTime;
++    DisplayInfo *display_info = screen_info->display_info;
++    guint32 asked = *timestamp, now;
++
++    if (antibody_disabled ("xfwm4-own-time"))
++    {
++        return TRUE;
++    }
++    if (asked == (guint32) CurrentTime)
++    {
++        asked = myDisplayGetCurrentTime (display_info);
++    }
++    if ((flags & FOCUS_CLIENT_TIME) && last != (guint32) CurrentTime && TIMESTAMP_IS_BEFORE (asked, last))
++    {
++        return FALSE;
++    }
++    now = getXServerTimeNow (display_info);
++    if (TIMESTAMP_IS_BEFORE (now, asked))
++    {
++        asked = now;    /* a program told a time that has not come yet */
++    }
++    if (last == (guint32) CurrentTime || TIMESTAMP_IS_BEFORE (last, asked))
++    {
++        last = asked;
++    }
++    *timestamp = now;
++    return TRUE;
++}
++
+ void
+ clientSetFocus (ScreenInfo *screen_info, Client *c, guint32 timestamp, unsigned short flags)
+ {
+@@ -554,6 +630,11 @@
+ 
+     TRACE ("entering");
+ 
++    if (!focus_time (screen_info, &timestamp, flags))
++    {
++        return;
++    }
++
+     c2 = NULL;
+     if ((c) && !(flags & FOCUS_IGNORE_MODAL))
+     {
+diff -ruN a/src/focus.h b/src/focus.h
+--- a/src/focus.h	2027-01-02 11:41:04.796612016 +0900
++++ b/src/focus.h	2027-01-02 12:02:47.479404588 +0900
+@@ -39,6 +39,7 @@
+ #define FOCUS_IGNORE_MODAL              (1<<1)
+ #define FOCUS_FORCE                     (1<<2)
+ #define FOCUS_TRANSITION                (1<<3)
++#define FOCUS_CLIENT_TIME               (1<<4)  /* the time is the one a program gave with its request */
+ 
+ void                     clientFocusTop                         (ScreenInfo *,
+                                                                  guint,
+diff -ruN a/src/hints.c b/src/hints.c
+--- a/src/hints.c	2027-01-02 11:41:04.797405287 +0900
++++ b/src/hints.c	2027-01-02 12:02:47.478029131 +0900
+@@ -1306,6 +1306,32 @@
+     return timestamp;
+ }
+ 
++static Bool
++is_own_stamp (Display *dpy, XEvent *ev, XPointer data)
++{
++    const XPropertyEvent *want = (const XPropertyEvent *) data;
++
++    return ev->type == PropertyNotify && ev->xproperty.window == want->window && ev->xproperty.serial >= want->serial;
++}
++
++/* The time of the X server now, asked from it; getXServerTime () gives that of the last event. The time of the last
++ * event stays as it is. */
++guint32
++getXServerTimeNow (DisplayInfo *display_info)
++{
++    XPropertyEvent want = { 0 };
++    XEvent xevent;
++
++    g_return_val_if_fail (display_info, CurrentTime);
++
++    want.window = display_info->timestamp_win;
++    want.serial = NextRequest (display_info->dpy);
++    updateXserverTime (display_info);
++    XIfEvent (display_info->dpy, &xevent, is_own_stamp, (XPointer) &want);
++
++    return (guint32) xevent.xproperty.time;
++}
++
+ #ifdef HAVE_LIBSTARTUP_NOTIFICATION
+ gboolean
+ getWindowStartupId (DisplayInfo *display_info, Window w, gchar **startup_id)
+diff -ruN a/src/hints.h b/src/hints.h
+--- a/src/hints.h	2027-01-02 11:41:04.798033052 +0900
++++ b/src/hints.h	2027-01-02 12:02:47.478489427 +0900
+@@ -279,6 +279,7 @@
+                                                                  Window);
+ void                     updateXserverTime                      (DisplayInfo *);
+ guint32                  getXServerTime                         (DisplayInfo *);
++guint32                  getXServerTimeNow                      (DisplayInfo *);
+ 
+ #ifdef HAVE_LIBSTARTUP_NOTIFICATION
+ gboolean                 getWindowStartupId                     (DisplayInfo *,
+diff -ruN a/src/screen.c b/src/screen.c
+--- a/src/screen.c	2027-01-02 11:41:04.799038173 +0900
++++ b/src/screen.c	2027-01-02 12:02:47.477555201 +0900
+@@ -492,7 +492,7 @@
+         if (screen_info->display_info->devices->pointer.xi2_device == None)
+         {
+             grab = (XChangeActivePointerGrab (myScreenGetXDisplay (screen_info),
+-                                              event_mask, cursor, (Time) timestamp) == GrabSuccess);
++                                              event_mask, cursor, CurrentTime) == GrabSuccess);
+         }
+         else
+         {
