@@ -7,10 +7,10 @@ Antibodies=xfwm4-maximize-at-once;xfwm4-snap-from-maximized;xfwm4-drag-restore;x
 Restart=xfwm4 --replace
 
 [xfwm4-maximize-at-once]
-Description=Maximizing, restoring, tiling, full screen and dragging keep the old picture until the program has drawn the new size (at most 250 ms), instead of the window sticking to the top left for a moment
-Description[ja]=最大化、解除、左右上下へのスナップ、全画面表示、ドラッグで、プログラムが新しい大きさを描き終えるまで直前の絵を保つ(最長 250 ms)。ウィンドウが一瞬左上に張り付くのをなくす
+Description=Maximizing, restoring, tiling, full screen and dragging keep the old picture until the program has drawn the new size (at most 250 ms), instead of the window sticking to the top left for a moment. A window put back meanwhile, as when dragged to the top and off again, follows at once
+Description[ja]=最大化、解除、左右上下へのスナップ、全画面表示、ドラッグで、プログラムが新しい大きさを描き終えるまで直前の絵を保つ(最長 250 ms)。ウィンドウが一瞬左上に張り付くのをなくす。上端へドラッグして引き戻した時のように、途中で元の大きさに戻したら、待たずにすぐ描く
 Kind=patch
-Fix=patches/xfwm4/xfwm4-maximize-at-once.patch;patches/xfwm4/xfwm4-snapped-drag-and-keys.patch;patches/xfwm4/xfwm4-snapped-one-geometry.patch
+Fix=patches/xfwm4/xfwm4-maximize-at-once.patch;patches/xfwm4/xfwm4-snapped-drag-and-keys.patch;patches/xfwm4/xfwm4-snapped-one-geometry.patch;patches/xfwm4/zzzzzzzz-hold-ends-when-back.patch
 
 [xfwm4-snap-from-maximized]
 Description=A maximized window that draws its own decorations fills the half of the screen it is tiled to, instead of staying narrower

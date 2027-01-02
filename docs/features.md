@@ -437,7 +437,7 @@ Each fix below has a name and can be switched off on its own, in the *Antibodies
 
 **Maximize and snap windows without an in-between picture**
 
-- `xfwm4-maximize-at-once`: Maximizing, restoring, tiling, full screen and dragging keep the old picture until the program has drawn the new size (at most 250 ms), instead of the window sticking to the top left for a moment
+- `xfwm4-maximize-at-once`: Maximizing, restoring, tiling, full screen and dragging keep the old picture until the program has drawn the new size (at most 250 ms), instead of the window sticking to the top left for a moment. A window put back meanwhile, as when dragged to the top and off again, follows at once
 - `xfwm4-snap-from-maximized`: A maximized window that draws its own decorations fills the half of the screen it is tiled to, instead of staying narrower
 - `xfwm4-drag-restore`: A maximized window that draws its own decorations, dragged off, keeps its title bar under the pointer
 - `xfwm4-snap-stays`: Win with an arrow to the side a window is already snapped to leaves it there, instead of giving it its old size back; Win+Down does that
